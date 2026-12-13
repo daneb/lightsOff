@@ -58,6 +58,7 @@ export interface WorkView {
   spec?: unknown;
   specAccepted: boolean;
   runIds: string[];
+  grants: string[];
 }
 
 export interface FactoryState {
@@ -118,7 +119,7 @@ export class Projector {
     if (e.stream.startsWith('work:')) {
       const id = e.stream.slice(5);
       if (e.type === 'work.created') {
-        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [] };
+        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [] };
         return;
       }
       const w = s.works[id];

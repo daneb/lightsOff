@@ -1,3 +1,4 @@
+import { sanitizeGrants } from '../src/agents/supervisor.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -151,4 +152,25 @@ test("a repo's own protected paths (from setup) are enforced, not just the facto
   assert.notEqual(run.status, 'completed');
   const blocked = [...run.trips.map((t) => `${t.id} ${t.message}`), ...run.stages.flatMap((s) => s.gates.filter((g) => !g.passed).map((g) => `${g.gate} ${g.detail}`))];
   assert.ok(blocked.some((b) => /protected/.test(b) && /src\/slugify\.js/.test(b)), JSON.stringify(blocked));
+});
+
+test('a human grant lets one work item change a protected path, after plan approval; .git and decoys are never grantable', { timeout: 120_000 }, async () => {
+  assert.deepEqual(sanitizeGrants(['.github/workflows/**', './biome.json', '.git/**', '**', '.factory-decoy/x', '../etc/passwd', '/abs', '']), ['.github/workflows/**', 'biome.json']);
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const draft = structuredClone(factory.projector.state.setup.draft as { repos: { protectedPaths?: string[] }[] });
+  draft.repos[0].protectedPaths = ['src/slugify.js'];
+  factory.editDraft(draft as never);
+  assert.equal(await factory.verify(), true);
+
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request', grants: ['src/slugify.js'] });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const w = factory.projector.state.works[workId];
+  assert.equal(w.status, 'awaiting-approval', 'a grant always needs plan approval');
+  await factory.approvePlan(workId);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  assert.ok(['completed', 'awaiting-pr-approval'].includes(run.status), `${run.status} ${run.haltReason ?? ''}`);
 });

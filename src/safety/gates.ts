@@ -31,8 +31,9 @@ export function scopeGate(diff: WorkingDiff, writeGlobs: string[]): GateResult {
   return outside.length ? fail('scope', `files outside write scope: ${outside.join(', ')}`, { outside }) : pass('scope', `${diff.files.length} file(s) within scope`);
 }
 
-export function protectedPathsGate(diff: WorkingDiff, protectedGlobs: string[]): GateResult {
-  const hits = diff.files.filter((f) => matchAny(f.path, protectedGlobs)).map((f) => f.path);
+/** `grants` are paths a human allowed for this work item; they are exempt. */
+export function protectedPathsGate(diff: WorkingDiff, protectedGlobs: string[], grants: string[] = []): GateResult {
+  const hits = diff.files.filter((f) => matchAny(f.path, protectedGlobs) && !matchAny(f.path, grants)).map((f) => f.path);
   return hits.length ? fail('protected-paths', `protected paths changed: ${hits.join(', ')}`, { hits }) : pass('protected-paths', 'no protected paths touched');
 }
 

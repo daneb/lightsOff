@@ -9,6 +9,7 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
   const [request, setRequest] = useState('');
   const [repoId, setRepoId] = useState('');
   const [mode, setMode] = useState<'request' | 'spec'>('request');
+  const [grants, setGrants] = useState('');
   const [busy, setBusy] = useState(false);
   return (
     <Panel title="New work">
@@ -28,9 +29,13 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
         <label>{mode === 'request' ? 'Specification' : 'What do you want?'}
           <textarea rows={9} value={request} onChange={(e) => setRequest(e.target.value)} placeholder={mode === 'request' ? 'Problem statement…\n\n- Given … when … then …\n\nNon-goals: …\nConstraints: …' : 'Describe the feature in a sentence or two. The Spec Writer drafts Gherkin acceptance criteria for you to accept.'} />
         </label>
+        <label>Grant paths <span className="xs dim">(optional)</span>
+          <input value={grants} onChange={(e) => setGrants(e.target.value)} placeholder=".github/workflows/**, biome.json" />
+          <span className="xs dim">Comma-separated globs this item may change beyond the repo's source folders, protected paths included. A grant always needs your plan approval. <code>.git</code> and decoys can't be granted.</span>
+        </label>
         <button className="btn primary" disabled={busy || !request.trim() || (!repoId && repos.length > 1)} onClick={async () => {
           setBusy(true);
-          try { const { id } = await post('/api/work', { title: title || request.split('\n')[0].slice(0, 60), request, repoId: repoId || repos[0]?.id, mode }); onCreated(id); setTitle(''); setRequest(''); } finally { setBusy(false); }
+          try { const { id } = await post('/api/work', { title: title || request.split('\n')[0].slice(0, 60), request, repoId: repoId || repos[0]?.id, mode, grants: grants.split(',').map((g) => g.trim()).filter(Boolean) }); onCreated(id); setTitle(''); setRequest(''); setGrants(''); } finally { setBusy(false); }
         }}>Submit to Supervisor</button>
       </div>
     </Panel>
