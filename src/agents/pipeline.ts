@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { newId } from '../core/canonical.ts';
+import { protectedPathsFor } from '../core/config.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
@@ -80,6 +81,7 @@ async function stage<T>(
     out = await runAgent<T>(deps, {
       contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
+      protectedPaths: protectedPathsFor(deps.config, ctx.repo),
     });
     await checkSource(ctx, stageId, role);
 
@@ -241,7 +243,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
         const over = d.slices.filter((s) => s.estimatedLines > plan.budgets.maxChangedLines);
         return [
           { gate: 'diff-budget', passed: over.length === 0 && d.slices.length <= plan.maxSlices, detail: `${d.slices.length}/${plan.maxSlices} slice(s); over budget: ${over.map((s) => s.id).join(', ') || 'none'}` },
-          { gate: 'protected-paths', passed: !d.slices.some((s) => [...s.sourcePaths, ...s.testPaths].some((p) => matchAny(p, deps.config.protectedPaths))), detail: 'slice paths avoid protected paths' },
+          { gate: 'protected-paths', passed: !d.slices.some((s) => [...s.sourcePaths, ...s.testPaths].some((p) => matchAny(p, protectedPathsFor(deps.config, ctx.repo)))), detail: 'slice paths avoid protected paths' },
         ];
       });
       if (!a.out.ok || !a.out.output || a.gates.some((g) => !g.passed)) throw new Error(`design stage failed: ${a.out.error ?? a.gates.find((g) => !g.passed)?.detail}`);
@@ -322,7 +324,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       claimedFiles: [...new Set((out.output?.testsAdded ?? []).map((t) => t.file))],
       implGlobs: contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write,
     });
-    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, deps.config.protectedPaths), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo)), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
   });
   if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
   let head = t.commit;
@@ -346,7 +348,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const total = await rangeDiff(dir, base, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
-        protectedPathsGate(diff, deps.config.protectedPaths),
+        protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo)),
         testsUnmodifiedGate(testHashes, after, diff, testGlobs),
         testsGreenGate(run),
         diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),

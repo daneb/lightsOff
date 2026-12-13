@@ -5,12 +5,14 @@ import { Badge, Empty, Md, Panel, statusTone } from '../components/ui';
 export function Chat({ messages, onSend, placeholder, busy }: { messages: { from: string; text: string; ts: string }[]; onSend: (t: string) => Promise<void>; placeholder: string; busy?: boolean }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length]);
   const send = async () => {
     if (!text.trim()) return;
     setSending(true);
-    try { await onSend(text); setText(''); } finally { setSending(false); }
+    setError('');
+    try { await onSend(text); setText(''); } catch (e) { setError(`Not sent: ${(e as Error).message ?? e}`); } finally { setSending(false); }
   };
   return (
     <div className="chat">
@@ -24,6 +26,7 @@ export function Chat({ messages, onSend, placeholder, busy }: { messages: { from
         {busy && <div className="msg agent typing"><span /><span /><span /></div>}
         <div ref={end} />
       </div>
+      {error && <div className="banner red" role="alert">{error}</div>}
       <div className="chat-in">
         <textarea value={text} placeholder={placeholder} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send(); }} rows={3} />
         <button className="btn primary" disabled={sending || !text.trim()} onClick={send}>Send ⌘↵</button>

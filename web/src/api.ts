@@ -25,7 +25,13 @@ export async function get<T = any>(path: string): Promise<T> {
 }
 
 export async function post<T = any>(path: string, body: unknown = {}): Promise<T> {
-  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory-token': await getToken() }, body: JSON.stringify(body) });
+  const send = async () => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-factory-token': await getToken() }, body: JSON.stringify(body) });
+  let r = await send();
+  if (r.status === 403) {
+    // The server issues a new token on every start; a page left open across a restart holds a stale one.
+    token = null;
+    r = await send();
+  }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error ?? r.statusText);
   return data;
