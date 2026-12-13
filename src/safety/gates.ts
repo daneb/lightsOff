@@ -91,11 +91,21 @@ function safeRealpath(p: string): string {
  * behaviour, or from code the developer is allowed to create not existing yet. Broken tests (syntax
  * errors, missing packages, missing fixtures) and vacuous runs (no tests discovered) don't count.
  */
+/** Drop the lines that report passing tests or name subtests (node, TAP, cargo, pytest, go), keeping error text. */
+function failureText(out: string): string {
+  return out
+    .split('\n')
+    .filter((l) => !/^\s*(✔|ok \d+\b|# Subtest:|=== RUN|--- PASS:)|\.\.\. ok\s*$|\bPASSED\b/.test(l))
+    .join('\n');
+}
+
 export function classifyRed(output: string, rc: RedContext): { ok: true; cause: RedCause; detail: string } | { ok: false; detail: string } {
   const out = stripAnsi(output);
   if (NO_TESTS.some((re) => re.test(out))) return { ok: false, detail: 'the runner found no tests to run' };
 
-  const syntax = out.match(/^.*\b(SyntaxError|IndentationError|TabError)\b.*$/m);
+  // Only error text counts: a passing test may be *named* after an error (lightsOff's own suite is).
+  const errors = failureText(out);
+  const syntax = errors.match(/^.*\b(SyntaxError|IndentationError|TabError)\b(?: \[[A-Z_]+\])?:.*$/m);
   if (syntax && !/does not provide an export named|JSON|is not valid JSON/.test(syntax[0])) {
     return { ok: false, detail: `tests don't parse: ${syntax[0].trim().slice(0, 160)}` };
   }
