@@ -13,11 +13,12 @@ import { runStream } from '../src/agents/pipeline.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 
-function setupFactory() {
+function setupFactory(tweak: (c: FactoryConfig) => void = () => {}) {
   const base = mkdtempSync(join(tmpdir(), 'lightsoff-e2e-'));
   const repo = join(base, 'textkit');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
   const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home: join(base, '.factory') });
+  tweak(config);
   config.drivers.default = 'manifest';
   const factory = new Factory(createDeps(config, { mock: new MockDriver(0) }));
   factory.boot();
@@ -173,4 +174,16 @@ test('a human grant lets one work item change a protected path, after plan appro
   await factory.idle();
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
   assert.ok(['completed', 'awaiting-pr-approval'].includes(run.status), `${run.status} ${run.haltReason ?? ''}`);
+});
+
+test('the developer diff budget covers the implementation; the tests were budgeted at the test stage', { timeout: 120_000 }, async () => {
+  // Mock tests are ~20 lines and the implementation ~15: each fits 25, together they don't.
+  const { factory, repo } = setupFactory((c) => { c.budgets.maxChangedLines = 25; });
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  const budgets = run.stages.flatMap((s) => s.gates.filter((g) => g.gate === 'diff-budget').map((g) => `${s.role} ${g.passed} ${g.detail}`));
+  assert.equal(run.status, 'completed', `${run.haltReason ?? ''} ${JSON.stringify(budgets)}`);
 });

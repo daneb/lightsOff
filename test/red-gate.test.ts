@@ -92,3 +92,19 @@ test('red (rust): parse errors and unlinked crates do not count', () => {
   assert.match(testsRedGate(res(101, rust('error: expected expression, found `;`')), GREEN, rrc).detail, /don't parse/);
   assert.match(testsRedGate(res(101, rust('error[E0432]: unresolved import `regex`\n  ^^^^^ use of unresolved module or unlinked crate `regex`')), GREEN, rrc).detail, /crate "regex"/);
 });
+
+test('red: passing tests named after errors are not parse errors (lightsOff tests itself)', () => {
+  const run = res(1, [
+    '✔ red: a missing named export (ESM SyntaxError) still counts (0.07ms)',
+    'ok 12 - rejects an IndentationError in a test file',
+    tail("✖ new behaviour (0.4ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  1 !== 2"),
+  ].join('\n'));
+  const g = testsRedGate(run, GREEN, rc);
+  assert.equal(g.passed, true, g.detail);
+  assert.equal(g.evidence?.cause, 'assertion');
+});
+
+test('red: a real TypeScript syntax error is still rejected', () => {
+  const run = res(1, tail('SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: x  Expected a semicolon'));
+  assert.equal(testsRedGate(run, GREEN, rc).passed, false);
+});
