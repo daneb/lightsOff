@@ -43,6 +43,17 @@ export function testsOnlyGate(diff: WorkingDiff, testGlobs: string[]): GateResul
   return nonTest.length ? fail('tests-only', `non-test files changed: ${nonTest.join(', ')}`) : pass('tests-only', `${diff.files.length} test file(s) only`);
 }
 
+/** PR size: implementation and tests are each held to maxLines; files are counted together. */
+export function prBudgetGate(diff: WorkingDiff, testGlobs: string[], maxLines: number, maxFiles: number): GateResult {
+  const lines = (tests: boolean) => diff.files.filter((f) => matchAny(f.path, testGlobs) === tests).reduce((n, f) => n + f.added + f.removed, 0);
+  const impl = lines(false);
+  const tests = lines(true);
+  const ok = impl <= maxLines && tests <= maxLines && diff.files.length <= maxFiles;
+  const detail = `implementation ${impl}/${maxLines} lines, tests ${tests}/${maxLines} lines, ${diff.files.length}/${maxFiles} files`;
+  const evidence = { implLines: impl, testLines: tests, files: diff.files.length };
+  return ok ? pass('diff-budget', detail, evidence) : fail('diff-budget', `PR over budget: ${detail}`, evidence);
+}
+
 export function diffBudgetGate(diff: WorkingDiff, maxLines: number, maxFiles: number): GateResult {
   const ok = diff.changedLines <= maxLines && diff.files.length <= maxFiles;
   const detail = `${diff.changedLines}/${maxLines} lines, ${diff.files.length}/${maxFiles} files`;

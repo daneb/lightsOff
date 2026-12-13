@@ -6,7 +6,7 @@ import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
-import { chainGate, diffBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
+import { chainGate, diffBudgetGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, execShell } from '../sandbox/exec.ts';
@@ -236,7 +236,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     if (plan.stages.includes('architect')) {
       const a = await stage<Design>(ctx, 'architect', undefined, {
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
-        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines.` +
+        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines of implementation (its tests get a separate budget of ${plan.budgets.maxChangedLines} lines; estimatedLines is implementation only).` +
           (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : ''),
         artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
         hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs, grants },
@@ -314,7 +314,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   let testFiles: string[] = [];
   const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: base,
-    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail.`,
+    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail. The shell runs only that command (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
     artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { testCommand: ctx.repo.testCommand, testGlobs } },
   }, async (dir, out) => {
     const diff = await workingDiff(dir);
@@ -330,6 +330,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   });
   if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
   let head = t.commit;
+  // The tests passed their own diff budget at the test stage; the developer's budget covers the implementation only.
+  const testCommit = t.commit;
   const testHashes = await (async () => {
     const dir = join(deps.config.home, 'work', ctx.runId, `hash-${slice.id}`);
     await createWorktree(ctx.mirror, dir, null, head);
@@ -341,13 +343,13 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
     const d = await stage<ChangeReport>(ctx, 'developer', slice, {
       branch, baseRef: head,
-      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${ctx.repo.testCommand}\`.`,
+      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${ctx.repo.testCommand}\`. The shell runs only that command (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
       artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
     }, async (dir) => {
       const diff = await workingDiff(dir);
       const after = await hashFiles(dir, testFiles);
       const run = await runTests(ctx, dir);
-      const total = await rangeDiff(dir, base, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
+      const total = await rangeDiff(dir, testCommit, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
         protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []),
@@ -385,8 +387,9 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   }, async (_dir, out) => [securityGate(out.output!, det)]);
   if (!s.out.ok || s.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: security gate failed (${s.out.error ?? s.gates.find((g) => !g.passed)?.detail})`);
 
-  // e. Final PR-size gate on the whole slice branch
-  const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', diffBudgetGate(prDiff, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
+  // e. Final PR-size gate on the whole slice branch: tests and implementation each get the line budget
+  // (as at their own stages); files are counted for the PR as a whole.
+  const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', prBudgetGate(prDiff, testGlobs, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
   if (!budget.passed) throw new Error(`slice ${slice.id}: PR over budget`);
   emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines });
   return head;
