@@ -1,0 +1,151 @@
+import { Projector } from '../core/projections.ts';
+import type { EnvironmentManifest } from '../contracts/schemas.ts';
+import * as analyst from './analyst.ts';
+import type { FactoryDeps } from './deps.ts';
+import { draftSpec, runStream, startRun } from './pipeline.ts';
+import * as supervisor from './supervisor.ts';
+
+/**
+ * The factory facade used by the API: setup, intake, dispatch queue and human approvals.
+ * All state lives in the ledger; this class only holds in-flight promises.
+ */
+export class Factory {
+  readonly deps: FactoryDeps;
+  readonly projector = new Projector();
+  readonly #pendingPr = new Map<string, (ok: boolean) => void>();
+  readonly #queue: string[] = [];
+  #active = 0;
+  readonly maxParallelRuns: number;
+  readOnly = false;
+
+  constructor(deps: FactoryDeps, opts: { maxParallelRuns?: number } = {}) {
+    this.deps = deps;
+    this.maxParallelRuns = opts.maxParallelRuns ?? 2;
+  }
+
+  boot(): { chainOk: boolean } {
+    const { ledger } = this.deps;
+    const chain = ledger.verifyChain();
+    this.projector.applyAll(ledger.all());
+    ledger.subscribe((e) => this.projector.apply(e));
+    if (!chain.ok) {
+      this.readOnly = true;
+      ledger.append({ stream: 'factory', type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { id: 'ledger-integrity', severity: 'critical', message: `Ledger chain broken at ${chain.brokenAt}: ${chain.reason}` } });
+      return { chainOk: false };
+    }
+    const m = this.manifest();
+    if (m) this.deps.drivers.manifestDriver = m.driver.name;
+    // Runs that were in flight when the factory stopped can't be resumed safely.
+    for (const run of Object.values(this.projector.state.runs)) {
+      if (run.status === 'running' || run.status === 'awaiting-approval') {
+        ledger.append({ stream: runStream(run.id), type: 'run.abandoned', actor: 'factory', payload: { reason: 'factory restarted during run' } });
+        ledger.append({ stream: `work:${run.workId}`, type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId: run.id } });
+      }
+    }
+    ledger.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: { chainEvents: chain.count, head: chain.head } });
+    return { chainOk: true };
+  }
+
+  #guard() {
+    if (this.readOnly) throw new Error('factory is in read-only mode: ledger integrity failure');
+  }
+
+  manifest(): EnvironmentManifest | undefined {
+    return analyst.verifiedManifest(this.deps);
+  }
+
+  // ── Setup (Analyst) ──
+  startSetup() { this.#guard(); analyst.startSetup(this.deps); }
+  async setupAnswer(text: string) { this.#guard(); await analyst.answer(this.deps, text); }
+  editDraft(draft: analyst.DraftManifest) { this.#guard(); analyst.editDraft(this.deps, draft); }
+  async verify() { this.#guard(); return analyst.verify(this.deps); }
+
+  // ── Intake (Supervisor) ──
+  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request' }): Promise<string> {
+    this.#guard();
+    const id = supervisor.createWork(this.deps, input);
+    if (input.mode === 'spec') void this.draftSpec(id);
+    else void this.#assessAndMaybeDispatch(id);
+    return id;
+  }
+
+  async reply(workId: string, text: string) {
+    this.#guard();
+    if (/\b(draft|write) (the |a )?spec\b/i.test(text)) {
+      this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
+      return this.draftSpec(workId);
+    }
+    const w = await supervisor.reply(this.deps, workId, text, this.manifest());
+    this.#maybeDispatch(w);
+  }
+
+  async draftSpec(workId: string) {
+    this.#guard();
+    const m = this.manifest();
+    if (!m) return supervisor.assess(this.deps, workId, undefined);
+    this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: 'Asking the **Spec Writer** to draft a specification (read-only access to the repo)…' } });
+    await draftSpec(this.deps, workId, m);
+  }
+
+  async acceptSpec(workId: string) {
+    this.#guard();
+    supervisor.acceptSpec(this.deps, workId);
+    await this.#assessAndMaybeDispatch(workId);
+  }
+
+  approvePlan(workId: string) {
+    this.#guard();
+    supervisor.approvePlan(this.deps, workId);
+    this.#enqueue(workId);
+  }
+
+  approvePr(runId: string, ok: boolean) {
+    const resolve = this.#pendingPr.get(runId);
+    if (!resolve) throw new Error('no pending approval for this run');
+    this.#pendingPr.delete(runId);
+    resolve(ok);
+  }
+
+  acknowledge(runId: string, note: string) {
+    this.deps.ledger.append({ stream: runStream(runId), type: 'run.acknowledged', actor: 'user', payload: { note } });
+  }
+
+  async #assessAndMaybeDispatch(workId: string) {
+    const w = await supervisor.assess(this.deps, workId, this.manifest());
+    this.#maybeDispatch(w);
+  }
+
+  #maybeDispatch(w: supervisor.WorkState) {
+    if (w.status === 'queued') this.#enqueue(w.id);
+  }
+
+  #enqueue(workId: string) {
+    this.#queue.push(workId);
+    this.#pump();
+  }
+
+  #pump() {
+    while (this.#active < this.maxParallelRuns && this.#queue.length) {
+      const workId = this.#queue.shift()!;
+      const m = this.manifest();
+      if (!m) continue;
+      this.#active++;
+      const handle = startRun(this.deps, workId, m, {
+        awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
+      });
+      void handle.done.finally(() => {
+        this.#active--;
+        this.#pump();
+      });
+    }
+  }
+
+  /** Test helper: wait until no run is active or queued. */
+  async idle(timeoutMs = 120_000): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    while (this.#active > 0 || this.#queue.length > 0) {
+      if (Date.now() > until) throw new Error('timeout waiting for factory to go idle');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+}

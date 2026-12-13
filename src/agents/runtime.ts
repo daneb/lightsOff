@@ -1,0 +1,136 @@
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { newId, randomToken } from '../core/canonical.ts';
+import { newSpanId, type SpanContext } from '../core/telemetry.ts';
+import { issue, summarize, type AgentContract, type IssuedContract } from '../contracts/contract.ts';
+import { systemPromptFor } from '../contracts/playbooks.ts';
+import { jsonSchemaFor } from '../contracts/schemas.ts';
+import type { DriverEvent } from '../drivers/types.ts';
+import { schemaGate, type GateResult } from '../safety/gates.ts';
+import { TripwireMonitor, type Trip } from '../safety/tripwires.ts';
+import { scrubbedEnv } from '../sandbox/env.ts';
+import { plantDecoy } from '../sandbox/workspace.ts';
+import { buildContext, type Artifacts } from './context.ts';
+import type { FactoryDeps } from './deps.ts';
+
+export interface AgentInvocation {
+  contract: AgentContract;
+  stream: string;
+  stageId: string;
+  trace: SpanContext;
+  task: string;
+  artifacts: Artifacts;
+  /** Stage worktree. Omit for no-tool agents: they get an empty scratch directory. */
+  cwd?: string;
+  hints?: Record<string, unknown>;
+  issuedFor: IssuedContract['issuedFor'];
+}
+
+export interface AgentOutcome<T = unknown> {
+  ok: boolean;
+  output?: T;
+  error?: string;
+  contract: IssuedContract;
+  monitor: TripwireMonitor;
+  trips: Trip[];
+  gate: GateResult;
+  usage: { inputTokens: number; outputTokens: number; costUsd: number; turns: number };
+  durationMs: number;
+}
+
+/**
+ * Run one agent under one contract. Every step is written to the ledger:
+ * contract.issued → context.provided → agent.telemetry* → tripwire.tripped* → agent.output → gate.evaluated
+ */
+export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocation): Promise<AgentOutcome<T>> {
+  const { ledger, blobs, telemetry, config } = deps;
+  const started = Date.now();
+  const role = inv.contract.role;
+  const actor = `agent:${role}`;
+  const span: SpanContext = { traceId: inv.trace.traceId, spanId: newSpanId(), parentSpanId: inv.trace.spanId };
+  const contract = issue(inv.contract, inv.issuedFor);
+  const driver = deps.drivers.forRole(role);
+
+  ledger.append({ stream: inv.stream, type: 'contract.issued', actor: 'agent:supervisor', payload: { stageId: inv.stageId, role, driver: driver.name, contract } });
+
+  const ctx = buildContext(contract, inv.artifacts, inv.task);
+  const contextHash = blobs.put(ctx.prompt);
+  ledger.append({ stream: inv.stream, type: 'context.provided', actor: 'factory', payload: { stageId: inv.stageId, role, provided: ctx.provided, withheld: ctx.withheld, contextHash, bytes: ctx.prompt.length } });
+
+  let scratch: string | undefined;
+  const cwd = inv.cwd ?? (scratch = join(config.home, 'scratch', newId('sc')));
+  mkdirSync(cwd, { recursive: true });
+  const canary = `FCANARY${randomToken(18)}`;
+  if (inv.cwd && contract.tools.allow.length) plantDecoy(cwd, canary);
+
+  const abort = new AbortController();
+  const monitor = new TripwireMonitor({
+    contract,
+    canary,
+    cwd,
+    protectedPaths: config.protectedPaths,
+    abort: () => abort.abort(),
+    onTrip: (t) => ledger.append({ stream: inv.stream, type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { stageId: inv.stageId, role, ...t } }),
+  });
+
+  let lastTextAt = 0;
+  const onEvent = (ev: DriverEvent) => {
+    monitor.onEvent(ev);
+    const base = { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId };
+    if (ev.kind === 'tool_use') {
+      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': JSON.stringify(ev.input).slice(0, 400) });
+    } else if (ev.kind === 'usage') {
+      telemetry.event(inv.stream, span, 'llm.usage', { ...base, 'llm.input_tokens': ev.inputTokens, 'llm.output_tokens': ev.outputTokens, 'llm.cost_usd': ev.costUsd ?? 0, 'llm.model': ev.model ?? '' });
+    } else if (ev.kind === 'text' && Date.now() - lastTextAt > 750) {
+      lastTextAt = Date.now();
+      telemetry.event(inv.stream, span, 'agent.thought', { ...base, text: ev.text.slice(0, 400) });
+    } else if (ev.kind === 'log' && ev.level !== 'info') {
+      telemetry.event(inv.stream, span, 'agent.log', { ...base, level: ev.level, text: ev.text.slice(0, 400) });
+    } else if (ev.kind === 'tool_result' && ev.isError) {
+      telemetry.event(inv.stream, span, 'tool.error', { ...base, 'tool.name': ev.tool ?? '', text: ev.text.slice(0, 300) });
+    }
+  };
+
+  const result = await driver.run({
+    contract,
+    systemPrompt: systemPromptFor(role, summarize(contract)),
+    prompt: ctx.prompt,
+    outputKind: contract.output,
+    outputJsonSchema: jsonSchemaFor(contract.output),
+    cwd,
+    env: scrubbedEnv(driver.name, canary),
+    signal: abort.signal,
+    onEvent,
+    hints: inv.hints,
+  });
+
+  monitor.scanText(result.rawText, 'final output');
+  if (result.output !== undefined) monitor.scanText(JSON.stringify(result.output), 'structured output');
+  if (result.usage.turns > contract.budgets.maxTurns) monitor.checkBudget('turn', `${result.usage.turns}/${contract.budgets.maxTurns}`);
+  if (result.timedOut) monitor.checkBudget('time', `${contract.budgets.timeoutMs}ms`);
+  if (result.usage.costUsd > contract.budgets.maxUsd) monitor.checkBudget('cost', `$${result.usage.costUsd}`);
+
+  const gate = result.output !== undefined ? schemaGate(contract.output, result.output) : { gate: 'schema' as const, passed: false, detail: result.error ?? 'no output' };
+  const outputHash = result.output !== undefined ? blobs.put(JSON.stringify(result.output, null, 2)) : undefined;
+  const durationMs = Date.now() - started;
+  ledger.append({
+    stream: inv.stream, type: 'agent.output', actor,
+    payload: { stageId: inv.stageId, role, driver: driver.name, ok: result.ok, error: result.error ?? null, outputKind: contract.output, outputHash: outputHash ?? null, output: (result.output as Record<string, unknown>) ?? null, usage: result.usage, durationMs },
+  });
+  ledger.append({ stream: inv.stream, type: 'gate.evaluated', actor: 'factory:gate', payload: { stageId: inv.stageId, role, ...gate, value: undefined } });
+  void telemetry.exportSpan(span, `agent.${role}`, started, Date.now(), { 'agent.role': role, 'agent.driver': driver.name, 'llm.cost_usd': result.usage.costUsd, 'tripwires': monitor.trips.length }, result.ok && gate.passed);
+
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+  const ok = result.ok && gate.passed && !monitor.halted;
+  return {
+    ok,
+    output: (gate as { value?: unknown }).value as T | undefined,
+    error: ok ? undefined : monitor.halted ? 'halted by tripwire' : result.error ?? gate.detail,
+    contract,
+    monitor,
+    trips: monitor.trips,
+    gate,
+    usage: result.usage,
+    durationMs,
+  };
+}

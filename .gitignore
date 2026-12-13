@@ -1,0 +1,5 @@
+node_modules/
+.factory/
+web/dist/
+examples/demo-repo/
+*.log

@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "lightsoff", "runtimeExecutable": "node", "runtimeArgs": ["src/server/main.ts"], "port": 7431 }
+  ]
+}

@@ -1,0 +1,97 @@
+import { createServer, type ServerResponse } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { randomToken } from '../core/canonical.ts';
+import { loadConfig, type FactoryConfig } from '../core/config.ts';
+import type { LedgerEvent } from '../core/ledger.ts';
+import { createDeps } from '../agents/deps.ts';
+import { Factory } from '../agents/orchestrator.ts';
+import { INTERVIEW } from '../agents/analyst.ts';
+import { contractFor, ROLES } from '../contracts/roles.ts';
+import { PLAYBOOKS } from '../contracts/playbooks.ts';
+import { readJson, Router, sendJson, serveStatic } from './http.ts';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+export function buildApp(factory: Factory, config: FactoryConfig) {
+  const token = randomToken(24);
+  const sse = new Set<ServerResponse>();
+  const { ledger, blobs } = factory.deps;
+
+  ledger.subscribe((e: LedgerEvent) => {
+    const data = `id: ${e.seq}\nevent: ledger\ndata: ${JSON.stringify(e)}\n\n`;
+    for (const res of sse) res.write(data);
+  });
+  setInterval(() => { for (const res of sse) res.write(': keepalive\n\n'); }, 15_000).unref();
+
+  const r = new Router();
+  r.on('GET', '/api/session', () => ({ token, readOnly: factory.readOnly }));
+  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths } }));
+  r.on('GET', '/api/ledger', (req) => {
+    const url = new URL(req.url!, 'http://x');
+    const after = Number(url.searchParams.get('after') ?? 0);
+    const stream = url.searchParams.get('stream');
+    if (stream) return stream.endsWith('*') ? ledger.streamPrefix(stream.slice(0, -1)) : ledger.stream(stream);
+    return after ? ledger.all(after, 500) : ledger.recent(Number(url.searchParams.get('limit') ?? 300));
+  });
+  r.on('GET', '/api/ledger/verify', () => ledger.verifyChain());
+  r.on('GET', '/api/blobs/:hash', (_req, _res, p) => ({ hash: p.hash, content: blobs.get(p.hash) }));
+  r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
+
+  r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });
+  r.on('POST', '/api/setup/answer', (_q, _s, _p, b) => { void factory.setupAnswer(String(b.text ?? '')); return { ok: true }; });
+  r.on('POST', '/api/setup/draft', (_q, _s, _p, b) => { factory.editDraft(b.draft); return { ok: true }; });
+  r.on('POST', '/api/setup/verify', () => { void factory.verify(); return { ok: true }; });
+
+  r.on('POST', '/api/work', async (_q, _s, _p, b) => ({ id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request' }) }));
+  r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { void factory.reply(p.id, String(b.text ?? '')); return { ok: true }; });
+  r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { void factory.draftSpec(p.id); return { ok: true }; });
+  r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { void factory.acceptSpec(p.id); return { ok: true }; });
+  r.on('POST', '/api/work/:id/approve', (_q, _s, p) => { factory.approvePlan(p.id); return { ok: true }; });
+  r.on('POST', '/api/runs/:id/approve-pr', (_q, _s, p, b) => { factory.approvePr(p.id, b.ok !== false); return { ok: true }; });
+  r.on('POST', '/api/runs/:id/acknowledge', (_q, _s, p, b) => { factory.acknowledge(p.id, String(b.note ?? 'acknowledged')); return { ok: true }; });
+
+  const allowedHosts = new Set([`127.0.0.1:${config.server.port}`, `localhost:${config.server.port}`]);
+
+  return createServer(async (req, res) => {
+    try {
+      // DNS-rebinding guard: only answer to localhost host headers.
+      if (!allowedHosts.has(String(req.headers.host))) return sendJson(res, 421, { error: 'misdirected request' });
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname === '/api/stream') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        res.write(`event: hello\ndata: ${JSON.stringify(ledger.head)}\n\n`);
+        sse.add(res);
+        req.on('close', () => sse.delete(res));
+        return;
+      }
+      if (url.pathname.startsWith('/api/')) {
+        const m = r.match(req.method ?? 'GET', url.pathname);
+        if (!m) return sendJson(res, 404, { error: 'not found' });
+        if (req.method !== 'GET' && req.headers['x-factory-token'] !== token) return sendJson(res, 403, { error: 'missing or invalid x-factory-token' });
+        const body = req.method === 'GET' ? {} : await readJson(req);
+        const result = await m.handler(req, res, m.params, body);
+        if (!res.headersSent) sendJson(res, 200, result ?? { ok: true });
+        return;
+      }
+      if (!serveStatic(join(ROOT, 'web', 'dist'), url.pathname, res)) {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('lightsOff API is running. Build the UI with `pnpm build:web`, or run `pnpm dev:web` for the dev server.');
+      }
+    } catch (err: any) {
+      if (!res.headersSent) sendJson(res, err?.status ?? 500, { error: String(err?.message ?? err) });
+    }
+  });
+}
+
+if (import.meta.main) {
+  const config = loadConfig(ROOT);
+  const factory = new Factory(createDeps(config));
+  const { chainOk } = factory.boot();
+  const server = buildApp(factory, config);
+  server.listen(config.server.port, config.server.host, () => {
+    const head = factory.deps.ledger.head;
+    console.log(`\n  lightsOff dark factory  →  http://${config.server.host}:${config.server.port}`);
+    console.log(`  ledger: ${config.home}/ledger.db  (${head.seq} events, head ${head.hash.slice(0, 12)}…, chain ${chainOk ? 'intact' : 'BROKEN: read-only'})\n`);
+  });
+}

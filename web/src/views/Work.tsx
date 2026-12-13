@@ -1,0 +1,105 @@
+import { useState } from 'react';
+import { post, timeOf } from '../api';
+import { Badge, Empty, Meter, Panel, statusTone } from '../components/ui';
+import { Chat } from './Setup';
+
+function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => void }) {
+  const repos = state.setup.manifest?.repos ?? [];
+  const [title, setTitle] = useState('');
+  const [request, setRequest] = useState('');
+  const [repoId, setRepoId] = useState('');
+  const [mode, setMode] = useState<'request' | 'spec'>('request');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Panel title="New work">
+      <div className="form">
+        <label>Title<input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add slugify(text) to textkit" /></label>
+        <label>Target repository
+          <select value={repoId} onChange={(e) => setRepoId(e.target.value)}>
+            <option value="">{repos.length ? 'Select…' : 'No verified repos: complete Setup'}</option>
+            {repos.map((r: any) => <option key={r.id} value={r.id}>{r.name}  ·  {r.location}</option>)}
+          </select>
+        </label>
+        <div className="seg">
+          <button className={mode === 'request' ? 'on' : ''} onClick={() => setMode('request')}>I'll write the spec</button>
+          <button className={mode === 'spec' ? 'on' : ''} onClick={() => setMode('spec')}>Draft the spec for me</button>
+        </div>
+        <label>{mode === 'request' ? 'Specification' : 'What do you want?'}
+          <textarea rows={9} value={request} onChange={(e) => setRequest(e.target.value)} placeholder={mode === 'request' ? 'Problem statement…\n\n- Given … when … then …\n\nNon-goals: …\nConstraints: …' : 'Describe the feature in a sentence or two. The Spec Writer drafts Gherkin acceptance criteria for you to accept.'} />
+        </label>
+        <button className="btn primary" disabled={busy || !request.trim() || (!repoId && repos.length > 1)} onClick={async () => {
+          setBusy(true);
+          try { const { id } = await post('/api/work', { title: title || request.split('\n')[0].slice(0, 60), request, repoId: repoId || repos[0]?.id, mode }); onCreated(id); setTitle(''); setRequest(''); } finally { setBusy(false); }
+        }}>Submit to Supervisor</button>
+      </div>
+    </Panel>
+  );
+}
+
+function WorkDetail({ w, go }: { w: any; go: (p: string) => void }) {
+  const last = w.messages.at(-1);
+  const busy = last?.from === 'user' || w.status === 'scoping';
+  return (
+    <div className="grid-2 narrow-right">
+      <Panel title={<>{w.title} <Badge tone={statusTone(w.status)}>{w.status}</Badge></>}>
+        <Chat messages={w.messages} busy={busy && !['done', 'failed', 'halted', 'running', 'queued'].includes(w.status)} placeholder="Answer the Supervisor's questions, or say “draft the spec”…" onSend={(text) => post(`/api/work/${w.id}/reply`, { text })} />
+      </Panel>
+      <div className="stack">
+        <Panel title="Supervisor assessment">
+          {w.scope ? (
+            <>
+              <div className="kv"><span>Scope readiness</span><strong>{w.scope.score}/100</strong></div>
+              <Meter value={w.scope.score} tone={w.scope.ready ? 'green' : 'amber'} />
+              {w.scope.missing?.length > 0 && <div className="xs dim">missing: {w.scope.missing.join(', ')}</div>}
+            </>
+          ) : <Empty>Assessing…</Empty>}
+          {w.complexity && (
+            <>
+              <div className="kv"><span>Complexity</span><strong>{w.complexity.score}/10 · <Badge tone="violet">track {w.complexity.track}</Badge></strong></div>
+              <Meter value={w.complexity.score} max={10} tone={w.complexity.score > 6 ? 'red' : w.complexity.score > 4 ? 'amber' : 'green'} />
+              <ul className="xs factors">{w.complexity.factors.map((f: any, i: number) => <li key={i}>+{f.weight} {f.name} <span className="dim">({f.evidence})</span></li>)}</ul>
+            </>
+          )}
+        </Panel>
+        {w.plan && (
+          <Panel title="Plan">
+            <div className="chips">{w.plan.stages.map((s: string) => <Badge key={s} tone="sky">{s} {w.plan.drivers[s] ? `· ${w.plan.drivers[s]}` : ''}</Badge>)}</div>
+            <div className="xs dim">≤ {w.plan.maxSlices} slice(s) · ≤ {w.plan.budgets.maxChangedLines} lines / {w.plan.budgets.maxFiles} files per PR</div>
+            {w.status === 'awaiting-approval' && <button className="btn primary" onClick={() => post(`/api/work/${w.id}/approve`)}>Approve plan & dispatch</button>}
+          </Panel>
+        )}
+        {w.spec && !w.specAccepted && (
+          <Panel title="Drafted spec">
+            <div className="xs dim">{w.spec.acceptanceCriteria.length} acceptance criteria</div>
+            <button className="btn primary" onClick={() => post(`/api/work/${w.id}/accept-spec`)}>Accept spec</button>
+          </Panel>
+        )}
+        {!w.spec && w.status === 'needs-info' && (
+          <Panel title="Stuck?"><button className="btn" onClick={() => post(`/api/work/${w.id}/draft-spec`)}>Ask the Spec Writer to draft it</button></Panel>
+        )}
+        {w.runIds.length > 0 && (
+          <Panel title="Runs">{w.runIds.map((id: string) => <div key={id}><a onClick={() => go(`runs/${id}`)} className="mono">{id}</a></div>)}</Panel>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function Work({ state, route, go }: { state: any; route: string[]; go: (p: string) => void }) {
+  const works = Object.values<any>(state.works).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const selected = route[1] ? state.works[route[1]] : undefined;
+  return (
+    <div className="grid-work">
+      <Panel title="Work items" right={<button className="btn ghost" onClick={() => go('work')}>+ New</button>} className="work-list">
+        {works.length === 0 && <Empty>Nothing yet.</Empty>}
+        {works.map((w) => (
+          <div key={w.id} className={`list-item ${selected?.id === w.id ? 'sel' : ''}`} onClick={() => go(`work/${w.id}`)}>
+            <div className="li-title">{w.title}</div>
+            <div className="li-sub"><Badge tone={statusTone(w.status)}>{w.status}</Badge><span className="dim xs">{timeOf(w.createdAt)}</span></div>
+          </div>
+        ))}
+      </Panel>
+      <div>{selected ? <WorkDetail w={selected} go={go} /> : <NewWork state={state} onCreated={(id) => go(`work/${id}`)} />}</div>
+    </div>
+  );
+}

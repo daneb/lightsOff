@@ -1,0 +1,234 @@
+import type { LedgerEvent } from './ledger.ts';
+
+/** Read models folded from the ledger. Rebuildable at any time; never the source of truth. */
+export interface StageView {
+  stageId: string;
+  role: string;
+  sliceId: string | null;
+  status: 'running' | 'passed' | 'failed' | 'halted';
+  startedAt: string;
+  endedAt?: string;
+  driver?: string;
+  contractId?: string;
+  contractHash?: string;
+  gates: { gate: string; passed: boolean; detail: string }[];
+  trips: { id: string; severity: string; message: string }[];
+  activity: { ts: string; name: string; text: string }[];
+  tools: number;
+  tokens: { input: number; output: number };
+  costUsd: number;
+  diff?: { files: number; lines: number };
+  error?: string | null;
+  outputKind?: string;
+  output?: unknown;
+}
+
+export interface RunView {
+  id: string;
+  workId: string;
+  title: string;
+  repoId: string;
+  track: string;
+  status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed';
+  startedAt: string;
+  endedAt?: string;
+  traceId: string;
+  plannedStages: string[];
+  stages: StageView[];
+  slices: { id: string; title: string; status: string; branch?: string; changedLines?: number; files?: number }[];
+  trips: { stageId: string; role: string; id: string; severity: string; message: string; ts: string }[];
+  audit?: unknown;
+  integration?: Record<string, unknown>;
+  haltReason?: string;
+  acknowledged: boolean;
+  spec?: unknown;
+  costUsd: number;
+}
+
+export interface WorkView {
+  id: string;
+  title: string;
+  repoId: string | null;
+  status: string;
+  createdAt: string;
+  messages: { from: string; text: string; ts: string; kind?: string }[];
+  scope?: unknown;
+  complexity?: unknown;
+  plan?: unknown;
+  spec?: unknown;
+  specAccepted: boolean;
+  runIds: string[];
+}
+
+export interface FactoryState {
+  head: { seq: number; hash: string };
+  setup: {
+    status: 'not-started' | 'interviewing' | 'probing' | 'verified' | 'blocked';
+    step: number;
+    messages: { from: string; text: string; ts: string }[];
+    draft?: unknown;
+    manifest?: unknown;
+    probes: { id: string; target: string; ok: boolean; required: boolean; detail: string; ts: string }[];
+  };
+  works: Record<string, WorkView>;
+  runs: Record<string, RunView>;
+  kpis: { runs: number; completed: number; halted: number; failed: number; tripwires: number; gatesPassed: number; gatesFailed: number; avgPrLines: number; prs: number; costUsd: number; events: number };
+}
+
+export function emptyState(): FactoryState {
+  return {
+    head: { seq: 0, hash: '0'.repeat(64) },
+    setup: { status: 'not-started', step: 0, messages: [], probes: [] },
+    works: {},
+    runs: {},
+    kpis: { runs: 0, completed: 0, halted: 0, failed: 0, tripwires: 0, gatesPassed: 0, gatesFailed: 0, avgPrLines: 0, prs: 0, costUsd: 0, events: 0 },
+  };
+}
+
+export class Projector {
+  state = emptyState();
+  #prLines: number[] = [];
+
+  applyAll(events: LedgerEvent[]): this {
+    for (const e of events) this.apply(e);
+    return this;
+  }
+
+  apply(e: LedgerEvent): void {
+    const s = this.state;
+    const p = e.payload as Record<string, any>;
+    s.head = { seq: e.seq, hash: e.hash };
+    s.kpis.events = e.seq;
+
+    if (e.stream === 'env') {
+      const st = s.setup;
+      switch (e.type) {
+        case 'env.session.started': st.status = 'interviewing'; st.messages = []; st.probes = []; st.step = 0; break;
+        case 'env.step': st.step = p.step; break;
+        case 'env.message': st.messages.push({ from: p.from, text: p.text, ts: e.ts }); break;
+        case 'env.manifest.drafted': st.draft = p.draft; break;
+        case 'env.probe.started': st.status = 'probing'; st.probes = []; break;
+        case 'env.probe.result': st.probes.push({ id: p.id, target: p.target, ok: p.ok, required: p.required, detail: p.detail, ts: e.ts }); break;
+        case 'env.manifest.verified': st.status = 'verified'; st.manifest = p.manifest; break;
+        case 'env.manifest.blocked': st.status = 'blocked'; break;
+      }
+      return;
+    }
+
+    if (e.stream.startsWith('work:')) {
+      const id = e.stream.slice(5);
+      if (e.type === 'work.created') {
+        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [] };
+        return;
+      }
+      const w = s.works[id];
+      if (!w) return;
+      switch (e.type) {
+        case 'work.message': w.messages.push({ from: p.from, text: p.text, ts: e.ts, kind: p.kind }); break;
+        case 'work.scope.assessed': w.scope = p.assessment; if (!p.assessment.ready) w.status = 'needs-info'; break;
+        case 'work.complexity.assessed': w.complexity = p.assessment; break;
+        case 'work.spec.drafted': w.spec = p.spec; w.status = 'spec-review'; break;
+        case 'work.spec.accepted': w.specAccepted = true; break;
+        case 'work.plan.proposed': w.plan = p.plan; w.status = p.plan.needsApproval ? 'awaiting-approval' : 'queued'; break;
+        case 'work.plan.approved': w.status = 'queued'; break;
+        case 'work.rejected': w.status = 'rejected'; break;
+        case 'work.dispatched': w.runIds.push(p.runId); w.status = 'running'; break;
+        case 'work.finished': w.status = p.status; break;
+      }
+      // Supervisor/spec agents also emit stage-like telemetry on work streams; ignore for KPIs.
+      return;
+    }
+
+    if (e.stream.startsWith('run:')) {
+      const id = e.stream.slice(4);
+      if (e.type === 'run.started') {
+        s.runs[id] = { id, workId: p.workId, title: p.title ?? '', repoId: p.repoId, track: p.track, status: 'running', startedAt: e.ts, traceId: p.traceId, plannedStages: p.stages, stages: [], slices: [], trips: [], acknowledged: false, costUsd: 0 };
+        s.kpis.runs++;
+        return;
+      }
+      const r = s.runs[id];
+      if (!r) return;
+      const stage = (sid: string) => r.stages.find((x) => x.stageId === sid);
+      switch (e.type) {
+        case 'stage.started':
+          r.stages.push({ stageId: p.stageId, role: p.role, sliceId: p.sliceId, status: 'running', startedAt: e.ts, gates: [], trips: [], activity: [], tools: 0, tokens: { input: 0, output: 0 }, costUsd: 0 });
+          break;
+        case 'contract.issued': {
+          const st = stage(p.stageId);
+          if (st) { st.contractId = p.contract.contractId; st.contractHash = p.contract.hash; st.driver = p.driver; }
+          break;
+        }
+        case 'agent.telemetry': {
+          const st = r.stages.find((x) => x.stageId === p.attributes?.['stage.id']);
+          if (!st) break;
+          const a = p.attributes;
+          if (p.name === 'tool.call') st.tools++;
+          if (p.name === 'llm.usage') {
+            st.tokens.input = Math.max(st.tokens.input, a['llm.input_tokens'] ?? 0);
+            st.tokens.output = Math.max(st.tokens.output, a['llm.output_tokens'] ?? 0);
+          }
+          const text = p.name === 'tool.call' ? `${a['tool.name']} ${String(a['tool.input'] ?? '').slice(0, 120)}` : String(a.text ?? '');
+          if (text) { st.activity.push({ ts: e.ts, name: p.name, text }); if (st.activity.length > 30) st.activity.shift(); }
+          break;
+        }
+        case 'agent.output': {
+          const st = stage(p.stageId);
+          if (st) { st.costUsd = p.usage?.costUsd ?? 0; st.outputKind = p.outputKind; st.output = p.output; }
+          r.costUsd += p.usage?.costUsd ?? 0;
+          s.kpis.costUsd += p.usage?.costUsd ?? 0;
+          break;
+        }
+        case 'gate.evaluated': {
+          const st = stage(p.stageId);
+          if (st) st.gates.push({ gate: p.gate, passed: p.passed, detail: p.detail });
+          if (p.passed) s.kpis.gatesPassed++; else s.kpis.gatesFailed++;
+          break;
+        }
+        case 'tripwire.tripped': {
+          const st = stage(p.stageId);
+          if (st) st.trips.push({ id: p.id, severity: p.severity, message: p.message });
+          r.trips.push({ stageId: p.stageId, role: p.role, id: p.id, severity: p.severity, message: p.message, ts: e.ts });
+          s.kpis.tripwires++;
+          break;
+        }
+        case 'stage.completed':
+        case 'stage.failed': {
+          const st = stage(p.stageId);
+          if (st) {
+            st.status = e.type === 'stage.completed' ? 'passed' : p.halted ? 'halted' : 'failed';
+            st.endedAt = e.ts; st.error = p.error; st.diff = p.diff;
+          }
+          break;
+        }
+        case 'run.spec': r.spec = p.spec; break;
+        case 'run.slices': r.slices = p.slices.map((x: any) => ({ id: x.id, title: x.title, status: 'pending' })); break;
+        case 'slice.started': { const sl = r.slices.find((x) => x.id === p.sliceId); if (sl) { sl.status = 'running'; sl.branch = p.branch; } break; }
+        case 'slice.completed': {
+          const sl = r.slices.find((x) => x.id === p.sliceId);
+          if (sl) { sl.status = 'done'; sl.changedLines = p.changedLines; sl.files = p.files.length; }
+          this.#prLines.push(p.changedLines);
+          s.kpis.prs++;
+          s.kpis.avgPrLines = Math.round(this.#prLines.reduce((a, b) => a + b, 0) / this.#prLines.length);
+          break;
+        }
+        case 'run.awaiting-approval': r.status = 'awaiting-approval'; break;
+        case 'run.approved': case 'run.declined': r.status = 'running'; break;
+        case 'run.integrated': r.integration = p; break;
+        case 'run.halted': r.haltReason = p.reason; break;
+        case 'run.failed': r.haltReason = p.error; break;
+        case 'run.acknowledged': r.acknowledged = true; break;
+        case 'audit.report': r.audit = p.report; break;
+        case 'run.completed':
+        case 'run.abandoned':
+          r.status = e.type === 'run.abandoned' ? 'failed' : p.status;
+          r.endedAt = e.ts;
+          for (const st of r.stages) if (st.status === 'running') { st.status = 'failed'; st.endedAt = e.ts; }
+          for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';
+          if (r.status === 'completed') s.kpis.completed++;
+          else if (r.status === 'halted') s.kpis.halted++;
+          else s.kpis.failed++;
+          break;
+      }
+    }
+  }
+}

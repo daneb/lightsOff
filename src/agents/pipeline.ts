@@ -1,0 +1,377 @@
+import { join } from 'node:path';
+import { newId } from '../core/canonical.ts';
+import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
+import type { Role } from '../contracts/contract.ts';
+import { contractFor } from '../contracts/roles.ts';
+import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
+import { chainGate, diffBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
+import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
+import { matchAny } from '../safety/tripwires.ts';
+import { exec, execShell } from '../sandbox/exec.ts';
+import { testEnv } from '../sandbox/env.ts';
+import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
+import { runAudit } from './auditor.ts';
+import type { FactoryDeps } from './deps.ts';
+import { runAgent, type AgentOutcome } from './runtime.ts';
+import { loadWork, specToMarkdown, workStream, type PlanProposal } from './supervisor.ts';
+
+export const runStream = (id: string) => `run:${id}`;
+
+class Halt extends Error {}
+
+interface RunCtx {
+  deps: FactoryDeps;
+  runId: string;
+  workId: string;
+  stream: string;
+  trace: SpanContext;
+  repo: RepoSpec;
+  manifest: EnvironmentManifest;
+  mirror: string;
+  baseRef: string;
+  plan: PlanProposal;
+  request: string;
+  sourcePrint: string;
+}
+
+function emit(ctx: RunCtx, type: string, payload: Record<string, unknown>, actor = 'factory') {
+  return ctx.deps.ledger.append({ stream: ctx.stream, type, actor, payload });
+}
+
+function gateEvent(ctx: RunCtx, stageId: string, role: string, g: GateResult) {
+  emit(ctx, 'gate.evaluated', { stageId, role, ...g }, 'factory:gate');
+  return g;
+}
+
+/** Make sure the user's own checkout hasn't changed underneath us (source-tamper tripwire). */
+async function checkSource(ctx: RunCtx, stageId: string, role: string) {
+  const now = await sourceFingerprint(ctx.repo.location);
+  if (now !== ctx.sourcePrint) {
+    emit(ctx, 'tripwire.tripped', { stageId, role, id: 'source-tamper', severity: 'critical', message: 'Source checkout changed during the run', evidence: ctx.repo.location }, 'factory:tripwire');
+    throw new Halt('source checkout tampered');
+  }
+}
+
+/** One stage = one fresh worktree = one agent = one contract. */
+async function stage<T>(
+  ctx: RunCtx,
+  role: Role,
+  slice: Slice | undefined,
+  opts: { branch: string; baseRef: string; task: string; artifacts: Record<string, unknown>; hints?: Record<string, unknown>; readOnly?: boolean },
+  after?: (dir: string, out: AgentOutcome<T>, stageId: string) => Promise<GateResult[]>,
+): Promise<{ out: AgentOutcome<T>; gates: GateResult[]; commit: string | null }> {
+  const { deps } = ctx;
+  const stageId = newId(`st_${role.replace('-', '')}`);
+  const dir = join(deps.config.home, 'work', ctx.runId, stageId);
+  emit(ctx, 'stage.started', { stageId, role, sliceId: slice?.id ?? null, branch: opts.branch });
+  await createWorktree(ctx.mirror, dir, opts.readOnly ? null : opts.branch, opts.baseRef);
+  let commit: string | null = null;
+  let gates: GateResult[] = [];
+  let out: AgentOutcome<T> | undefined;
+  try {
+    if (ctx.repo.installCommand) {
+      const inst = await execShell(ctx.repo.installCommand, { cwd: dir, env: testEnv(), timeoutMs: 600_000 });
+      if (inst.code !== 0) throw new Error(`install failed: ${(inst.stderr || inst.stdout).slice(-300)}`);
+    }
+    const contract = contractFor(role, { config: deps.config, repo: ctx.repo, slice });
+    contract.budgets.maxChangedLines = ctx.plan.budgets.maxChangedLines;
+    contract.budgets.maxFiles = ctx.plan.budgets.maxFiles;
+    out = await runAgent<T>(deps, {
+      contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir,
+      artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
+    });
+    await checkSource(ctx, stageId, role);
+
+    const diff = await workingDiff(dir);
+    out.monitor.checkDiff(diff);
+    if (out.monitor.halted) throw new Halt(`tripwire: ${out.trips.map((t) => t.id).join(', ')}`);
+    if (contract.fs.write.length === 0 && diff.files.length) {
+      gates.push(gateEvent(ctx, stageId, role, { gate: 'scope', passed: false, detail: `read-only agent changed ${diff.files.length} file(s)` }));
+    }
+    if (out.ok && after) for (const g of await after(dir, out, stageId)) gates.push(gateEvent(ctx, stageId, role, g));
+    const passed = out.ok && gates.every((g) => g.passed);
+    if (passed && !opts.readOnly && diff.files.length) {
+      const seq = deps.ledger.head.seq;
+      commit = await commitStage(dir, `${role}: ${slice?.title ?? 'stage'}`, {
+        'Factory-Run': ctx.runId, 'Factory-Stage': stageId, 'Factory-Role': role,
+        'Factory-Contract': out.contract.contractId, 'Factory-Ledger-Seq': String(seq),
+      });
+    }
+    emit(ctx, passed ? 'stage.completed' : 'stage.failed', {
+      stageId, role, sliceId: slice?.id ?? null, commit, error: passed ? null : out.error ?? gates.find((g) => !g.passed)?.detail ?? 'failed',
+      usage: out.usage, durationMs: out.durationMs, diff: { files: diff.files.length, lines: diff.changedLines },
+    });
+    return { out, gates, commit };
+  } catch (err) {
+    const halted = err instanceof Halt || out?.monitor.halted;
+    emit(ctx, 'stage.failed', { stageId, role, sliceId: slice?.id ?? null, error: String(err instanceof Error ? err.message : err), halted: !!halted });
+    if (halted) {
+      const q = quarantine(deps.config.home, dir, ctx.runId, stageId);
+      emit(ctx, 'stage.quarantined', { stageId, role, path: q }, 'factory:tripwire');
+      throw err instanceof Halt ? err : new Halt(String(err));
+    }
+    throw err;
+  } finally {
+    await removeWorktree(ctx.mirror, dir);
+  }
+}
+
+async function runTests(ctx: RunCtx, dir: string) {
+  return execShell(ctx.repo.testCommand!, { cwd: dir, env: testEnv(), timeoutMs: ctx.deps.config.budgets.stageTimeoutMs });
+}
+
+// ── Spec drafting (Supervisor asks the Spec Writer) ───────────────────────────────
+
+export async function draftSpec(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest): Promise<Spec | undefined> {
+  const w = loadWork(deps, workId);
+  if (!w) throw new Error('unknown work');
+  const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
+  const mirror = await ensureMirror(deps.config.home, repo.id, repo.location);
+  const dir = join(deps.config.home, 'work', 'specs', newId('sp'));
+  const base = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
+  await createWorktree(mirror, dir, null, base);
+  try {
+    const files = await trackedFiles(dir);
+    const out = await runAgent<Spec>(deps, {
+      contract: contractFor('spec-writer', { config: deps.config, repo }),
+      stream: workStream(workId), stageId: newId('st_spec'), trace: { traceId: newTraceId(), spanId: newSpanId() }, cwd: dir,
+      task: 'Write a testable specification for this request. Do not design the solution.',
+      artifacts: { 'work-request': w.request, 'repo-map': repoMap(files) },
+      hints: { request: w.request, title: w.title }, issuedFor: { workId },
+    });
+    if (out.ok && out.output) {
+      deps.ledger.append({ stream: workStream(workId), type: 'work.spec.drafted', actor: 'agent:spec-writer', payload: { spec: out.output } });
+      deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', kind: 'spec', text: `The Spec Writer drafted this. **Accept** it to continue, or reply with changes.\n\n${specToMarkdown(out.output)}` } });
+      return out.output;
+    }
+    deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Spec drafting failed: ${out.error}` } });
+    return undefined;
+  } finally {
+    await removeWorktree(mirror, dir);
+  }
+}
+
+// ── The run ───────────────────────────────────────────────────────────────────────
+
+export interface RunHandle {
+  runId: string;
+  done: Promise<void>;
+}
+
+export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }): RunHandle {
+  const w = loadWork(deps, workId)!;
+  const runId = newId('run');
+  deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
+  const done = executeRun(deps, runId, workId, manifest, approvals).catch((err) => {
+    deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000) } });
+    deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+  });
+  void w;
+  return { runId, done };
+}
+
+async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }) {
+  const w = loadWork(deps, workId)!;
+  const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
+  const plan = w.plan!;
+  const mirror = await ensureMirror(deps.config.home, repo.id, repo.location);
+  const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
+  const trace = { traceId: newTraceId(), spanId: newSpanId() };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location) };
+  emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
+
+  let status: 'completed' | 'halted' | 'failed' = 'completed';
+  let haltReason: string | undefined;
+  try {
+    const branchRoot = `${manifest.permissions.branchPrefix}${workId}`;
+    const files = await treeFiles(mirror, baseRef);
+
+    // 1. Spec (unless the user accepted one already)
+    let spec = w.specAccepted ? w.spec : undefined;
+    if (!spec) {
+      const s = await stage<Spec>(ctx, 'spec-writer', undefined, {
+        branch: `${branchRoot}/spec`, baseRef, readOnly: true,
+        task: 'Write a testable specification for this request. Do not design the solution.',
+        artifacts: { 'work-request': w.request, 'repo-map': repoMap(files) }, hints: { title: w.title },
+      });
+      if (!s.out.ok || !s.out.output) throw new Error(`spec stage failed: ${s.out.error}`);
+      spec = s.out.output;
+    }
+    emit(ctx, 'run.spec', { spec });
+
+    // 2. Design + slices (M+), otherwise one slice from the repo profile
+    let design: Design | undefined;
+    let slices: Slice[];
+    if (plan.stages.includes('architect')) {
+      const a = await stage<Design>(ctx, 'architect', undefined, {
+        branch: `${branchRoot}/design`, baseRef, readOnly: true,
+        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines.`,
+        artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
+        hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs },
+      }, async (_dir, out) => {
+        const d = out.output!;
+        const over = d.slices.filter((s) => s.estimatedLines > plan.budgets.maxChangedLines);
+        return [
+          { gate: 'diff-budget', passed: over.length === 0 && d.slices.length <= plan.maxSlices, detail: `${d.slices.length}/${plan.maxSlices} slice(s); over budget: ${over.map((s) => s.id).join(', ') || 'none'}` },
+          { gate: 'protected-paths', passed: !d.slices.some((s) => [...s.sourcePaths, ...s.testPaths].some((p) => matchAny(p, deps.config.protectedPaths))), detail: 'slice paths avoid protected paths' },
+        ];
+      });
+      if (!a.out.ok || !a.out.output || a.gates.some((g) => !g.passed)) throw new Error(`design stage failed: ${a.out.error ?? a.gates.find((g) => !g.passed)?.detail}`);
+      design = a.out.output;
+      slices = design.slices;
+    } else {
+      slices = [{ id: 'S1', title: spec.title, acceptanceCriteria: spec.acceptanceCriteria.map((a) => a.id), sourcePaths: repo.sourceGlobs ?? ['src/**'], testPaths: repo.testGlobs ?? ['test/**'], estimatedLines: 0, dependsOn: [] }];
+    }
+    emit(ctx, 'run.slices', { slices, design: design ?? null });
+
+    // 3. Slices in dependency waves, bounded parallelism
+    const heads = new Map<string, string>();
+    const remaining = [...slices];
+    while (remaining.length) {
+      const wave = remaining.filter((s) => s.dependsOn.every((d) => heads.has(d))).slice(0, deps.config.pipeline.maxParallelSlices);
+      if (!wave.length) throw new Error('slice dependency cycle');
+      const results = await Promise.all(wave.map((s) => runSlice(ctx, s, spec!, design, s.dependsOn.length ? heads.get(s.dependsOn.at(-1)!)! : baseRef, `${branchRoot}/${s.id.toLowerCase()}`)));
+      wave.forEach((s, i) => { heads.set(s.id, results[i]); remaining.splice(remaining.indexOf(s), 1); });
+    }
+
+    // 4. Integration (deterministic): chain check, then push / PR only if allowed AND approved
+    const chain = gateEvent(ctx, 'integrate', 'integrator', chainGate(deps.ledger.verifyChain()));
+    if (!chain.passed) throw new Halt('ledger integrity');
+    const branches = slices.map((s) => `${branchRoot}/${s.id.toLowerCase()}`);
+    const wantsRemote = manifest.permissions.push || manifest.permissions.openPr !== 'none';
+    let prUrls: string[] = [];
+    if (wantsRemote) {
+      emit(ctx, 'run.awaiting-approval', { kind: 'pr', branches });
+      const approved = deps.config.pipeline.prApproval ? await approvals.awaitPr(runId) : true;
+      emit(ctx, approved ? 'run.approved' : 'run.declined', { kind: 'pr' }, approved ? 'user' : 'user');
+      if (approved) prUrls = await integrate(ctx, branches, spec, slices);
+    }
+    emit(ctx, 'run.integrated', { branches, mirror, pushed: wantsRemote && prUrls.length > 0, prUrls, fetchHint: `git fetch ${mirror} ${branches.map((b) => `${b}:${b}`).join(' ')}` });
+  } catch (err) {
+    if (err instanceof Halt) {
+      status = 'halted';
+      haltReason = err.message;
+      emit(ctx, 'run.halted', { reason: err.message, needsAcknowledgement: true }, 'factory:tripwire');
+    } else {
+      status = 'failed';
+      haltReason = String(err instanceof Error ? err.message : err);
+      emit(ctx, 'run.failed', { error: haltReason });
+    }
+  }
+
+  // 5. Audit, always, including failed and halted runs.
+  try {
+    await runAudit(deps, ctx.stream, runId, trace);
+  } catch (err) {
+    emit(ctx, 'audit.failed', { error: String(err) });
+  }
+  emit(ctx, 'run.completed', { status, reason: haltReason ?? null });
+  deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: status === 'completed' ? 'done' : status, runId } });
+}
+
+async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | undefined, base: string, branch: string): Promise<string> {
+  const { deps, plan } = ctx;
+  const acs = spec.acceptanceCriteria.filter((a) => slice.acceptanceCriteria.includes(a.id));
+  const sliceView = { ...slice, acceptanceCriteria: acs };
+  const designSlice = design ? { summary: design.summary, adr: design.adr, interfaces: design.interfaces, modules: design.modules.filter((m) => m.files.some((f) => slice.sourcePaths.some((g) => f === g || matchAny(f, [g])))) } : undefined;
+  const contractT = contractFor('test-engineer', { config: deps.config, repo: ctx.repo, slice });
+  const testGlobs = contractT.fs.write;
+  emit(ctx, 'slice.started', { sliceId: slice.id, branch, base });
+
+  // a. Tests first (red)
+  let testFiles: string[] = [];
+  const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
+    branch, baseRef: base,
+    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail.`,
+    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { testCommand: ctx.repo.testCommand, testGlobs } },
+  }, async (dir) => {
+    const diff = await workingDiff(dir);
+    testFiles = diff.files.map((f) => f.path);
+    const run = await runTests(ctx, dir);
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, deps.config.protectedPaths), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), testsRedGate(run)];
+  });
+  if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
+  let head = t.commit;
+  const testHashes = await (async () => {
+    const dir = join(deps.config.home, 'work', ctx.runId, `hash-${slice.id}`);
+    await createWorktree(ctx.mirror, dir, null, head);
+    try { return await hashFiles(dir, testFiles); } finally { await removeWorktree(ctx.mirror, dir); }
+  })();
+
+  // b/c. Implement (green) ⇄ review, bounded loops
+  let feedback: Review['findings'] | undefined;
+  for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
+    const d = await stage<ChangeReport>(ctx, 'developer', slice, {
+      branch, baseRef: head,
+      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${ctx.repo.testCommand}\`.`,
+      artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
+    }, async (dir) => {
+      const diff = await workingDiff(dir);
+      const after = await hashFiles(dir, testFiles);
+      const run = await runTests(ctx, dir);
+      const total = await rangeDiff(dir, base, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
+      return [
+        scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
+        protectedPathsGate(diff, deps.config.protectedPaths),
+        testsUnmodifiedGate(testHashes, after, diff, testGlobs),
+        testsGreenGate(run),
+        diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),
+        secretScanGate(diff),
+      ];
+    });
+    if (!d.out.ok || d.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
+    head = d.commit ?? head;
+
+    const r = await stage<Review>(ctx, 'reviewer', slice, {
+      branch, baseRef: head, readOnly: true,
+      task: `Review the diff for slice ${slice.id} against its acceptance criteria and the design.`,
+      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: sliceView, spec: { title: spec.title, nonGoals: spec.nonGoals }, design: designSlice },
+    }, async (_dir, out) => [reviewGate(out.output!)]);
+    if (!r.out.ok) throw new Error(`slice ${slice.id}: review stage failed (${r.out.error})`);
+    if (r.gates.every((g) => g.passed)) { feedback = undefined; break; }
+    feedback = r.out.output!.findings;
+    emit(ctx, 'slice.review-loop', { sliceId: slice.id, loop: loop + 1, blocking: feedback.filter((f) => f.severity === 'blocker' || f.severity === 'major').length });
+    if (loop === deps.config.pipeline.maxReviewLoops) throw new Error(`slice ${slice.id}: review not approved after ${loop + 1} loop(s)`);
+  }
+
+  // d. Security: deterministic scanners + security agent
+  const prDiff = await diffFor(ctx, base, head);
+  const det = [...secretScan(prDiff.patch), ...riskyCodeScan(prDiff.patch)];
+  const surface = surfaceDelta(prDiff.patch);
+  emit(ctx, 'security.scan', { sliceId: slice.id, findings: det, surface });
+  const s = await stage<SecurityReport>(ctx, 'security', slice, {
+    branch, baseRef: head, readOnly: true,
+    task: `Threat-model and security-review slice ${slice.id}. Validate the deterministic findings and the surface-area delta.`,
+    artifacts: { diff: prDiff.patch, 'surface-delta': surface, 'scanner-findings': det, slice: { id: slice.id, title: slice.title } },
+    hints: { surface },
+  }, async (_dir, out) => [securityGate(out.output!, det)]);
+  if (!s.out.ok || s.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: security gate failed (${s.out.error ?? s.gates.find((g) => !g.passed)?.detail})`);
+
+  // e. Final PR-size gate on the whole slice branch
+  const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', diffBudgetGate(prDiff, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
+  if (!budget.passed) throw new Error(`slice ${slice.id}: PR over budget`);
+  emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines });
+  return head;
+}
+
+async function diffFor(ctx: RunCtx, base: string, head: string) {
+  return rangeDiff(ctx.mirror, base, head);
+}
+
+async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Slice[]): Promise<string[]> {
+  const urls: string[] = [];
+  const { manifest } = ctx;
+  for (const [i, branch] of branches.entries()) {
+    const push = await pushBranch(ctx.mirror, branch);
+    emit(ctx, 'integration.push', { branch, ok: push.code === 0, detail: (push.stderr || push.stdout).slice(-400) });
+    if (push.code !== 0 || manifest.permissions.openPr === 'none') continue;
+    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.`;
+    const args = ['pr', 'create', '--head', branch, '--base', ctx.repo.defaultBranch ?? 'main', '--title', `${spec.title} (${slices[i].id})`, '--body', body];
+    if (manifest.permissions.openPr === 'draft') args.push('--draft');
+    const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
+    const url = pr.stdout.trim().split('\n').pop() ?? '';
+    emit(ctx, 'integration.pr', { branch, ok: pr.code === 0, url: pr.code === 0 ? url : null, detail: pr.code === 0 ? '' : pr.stderr.slice(-400) });
+    if (pr.code === 0) urls.push(url);
+  }
+  return urls;
+}

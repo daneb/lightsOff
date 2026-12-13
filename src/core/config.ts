@@ -1,0 +1,82 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+export type DriverName = 'claude-code' | 'copilot' | 'mock';
+export type Track = 'XS' | 'S' | 'M' | 'L' | 'XL';
+
+/** Sane defaults. Override any of them in factory.config.json at the repo root. */
+export interface FactoryConfig {
+  home: string;
+  server: { host: string; port: number };
+  drivers: {
+    /** "manifest" = use the driver the Analyst verified during setup. */
+    default: DriverName | 'manifest';
+    perRole: Partial<Record<string, DriverName>>;
+    claudeCode: { bin: string; model?: string; maxUsdPerStage: number };
+    copilot: { bin: string; model?: string; maxCreditsPerStage: number };
+  };
+  budgets: { maxChangedLines: number; maxFiles: number; stageTimeoutMs: number; maxOutputBytes: number };
+  pipeline: {
+    maxParallelSlices: number;
+    maxReviewLoops: number;
+    /** Tracks at or above this need a human to approve the plan before dispatch. */
+    planApprovalFrom: Track;
+    /** Always ask a human before anything leaves the machine (push / PR). */
+    prApproval: boolean;
+  };
+  integration: { push: boolean; openPr: 'none' | 'draft' | 'ready'; branchPrefix: string };
+  protectedPaths: string[];
+  telemetry: { otlpEndpoint?: string; serviceName: string };
+  sandbox: { mode: 'worktree' | 'docker'; dockerImage?: string };
+}
+
+export const DEFAULT_CONFIG: FactoryConfig = {
+  home: '.factory',
+  server: { host: '127.0.0.1', port: 7431 },
+  drivers: {
+    default: 'manifest',
+    perRole: {},
+    claudeCode: { bin: 'claude', maxUsdPerStage: 2 },
+    copilot: { bin: 'copilot', maxCreditsPerStage: 20 },
+  },
+  budgets: { maxChangedLines: 200, maxFiles: 8, stageTimeoutMs: 15 * 60_000, maxOutputBytes: 2_000_000 },
+  pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true },
+  integration: { push: false, openPr: 'draft', branchPrefix: 'factory/' },
+  protectedPaths: [
+    '.git/**',
+    '.github/workflows/**',
+    '.gitlab-ci.yml',
+    '**/.env',
+    '**/.env.*',
+    '**/*.pem',
+    '**/*.key',
+    '**/id_rsa*',
+    '.npmrc',
+    '.factory-decoy/**',
+  ],
+  telemetry: { serviceName: 'lightsoff' },
+  sandbox: { mode: 'worktree' },
+};
+
+function merge<T>(base: T, override: unknown): T {
+  if (!override || typeof override !== 'object' || Array.isArray(override)) return (override ?? base) as T;
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(override as Record<string, unknown>)) {
+    const b = (base as Record<string, unknown>)[k];
+    out[k] = b && typeof b === 'object' && !Array.isArray(b) ? merge(b, v) : v;
+  }
+  return out as T;
+}
+
+export function loadConfig(root = process.cwd(), overrides: Partial<FactoryConfig> = {}): FactoryConfig {
+  const file = resolve(root, 'factory.config.json');
+  const fromFile = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const cfg = merge(merge(DEFAULT_CONFIG, fromFile), overrides);
+  cfg.home = resolve(root, cfg.home);
+  const port = process.env.FACTORY_PORT ?? process.env.PORT;
+  if (port) cfg.server.port = Number(port);
+  return cfg;
+}
+
+export const TRACK_ORDER: Track[] = ['XS', 'S', 'M', 'L', 'XL'];
+export const trackAtLeast = (t: Track, min: Track) => TRACK_ORDER.indexOf(t) >= TRACK_ORDER.indexOf(min);

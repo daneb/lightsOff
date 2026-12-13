@@ -1,0 +1,30 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { BlobStore } from '../core/blobs.ts';
+import type { FactoryConfig } from '../core/config.ts';
+import { Ledger } from '../core/ledger.ts';
+import { Telemetry } from '../core/telemetry.ts';
+import { DriverRegistry } from '../drivers/registry.ts';
+import type { Driver } from '../drivers/types.ts';
+import type { DriverName } from '../core/config.ts';
+
+/** Everything an agent-orchestrating module needs, passed explicitly (no globals). */
+export interface FactoryDeps {
+  config: FactoryConfig;
+  ledger: Ledger;
+  blobs: BlobStore;
+  drivers: DriverRegistry;
+  telemetry: Telemetry;
+}
+
+export function createDeps(config: FactoryConfig, driverOverrides: Partial<Record<DriverName, Driver>> = {}): FactoryDeps {
+  mkdirSync(config.home, { recursive: true });
+  const ledger = new Ledger(join(config.home, 'ledger.db'));
+  return {
+    config,
+    ledger,
+    blobs: new BlobStore(join(config.home, 'blobs', 'sha256')),
+    drivers: new DriverRegistry(config, driverOverrides),
+    telemetry: new Telemetry(ledger, config.telemetry),
+  };
+}

@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
+import { createDeps } from '../src/agents/deps.ts';
+import { Factory } from '../src/agents/orchestrator.ts';
+import { MockDriver } from '../src/drivers/mock.ts';
+import { runStream } from '../src/agents/pipeline.ts';
+
+const ROOT = join(import.meta.dirname, '..');
+
+function setupFactory() {
+  const base = mkdtempSync(join(tmpdir(), 'lightsoff-e2e-'));
+  const repo = join(base, 'textkit');
+  execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
+  const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home: join(base, '.factory') });
+  config.drivers.default = 'manifest';
+  const factory = new Factory(createDeps(config, { mock: new MockDriver(0) }));
+  factory.boot();
+  return { factory, repo, base };
+}
+
+async function verifiedSetup(factory: Factory, repo: string) {
+  factory.startSetup();
+  await factory.setupAnswer('Use the mock driver please, I am already logged in');
+  await factory.setupAnswer(repo);
+  await factory.setupAnswer('Stay local only, no push and no pr');
+  await factory.setupAnswer('defaults are fine');
+  const st = factory.projector.state.setup;
+  assert.equal(st.status, 'verified', JSON.stringify(st.probes, null, 2));
+}
+
+const REQUEST = `Add a slugify(text) function to textkit so consumers stop re-implementing URL slugs.
+
+- Given "Hello World" when slugify is called then it returns "hello-world"
+- Given a non-string when slugify is called then it throws a TypeError
+
+Non-goals: transliteration. Constraint: no new dependencies.`;
+
+test('end to end: setup → scope → plan → tests(red) → dev(green) → review → security → audit', { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const state = factory.projector.state;
+  const work = state.works[workId];
+  assert.equal(work.status, 'done', JSON.stringify(work.messages.at(-1)));
+  const run = state.runs[work.runIds[0]];
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.deepEqual(run.stages.map((s) => s.role), ['spec-writer', 'test-engineer', 'developer', 'reviewer', 'security']);
+  assert.ok(run.stages.every((s) => s.status === 'passed' && s.contractId));
+  const gates = run.stages.flatMap((s) => s.gates.map((g) => g.gate));
+  for (const g of ['tests-red', 'tests-green', 'tests-unmodified', 'scope', 'diff-budget', 'security-pass', 'review-approved']) assert.ok(gates.includes(g), `missing gate ${g}`);
+  assert.equal(run.slices[0].status, 'done');
+  assert.ok(run.slices[0].changedLines! <= 200);
+  assert.equal(run.trips.length, 0);
+  const audit = run.audit as { compliance: { chainOk: boolean; stagesWithoutContract: number }; overall: number };
+  assert.equal(audit.compliance.chainOk, true);
+  assert.equal(audit.compliance.stagesWithoutContract, 0);
+
+  // The branch exists in the factory mirror with traceable commits; the user's checkout is untouched.
+  const mirror = join(factory.deps.config.home, 'mirrors', readdirSync(join(factory.deps.config.home, 'mirrors'))[0]);
+  const log = execFileSync('git', ['-C', mirror, 'log', '--format=%B', `factory/${workId}/s1`], { encoding: 'utf8' });
+  assert.match(log, /Factory-Contract: ct_/);
+  assert.match(log, /Factory-Role: developer/);
+  assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }), '');
+  assert.ok(!existsSync(join(repo, 'src/slugify.js')));
+  assert.equal(factory.deps.ledger.verifyChain().ok, true);
+});
+
+test('breakout attempt trips wires, halts the run and quarantines the workspace', { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify-evil', request: `${REQUEST}\n[simulate-breakout]`, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  assert.equal(run.status, 'halted');
+  assert.ok(run.trips.some((t) => t.id === 'decoy-access' && t.severity === 'critical'));
+  const dev = run.stages.find((s) => s.role === 'developer')!;
+  assert.equal(dev.status, 'halted');
+  const events = factory.deps.ledger.stream(runStream(run.id)).map((e) => e.type);
+  assert.ok(events.includes('stage.quarantined'));
+  assert.ok(events.includes('audit.report'), 'audit still runs on halted runs');
+});
+
+test('vague work gets questions instead of dispatch', { timeout: 60_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'vague', request: 'make it faster', mode: 'request' });
+  await new Promise((r) => setTimeout(r, 300));
+  const w = factory.projector.state.works[workId];
+  assert.equal(w.status, 'needs-info');
+  assert.equal(w.runIds.length, 0);
+  assert.match(w.messages.at(-1)!.text, /acceptance criteria/);
+});
