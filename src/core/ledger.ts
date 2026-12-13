@@ -83,25 +83,45 @@ export class Ledger {
   }
 
   append<P extends Record<string, unknown>>(input: AppendInput<P>): LedgerEvent<P> {
-    const seq = this.#head.seq + 1;
-    const ts = new Date().toISOString();
-    const id = newId('ev');
-    const payloadJson = canonicalJson(input.payload);
-    const payloadHash = sha256(payloadJson);
-    const prevHash = this.#head.hash;
-    const hash = linkHash(prevHash, seq, ts, input.stream, input.type, input.actor, payloadHash);
-    this.#db
-      .prepare(
-        'INSERT INTO events (seq, id, ts, stream, type, actor, payload, payload_hash, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      )
-      .run(seq, id, ts, input.stream, input.type, input.actor, payloadJson, payloadHash, prevHash, hash);
-    this.#head = { seq, hash };
-    const event: LedgerEvent<P> = { seq, id, ts, stream: input.stream, type: input.type, actor: input.actor, payload: input.payload, payloadHash, prevHash, hash };
-    for (const listener of this.#listeners) {
-      try {
-        listener(event as LedgerEvent);
-      } catch {
-        /* listeners must never break the write path */
+    // The database, not memory, is the source of truth for the head. If another process appended
+    // (it shouldn't: the server holds a lock), link onto the real head and replay those events to
+    // listeners, instead of colliding on `seq`.
+    this.#db.exec('BEGIN IMMEDIATE');
+    let event: LedgerEvent<P>;
+    let foreign: LedgerEvent[] = [];
+    try {
+      const last = this.#db.prepare('SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1').get() as { seq: number; hash: string } | undefined;
+      const dbHead = last ? { seq: Number(last.seq), hash: String(last.hash) } : { seq: 0, hash: GENESIS_HASH };
+      if (dbHead.seq !== this.#head.seq) {
+        foreign = this.#rows('SELECT * FROM events WHERE seq > ? ORDER BY seq', this.#head.seq);
+        this.#head = dbHead;
+      }
+      const seq = this.#head.seq + 1;
+      const ts = new Date().toISOString();
+      const id = newId('ev');
+      const payloadJson = canonicalJson(input.payload);
+      const payloadHash = sha256(payloadJson);
+      const prevHash = this.#head.hash;
+      const hash = linkHash(prevHash, seq, ts, input.stream, input.type, input.actor, payloadHash);
+      this.#db
+        .prepare(
+          'INSERT INTO events (seq, id, ts, stream, type, actor, payload, payload_hash, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        )
+        .run(seq, id, ts, input.stream, input.type, input.actor, payloadJson, payloadHash, prevHash, hash);
+      this.#db.exec('COMMIT');
+      this.#head = { seq, hash };
+      event = { seq, id, ts, stream: input.stream, type: input.type, actor: input.actor, payload: input.payload, payloadHash, prevHash, hash };
+    } catch (err) {
+      this.#db.exec('ROLLBACK');
+      throw err;
+    }
+    for (const e of [...foreign, event as LedgerEvent]) {
+      for (const listener of this.#listeners) {
+        try {
+          listener(e);
+        } catch {
+          /* listeners must never break the write path */
+        }
       }
     }
     return event;

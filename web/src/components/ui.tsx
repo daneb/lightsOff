@@ -52,7 +52,7 @@ export function Meter({ value, max = 100, tone = 'cyan' }: { value: number; max?
   );
 }
 
-/** Minimal, safe markdown → React (no innerHTML): headings, lists, **bold**, `code`. */
+/** Minimal, safe markdown → React (no innerHTML): headings, lists, **bold**, `code`, ``` fenced blocks. */
 export function Md({ text }: { text: string }) {
   const inline = (s: string) =>
     s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
@@ -66,7 +66,14 @@ export function Md({ text }: { text: string }) {
     blocks.push(list.ordered ? <ol key={blocks.length}>{items}</ol> : <ul key={blocks.length}>{items}</ul>);
     list = null;
   };
+  let fence: string[] | null = null;
   for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      if (fence) { blocks.push(<pre key={blocks.length} className="md-pre">{fence.join('\n')}</pre>); fence = null; }
+      else { flush(); fence = []; }
+      continue;
+    }
+    if (fence) { fence.push(line); continue; }
     const ul = /^\s*[-*]\s+(.*)/.exec(line);
     const ol = /^\s*\d+\.\s+(.*)/.exec(line);
     if (ul || ol) {
@@ -80,6 +87,7 @@ export function Md({ text }: { text: string }) {
     if (h) blocks.push(<div key={blocks.length} className={`md-h${h[1].length}`}>{inline(h[2])}</div>);
     else if (line.trim()) blocks.push(<p key={blocks.length}>{inline(line)}</p>);
   }
+  if (fence) blocks.push(<pre key={blocks.length} className="md-pre">{fence.join('\n')}</pre>);
   flush();
   return <div className="md">{blocks}</div>;
 }

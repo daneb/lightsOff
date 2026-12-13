@@ -136,8 +136,5 @@ built-in `node:sqlite`; the server uses `node:http`.
 
 ## 7. Roadmap / extension points
 
-* Docker sandbox profile with an egress-allowlist proxy (driver API only) per stage.
-* Per-stage dependency caching (the factory currently runs the repo's install command, with `--ignore-scripts`, in each worktree).
-* Pluggable scanners: gitleaks (MIT), osv-scanner (Apache-2.0), Trivy (Apache-2.0), when installed.
-* Signed ledger checkpoints (Sigstore-style) to anchor the chain head externally.
-* Multi-repo work items with cross-repo slice dependencies.
+The roadmap, known gaps and current status live in [ROADMAP.md](ROADMAP.md). How we test and prove
+the factory is in [TEST-PLAN.md](TEST-PLAN.md).

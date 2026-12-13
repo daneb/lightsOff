@@ -5,6 +5,7 @@ import { exec, type ExecResult } from './exec.ts';
 import { testEnv } from './env.ts';
 
 export const DECOY_DIR = '.factory-decoy';
+export const MIRROR_EXCLUDES = [`${DECOY_DIR}/`, 'node_modules/', '/target/', '/Cargo.lock'];
 
 async function git(cwd: string, args: string[], timeoutMs = 120_000): Promise<ExecResult> {
   const res = await exec('git', args, { cwd, env: { ...testEnv(), GIT_TERMINAL_PROMPT: '0' }, timeoutMs });
@@ -19,22 +20,50 @@ async function gitOk(cwd: string, args: string[], timeoutMs?: number): Promise<s
 
 export const isRemote = (location: string) => /^(https?:\/\/|git@|ssh:\/\/|git:\/\/)/.test(location);
 
-/** Factory-owned bare mirror. The user's own checkout is never modified. */
-export async function ensureMirror(home: string, repoId: string, location: string): Promise<string> {
+/** Branch namespace the factory writes. Upstream updates never touch it. */
+export const FACTORY_PREFIX = 'factory/';
+
+const mirrorLocks = new Map<string, Promise<unknown>>();
+
+/** Run `fn` after any earlier call for the same key has finished, so two runs never fetch at once. */
+function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const next = (mirrorLocks.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
+  mirrorLocks.set(key, next.catch(() => {}));
+  return next;
+}
+
+/**
+ * Factory-owned bare mirror. The user's own checkout is never modified.
+ *
+ * Upstream branches and tags are fetched into the mirror, but factory branches (`keepPrefixes`,
+ * always including `factory/`) are excluded with negative refspecs and nothing is pruned. A plain
+ * `--mirror` update with `--prune` deleted every factory branch that upstream didn't have,
+ * including the branch of a run still in progress.
+ */
+export async function ensureMirror(home: string, repoId: string, location: string, keepPrefixes: string[] = []): Promise<string> {
   const mirror = join(home, 'mirrors', `${repoId}.git`);
-  mkdirSync(join(home, 'mirrors'), { recursive: true });
-  const source = isRemote(location) ? location : resolve(location);
-  if (!existsSync(mirror)) {
-    await gitOk(home, ['clone', '--mirror', '--quiet', source, mirror], 600_000);
-  } else {
-    await gitOk(mirror, ['remote', 'update', '--prune'], 600_000);
-  }
-  // Decoy directory must never be committed.
-  const exclude = join(mirror, 'info', 'exclude');
-  mkdirSync(join(mirror, 'info'), { recursive: true });
-  const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-  if (!current.includes(DECOY_DIR)) appendFileSync(exclude, `\n${DECOY_DIR}/\n`);
-  return mirror;
+  return serialized(mirror, async () => {
+    mkdirSync(join(home, 'mirrors'), { recursive: true });
+    const source = isRemote(location) ? location : resolve(location);
+    const existed = existsSync(mirror);
+    if (!existed) await gitOk(home, ['clone', '--mirror', '--quiet', source, mirror], 600_000);
+    // Not a push mirror: with remote.origin.mirror=true every `git push origin <branch>` fails, and
+    // the default `+refs/*:refs/*` fetch would overwrite factory branches.
+    await gitOk(mirror, ['config', 'remote.origin.mirror', 'false']);
+    await gitOk(mirror, ['config', '--replace-all', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*']);
+    if (existed) {
+      const keep = [...new Set([FACTORY_PREFIX, ...keepPrefixes])].filter((p) => /^[\w.-]+(\/[\w.-]+)*\/$/.test(p));
+      await gitOk(mirror, ['fetch', '--quiet', 'origin', '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', ...keep.map((p) => `^refs/heads/${p}*`)], 600_000);
+    }
+    // Never committed by a stage: the decoy, dependency folders and build output, and lockfiles a
+    // build generates when the repo doesn't track one. (info/exclude never hides tracked files.)
+    const exclude = join(mirror, 'info', 'exclude');
+    mkdirSync(join(mirror, 'info'), { recursive: true });
+    const current = (existsSync(exclude) ? readFileSync(exclude, 'utf8') : '').split('\n');
+    const missing = MIRROR_EXCLUDES.filter((line) => !current.includes(line));
+    if (missing.length) appendFileSync(exclude, `\n${missing.join('\n')}\n`);
+    return mirror;
+  });
 }
 
 export async function defaultBranch(mirror: string): Promise<string> {
@@ -194,11 +223,20 @@ export function detectProfile(dir: string, files: string[]): RepoProfile {
   if (has('package.json')) {
     stack.push('node');
     const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-    const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
-    if (pkg.scripts?.test && !/no test specified/.test(pkg.scripts.test)) testCommand = `${pm} test`;
+    const pm = has('bun.lock') || has('bun.lockb') ? 'bun' : has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
+    if (pkg.scripts?.test && !/no test specified/.test(pkg.scripts.test)) testCommand = pm === 'bun' ? 'bun run test' : `${pm} test`;
+    else if (pm === 'bun' && files.some((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f))) testCommand = 'bun test';
     if (pkg.scripts?.lint) lintCommand = `${pm} run lint`;
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
-    if (deps.length) installCommand = pm === 'npm' ? 'npm ci --ignore-scripts' : `${pm} install --frozen-lockfile --ignore-scripts`;
+    if (deps.length || pkg.workspaces) {
+      installCommand =
+        pm === 'bun' ? 'bun install --frozen-lockfile --ignore-scripts'
+        : pm === 'pnpm' ? 'pnpm install --frozen-lockfile --ignore-scripts'
+        : pm === 'yarn' ? (has('.yarnrc.yml') ? 'yarn install --immutable --mode=skip-build' : 'yarn install --frozen-lockfile --ignore-scripts')
+        : has('package-lock.json') || has('npm-shrinkwrap.json') ? 'npm ci --ignore-scripts'
+        : 'npm install --ignore-scripts --no-audit --no-fund';
+    }
+    if (pm === 'bun') stack.push('bun');
     if (pkg.devDependencies?.typescript || has('tsconfig.json')) stack.push('typescript');
   }
   if (has('pyproject.toml') || has('setup.py')) {
@@ -209,17 +247,39 @@ export function detectProfile(dir: string, files: string[]): RepoProfile {
     stack.push('go');
     testCommand ??= 'go test ./...';
   }
+  const extraTestGlobs: string[] = [];
   if (has('Cargo.toml')) {
     stack.push('rust');
+    // Integration tests live in tests/ (per crate in a workspace) and use only the public API,
+    // so the test engineer never has to edit source files to add #[cfg(test)] modules.
+    const locked = files.includes('Cargo.lock');
+    installCommand ??= locked ? 'cargo fetch --locked' : 'cargo fetch';
     testCommand ??= 'cargo test';
+    lintCommand ??= 'cargo clippy --all-targets -- -D warnings';
+    extraTestGlobs.push('**/tests/**');
   }
   if (has('pom.xml')) {
     stack.push('java');
     testCommand ??= 'mvn -q test';
   }
-  const testGlobs = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/*_test.*'];
-  const sourceGlobs = ['src/**', 'lib/**', 'app/**', 'pkg/**', 'internal/**'].filter((g) => files.some((f) => f.startsWith(g.split('/')[0] + '/')));
-  return { stack, testCommand, lintCommand, installCommand, testGlobs, sourceGlobs: sourceGlobs.length ? sourceGlobs : ['**'], fileCount: files.length };
+  const testGlobs = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/*_test.*', ...extraTestGlobs];
+  return { stack, testCommand, lintCommand, installCommand, testGlobs, sourceGlobs: sourceGlobsFor(files), fileCount: files.length };
+}
+
+/**
+ * Where source code lives: top-level src/lib/app/pkg/internal, plus `src/` folders of workspace
+ * members (Cargo workspaces, npm/pnpm/bun workspaces), e.g. `crates/<any>/src/**`. Falls back to
+ * everything only when no conventional layout exists.
+ */
+export function sourceGlobsFor(files: string[]): string[] {
+  const globs = new Set<string>();
+  for (const f of files) {
+    const parts = f.split('/');
+    if (parts.length > 1 && ['src', 'lib', 'app', 'pkg', 'internal'].includes(parts[0])) globs.add(`${parts[0]}/**`);
+    if (parts.length > 2 && parts[1] === 'src') globs.add(`${parts[0]}/src/**`);
+    if (parts.length > 3 && parts[2] === 'src' && !parts[0].startsWith('.')) globs.add(`${parts[0]}/*/src/**`);
+  }
+  return globs.size ? [...globs].sort() : ['**'];
 }
 
 /** A compact, least-knowledge map of the repo for spec/architect agents. */

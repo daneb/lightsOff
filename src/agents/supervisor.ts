@@ -1,9 +1,12 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { newId } from '../core/canonical.ts';
 import { trackAtLeast, type Track } from '../core/config.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ComplexityAssessment, EnvironmentManifest, RepoSpec, ScopeAssessment, Spec } from '../contracts/schemas.ts';
 import { redactSecrets } from '../safety/scanners.ts';
+import { treeFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
 
@@ -70,7 +73,42 @@ const RISK_DOMAINS: Array<[string, RegExp, number]> = [
   ['permissions / access control', /\b(permission|rbac|role-based|access control|admin)\b/i, 2],
 ];
 
-export function complexityScore(text: string, spec: Spec | undefined, fileCount: number): ComplexityAssessment {
+/** What the supervisor knows about the target repo when it sizes a change. */
+export interface RepoFacts {
+  /** Tracked files at the base ref (empty if the mirror isn't available). */
+  files: string[];
+  /** Per-PR file budget; estimates above it push the track up. */
+  maxFiles?: number;
+}
+
+const CODE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|swift|c|h|cpp|hpp|scala|sql|json|ya?ml|toml|md|sh|css|scss|html|vue|svelte)$/i;
+
+/** Product names that look like file names in prose. */
+const PROSE_NAMES = /^(node|vue|next|nuxt|express|react|angular|deno|three|chart|d3|ember|backbone|socket\.io)\.js$/i;
+
+/** Paths and file names the request mentions, e.g. `src/auth/session.ts` or `slugify.js`. */
+export function referencedPaths(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/(?<![\w/.-])(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{1,6}(?![\w/])/g)) {
+    const ref = m[0].replace(/^\.\//, '');
+    if (ref.includes('/') || (CODE_EXT.test(ref) && !PROSE_NAMES.test(ref))) out.add(ref);
+  }
+  return [...out];
+}
+
+/** Estimate which files a change touches: mentioned files that exist, plus mentioned paths that would be new. */
+export function estimateTouchedFiles(text: string, files: string[]): { existing: string[]; added: string[] } {
+  const existing = new Set<string>();
+  const added: string[] = [];
+  for (const ref of referencedPaths(text)) {
+    const hits = files.filter((f) => f === ref || f.endsWith(`/${ref}`));
+    if (hits.length) hits.slice(0, 3).forEach((h) => existing.add(h));
+    else if (ref.includes('/')) added.push(ref);
+  }
+  return { existing: [...existing], added };
+}
+
+export function complexityScore(text: string, spec: Spec | undefined, repo: RepoFacts): ComplexityAssessment {
   const factors: ComplexityAssessment['factors'] = [];
   const acs = spec?.acceptanceCriteria.length ?? text.split('\n').filter((l) => /\b(given|then|should|must)\b/i.test(l)).length;
   if (acs > 6) factors.push({ name: 'many acceptance criteria', weight: 2, evidence: `${acs} ACs` });
@@ -79,13 +117,33 @@ export function complexityScore(text: string, spec: Spec | undefined, fileCount:
     const m = re.exec(text);
     if (m) factors.push({ name, weight, evidence: `mentions "${m[0]}"` });
   }
-  const paths = new Set(text.match(/\b[\w-]+\/[\w./-]+\.\w+\b/g) ?? []);
-  if (paths.size > 3) factors.push({ name: 'cross-module', weight: 1, evidence: `${paths.size} distinct paths referenced` });
-  if (fileCount > 2000) factors.push({ name: 'large codebase', weight: 1, evidence: `${fileCount} tracked files` });
+
+  const touched = estimateTouchedFiles(text, repo.files);
+  const estimate = touched.existing.length + touched.added.length;
+  const budget = repo.maxFiles ?? Infinity;
+  const touchedEvidence = `~${estimate} file(s): ${[...touched.existing, ...touched.added.map((a) => `${a} (new)`)].slice(0, 6).join(', ')}${estimate > 6 ? ', …' : ''}`;
+  if (estimate > budget) factors.push({ name: 'exceeds file budget', weight: 2, evidence: `${touchedEvidence}; budget ${budget}` });
+  else if (estimate > Math.max(3, budget / 2)) factors.push({ name: 'touches many files', weight: 1, evidence: touchedEvidence });
+
+  const modules = new Set([...touched.existing, ...touched.added].map((f) => f.split('/').slice(0, -1).join('/') || '.'));
+  if (modules.size > 2) factors.push({ name: 'cross-module', weight: 1, evidence: `${modules.size} directories: ${[...modules].slice(0, 5).join(', ')}` });
+
+  if (repo.files.length > 2000) factors.push({ name: 'large codebase', weight: 1, evidence: `${repo.files.length} tracked files` });
   if (text.length > 4000) factors.push({ name: 'long request', weight: 1, evidence: `${text.length} chars` });
   const score = Math.min(10, factors.reduce((s, f) => s + f.weight, 0));
   const track: Track = score <= 2 ? 'XS' : score <= 4 ? 'S' : score <= 6 ? 'M' : score <= 8 ? 'L' : 'XL';
   return { score, track, factors, rationale: factors.length ? `Score ${score}/10 from: ${factors.map((f) => f.name).join(', ')}.` : 'Small, low-risk change with no risk domains detected.' };
+}
+
+/** Tracked files at the repo's base ref, read from the factory mirror (never the user's checkout). */
+export async function repoFiles(deps: FactoryDeps, repo: RepoSpec): Promise<string[]> {
+  const mirror = join(deps.config.home, 'mirrors', `${repo.id}.git`);
+  if (!existsSync(mirror)) return [];
+  try {
+    return await treeFiles(mirror, repo.defaultBranch ?? 'HEAD');
+  } catch {
+    return [];
+  }
 }
 
 export interface PlanProposal {
@@ -204,8 +262,10 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
   }
 
   // 2. Complexity → track → plan
-  const complexity = complexityScore(w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, w.specAccepted ? w.spec : undefined, 0);
-  deps.ledger.append({ stream: workStream(workId), type: 'work.complexity.assessed', actor: 'agent:supervisor', payload: { assessment: complexity } });
+  const files = await repoFiles(deps, repo!);
+  const maxFiles = Math.min(manifest.constraints.maxFiles, deps.config.budgets.maxFiles);
+  const complexity = complexityScore(w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, w.specAccepted ? w.spec : undefined, { files, maxFiles });
+  deps.ledger.append({ stream: workStream(workId), type: 'work.complexity.assessed', actor: 'agent:supervisor', payload: { assessment: complexity, repoFileCount: files.length } });
   if (complexity.track === 'XL') {
     deps.ledger.append({ stream: workStream(workId), type: 'work.rejected', actor: 'agent:supervisor', payload: { reason: 'XL: split into smaller work items' } });
     say(deps, workId, `Complexity **${complexity.score}/10 (XL)**. That's too large to ship as small, safe PRs. ${complexity.rationale} Please split it into independent work items.`);

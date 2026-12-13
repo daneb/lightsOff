@@ -72,7 +72,7 @@ export function loadConfig(root = process.cwd(), overrides: Partial<FactoryConfi
   const file = resolve(root, 'factory.config.json');
   const fromFile = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const cfg = merge(merge(DEFAULT_CONFIG, fromFile), overrides);
-  cfg.home = resolve(root, cfg.home);
+  cfg.home = resolve(root, process.env.FACTORY_HOME ?? cfg.home);
   const port = process.env.FACTORY_PORT ?? process.env.PORT;
   if (port) cfg.server.port = Number(port);
   return cfg;

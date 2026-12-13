@@ -19,6 +19,7 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
             <option value="">{repos.length ? 'Select…' : 'No verified repos: complete Setup'}</option>
             {repos.map((r: any) => <option key={r.id} value={r.id}>{r.name}  ·  {r.location}</option>)}
           </select>
+          <span className="xs dim">Add more on the <a href="#/setup">Setup</a> page.</span>
         </label>
         <div className="seg">
           <button className={mode === 'request' ? 'on' : ''} onClick={() => setMode('request')}>I'll write the spec</button>

@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { newId } from '../core/canonical.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
@@ -8,7 +9,7 @@ import { chainGate, diffBudgetGate, protectedPathsGate, reviewGate, scopeGate, s
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, execShell } from '../sandbox/exec.ts';
-import { testEnv } from '../sandbox/env.ts';
+import { repoTestEnv } from '../sandbox/env.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
 import type { FactoryDeps } from './deps.ts';
@@ -70,7 +71,7 @@ async function stage<T>(
   let out: AgentOutcome<T> | undefined;
   try {
     if (ctx.repo.installCommand) {
-      const inst = await execShell(ctx.repo.installCommand, { cwd: dir, env: testEnv(), timeoutMs: 600_000 });
+      const inst = await execShell(ctx.repo.installCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: 600_000 });
       if (inst.code !== 0) throw new Error(`install failed: ${(inst.stderr || inst.stdout).slice(-300)}`);
     }
     const contract = contractFor(role, { config: deps.config, repo: ctx.repo, slice });
@@ -117,7 +118,34 @@ async function stage<T>(
 }
 
 async function runTests(ctx: RunCtx, dir: string) {
-  return execShell(ctx.repo.testCommand!, { cwd: dir, env: testEnv(), timeoutMs: ctx.deps.config.budgets.stageTimeoutMs });
+  return execShell(ctx.repo.testCommand!, { cwd: dir, env: repoTestEnv(ctx.deps.config.home, ctx.repo), timeoutMs: ctx.deps.config.budgets.stageTimeoutMs });
+}
+
+/**
+ * Run `fn` with `paths` temporarily put back to their state at HEAD (deleted if new), then restore
+ * them exactly. Used for the tests-red control run: the suite must pass without the new tests.
+ */
+async function withoutChanges<T>(dir: string, paths: string[], fn: () => Promise<T>): Promise<T> {
+  // Without a HEAD every path looks "new" and would be deleted; refuse instead of guessing.
+  const head = await exec('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: dir, timeoutMs: 30_000 });
+  if (head.code !== 0) throw new Error(`worktree ${dir} has no HEAD commit; its branch may have been deleted`);
+  const saved = new Map<string, Buffer | null>();
+  for (const p of paths) {
+    const full = join(dir, p);
+    saved.set(p, existsSync(full) ? readFileSync(full) : null);
+    const atHead = await exec('git', ['show', `HEAD:${p}`], { cwd: dir, timeoutMs: 30_000 });
+    if (atHead.code === 0) writeFileSync(full, atHead.stdout);
+    else rmSync(full, { force: true });
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [p, content] of saved) {
+      const full = join(dir, p);
+      if (content === null) rmSync(full, { force: true });
+      else { mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, content); }
+    }
+  }
 }
 
 // ── Spec drafting (Supervisor asks the Spec Writer) ───────────────────────────────
@@ -126,7 +154,7 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
   const w = loadWork(deps, workId);
   if (!w) throw new Error('unknown work');
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
-  const mirror = await ensureMirror(deps.config.home, repo.id, repo.location);
+  const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const dir = join(deps.config.home, 'work', 'specs', newId('sp'));
   const base = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   await createWorktree(mirror, dir, null, base);
@@ -174,7 +202,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
   const plan = w.plan!;
-  const mirror = await ensureMirror(deps.config.home, repo.id, repo.location);
+  const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
   const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location) };
@@ -284,11 +312,17 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
     branch, baseRef: base,
     task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail.`,
     artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { testCommand: ctx.repo.testCommand, testGlobs } },
-  }, async (dir) => {
+  }, async (dir, out) => {
     const diff = await workingDiff(dir);
     testFiles = diff.files.map((f) => f.path);
     const run = await runTests(ctx, dir);
-    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, deps.config.protectedPaths), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), testsRedGate(run)];
+    const control = await withoutChanges(dir, testFiles, () => runTests(ctx, dir));
+    const red = testsRedGate(run, control, {
+      cwd: dir, testFiles, testGlobs,
+      claimedFiles: [...new Set((out.output?.testsAdded ?? []).map((t) => t.file))],
+      implGlobs: contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write,
+    });
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, deps.config.protectedPaths), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
   });
   if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
   let head = t.commit;

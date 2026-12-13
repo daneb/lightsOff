@@ -32,6 +32,62 @@ export function Chat({ messages, onSend, placeholder, busy }: { messages: { from
   );
 }
 
+function Repositories({ s }: { s: any }) {
+  const [location, setLocation] = useState('');
+  const [testCommand, setTestCommand] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const repos: any[] = s.draft?.repos ?? [];
+  const verified = new Set((s.manifest?.repos ?? []).map((r: any) => r.id));
+  const probing = s.status === 'probing';
+  const statusOf = (id: string) => {
+    const mine = s.probes.filter((p: any) => p.target === id);
+    if (probing && !mine.some((p: any) => p.id === 'baseline-tests' || !p.ok)) return { tone: 'amber', label: 'probing…' };
+    if (mine.some((p: any) => p.required && !p.ok)) return { tone: 'red', label: mine.find((p: any) => p.required && !p.ok).id + ' failed' };
+    if (verified.has(id)) return { tone: 'green', label: 'verified' };
+    return { tone: 'amber', label: 'not verified yet' };
+  };
+  const add = async () => {
+    setBusy(true); setErr('');
+    try { await post('/api/setup/repos', { location, testCommand }); setLocation(''); setTestCommand(''); } catch (e) { setErr(String((e as Error).message ?? e)); } finally { setBusy(false); }
+  };
+  const remove = async (id: string) => {
+    if (!confirm(`Remove ${id} from the landscape? Its mirror stays on disk; work already done is kept in the ledger.`)) return;
+    try { await post(`/api/setup/repos/${encodeURIComponent(id)}/remove`); } catch (e) { setErr(String((e as Error).message ?? e)); }
+  };
+  return (
+    <Panel title={<>Repositories <Badge>{repos.length}</Badge></>}>
+      {repos.length === 0 && <Empty>No repositories yet.</Empty>}
+      {repos.map((r) => {
+        const st = statusOf(r.id);
+        return (
+          <div key={r.id} className="probe">
+            <span className={`dot ${st.tone}`} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div><strong>{r.id}</strong> <span className="xs dim">{st.label}</span></div>
+              <div className="xs dim mono" style={{ overflowWrap: 'anywhere' }}>{r.location}{r.testCommand ? `  ·  ${r.testCommand}` : ''}</div>
+            </div>
+            <button className="btn ghost" disabled={probing} title={`Remove ${r.id}`} aria-label={`Remove ${r.id}`} onClick={() => remove(r.id)}>Remove</button>
+          </div>
+        );
+      })}
+      <div className="form" style={{ marginTop: 12 }}>
+        <label>Add a repository
+          <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="/Users/you/code/project  or  git@github.com:org/repo.git" onKeyDown={(e) => { if (e.key === 'Enter' && location.trim()) void add(); }} />
+        </label>
+        <label>Test command (optional, detected if empty)
+          <input value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
+        </label>
+        {err && <div className="banner red">{err}</div>}
+        <div className="row">
+          <button className="btn primary" disabled={busy || probing || !location.trim()} onClick={add}>{probing ? 'Probing…' : 'Add and verify'}</button>
+          <span className="xs dim">Cloned into a factory-owned mirror. Your checkout is never touched. Needs a green baseline.</span>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 export function Setup({ state }: { state: any }) {
   const s = state.setup;
   const [draftText, setDraftText] = useState('');
@@ -56,6 +112,7 @@ export function Setup({ state }: { state: any }) {
         )}
       </Panel>
       <div className="stack">
+        {s.status !== 'not-started' && <Repositories s={s} />}
         <Panel title="Probes" right={<button className="btn" disabled={!s.draft || s.status === 'probing'} onClick={() => post('/api/setup/verify')}>{s.status === 'probing' ? 'Probing…' : 'Re-verify'}</button>}>
           {s.probes.length === 0 && <Empty>Probes run after the interview.</Empty>}
           {s.probes.map((p: any, i: number) => (
@@ -64,6 +121,7 @@ export function Setup({ state }: { state: any }) {
               <div>
                 <div><strong>{p.id}</strong> <span className="mono dim">{p.target}</span></div>
                 <div className="xs dim"><Md text={p.detail} /></div>
+                {p.output && <details className="xs"><summary className="dim">output</summary><pre className="md-pre">{p.output}</pre></details>}
               </div>
             </div>
           ))}

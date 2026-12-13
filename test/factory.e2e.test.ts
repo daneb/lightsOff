@@ -57,6 +57,10 @@ test('end to end: setup → scope → plan → tests(red) → dev(green) → rev
   assert.ok(run.stages.every((s) => s.status === 'passed' && s.contractId));
   const gates = run.stages.flatMap((s) => s.gates.map((g) => g.gate));
   for (const g of ['tests-red', 'tests-green', 'tests-unmodified', 'scope', 'diff-budget', 'security-pass', 'review-approved']) assert.ok(gates.includes(g), `missing gate ${g}`);
+  const red = run.stages.flatMap((s) => s.gates).find((g) => g.gate === 'tests-red')!;
+  assert.match(red.detail, /implementation does not exist yet/);
+  const sized = factory.deps.ledger.stream(`work:${workId}`).find((e) => e.type === 'work.complexity.assessed')!;
+  assert.ok((sized.payload as { repoFileCount: number }).repoFileCount > 0, 'supervisor sized the change without the repo file list');
   assert.equal(run.slices[0].status, 'done');
   assert.ok(run.slices[0].changedLines! <= 200);
   assert.equal(run.trips.length, 0);
@@ -100,4 +104,34 @@ test('vague work gets questions instead of dispatch', { timeout: 60_000 }, async
   assert.equal(w.status, 'needs-info');
   assert.equal(w.runIds.length, 0);
   assert.match(w.messages.at(-1)!.text, /acceptance criteria/);
+});
+
+test('two works at once both complete, and both branches survive later mirror updates', { timeout: 180_000 }, async () => {
+  const base = mkdtempSync(join(tmpdir(), 'lightsoff-e2e2-'));
+  const repo = join(base, 'textkit');
+  execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
+  const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home: join(base, '.factory') });
+  config.drivers.default = 'manifest';
+  // A small delay per driver step so the two runs overlap.
+  const factory = new Factory(createDeps(config, { mock: new MockDriver(15) }));
+  factory.boot();
+  await verifiedSetup(factory, repo);
+
+  const a = await factory.submitWork({ title: 'slugify A', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 300));
+  const b = await factory.submitWork({ title: 'slugify B', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 300));
+  await factory.idle();
+
+  const state = factory.projector.state;
+  for (const id of [a, b]) {
+    const run = state.runs[state.works[id].runIds[0]];
+    assert.equal(run.status, 'completed', `${id}: ${run.haltReason} ${JSON.stringify(run.trips)}`);
+    assert.equal(run.trips.length, 0);
+  }
+  // A third mirror update (e.g. re-verify) must not delete finished runs' branches either.
+  await factory.verify();
+  const mirror = join(config.home, 'mirrors', readdirSync(join(config.home, 'mirrors'))[0]);
+  const branches = execFileSync('git', ['-C', mirror, 'branch', '--list', 'factory/*'], { encoding: 'utf8' });
+  for (const id of [a, b]) assert.match(branches, new RegExp(`factory/${id}/s1`));
 });

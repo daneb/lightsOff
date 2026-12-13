@@ -1,11 +1,11 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { newId } from '../core/canonical.ts';
+import { newId, canonicalJson } from '../core/canonical.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
 import { EnvironmentManifest, type AnalystExtraction, type RepoSpec } from '../contracts/schemas.ts';
 import { exec, execShell } from '../sandbox/exec.ts';
-import { testEnv } from '../sandbox/env.ts';
+import { repoTestEnv, testEnv } from '../sandbox/env.ts';
 import { redactSecrets } from '../safety/scanners.ts';
 import { createWorktree, defaultBranch, detectProfile, ensureMirror, isRemote, removeWorktree, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
@@ -69,13 +69,23 @@ export function startSetup(deps: FactoryDeps): void {
 const repoId = (location: string) =>
   location.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).slice(-2).join('-').replace(/[^\w.-]/g, '-').toLowerCase() || newId('repo');
 
+const normalizeLocation = (loc: string) => (isRemote(loc) ? loc : resolve(loc.replace(/^~/, process.env.HOME ?? '~')));
+
+/** A repo id that's unique within the draft (two repos can share their last path segments). */
+function uniqueRepoId(repos: RepoSpec[], location: string): string {
+  const base = repoId(location);
+  let id = base;
+  for (let n = 2; repos.some((r) => r.id === id); n++) id = `${base}-${n}`;
+  return id;
+}
+
 function applyExtraction(draft: DraftManifest, x: AnalystExtraction): DraftManifest {
   const d: DraftManifest = structuredClone(draft);
   if (x.driver) d.driver.name = x.driver;
   if (x.ssoConfirmed !== undefined) d.driver.ssoConfirmed = x.ssoConfirmed;
   for (const loc of x.repoLocations ?? []) {
-    const location = isRemote(loc) ? loc : resolve(loc.replace(/^~/, process.env.HOME ?? '~'));
-    if (!d.repos.some((r) => r.location === location)) d.repos.push({ id: repoId(location), name: repoId(location), location, testCommand: x.testCommand });
+    const location = normalizeLocation(loc);
+    if (!d.repos.some((r) => r.location === location)) { const id = uniqueRepoId(d.repos, location); d.repos.push({ id, name: id, location, testCommand: x.testCommand }); }
   }
   for (const c of x.credentials ?? []) if (!d.credentials.some((e) => e.kind === c.kind && e.ref === c.ref)) d.credentials.push({ id: newId('cred'), ...c });
   if (x.push !== undefined) d.permissions.push = x.push;
@@ -92,6 +102,7 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
   deps.ledger.append({ stream: STREAM, type: 'env.message', actor: 'user', payload: { from: 'user', text, redactedSecrets: redacted } });
   const { draft, step } = currentDraft(deps);
   const q = INTERVIEW[Math.min(step, INTERVIEW.length - 1)];
+  const done = step >= INTERVIEW.length;
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
 
   const out = await runAgent<AnalystExtraction>(deps, {
@@ -99,7 +110,9 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
     stream: STREAM,
     stageId: newId('an'),
     trace,
-    task: `Extract environment facts from the user's answer to: "${q.question}". Only include facts the user stated.`,
+    task: done
+      ? 'Setup is complete. Extract only the environment changes this message asks for (new repository paths or URLs, access, push/PR permissions, guard rails). Only include facts the user stated.'
+      : `Extract environment facts from the user's answer to: "${q.question}". Only include facts the user stated.`,
     artifacts: { 'user-answer': text },
     hints: { answer: text },
     issuedFor: {},
@@ -112,6 +125,18 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
     say(deps, '⚠️ That looked like a **secret value**. I redacted it before it reached the ledger. Please don\'t paste credentials. Tell me *how* access works instead (e.g. "gh CLI is logged in", "ssh-agent").');
   }
   const next = applyExtraction(draft, out.output);
+
+  // After the interview, a message is a change request against the landscape, not an answer.
+  if (done) {
+    if (canonicalJson(next) === canonicalJson(draft)) {
+      return say(deps, 'Setup is complete. To **add a repository**, paste its local path or git URL here, or use the **Repositories** panel. To change access or guard rails, tell me what to change (e.g. "max 100 lines", "allow draft PRs"), or edit the manifest.');
+    }
+    deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'agent:analyst', payload: { draft: next } });
+    const added = next.repos.filter((r) => !draft.repos.some((d) => d.id === r.id)).map((r) => `**${r.id}**`);
+    say(deps, `${added.length ? `Added ${added.join(', ')}.` : 'Updated the manifest.'} Re-running probes for the whole landscape. Repos that are already verified stay usable while this runs.`);
+    await verify(deps);
+    return;
+  }
   deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'agent:analyst', payload: { draft: next } });
 
   // Follow-ups when this step is still unanswered.
@@ -125,6 +150,47 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
   await verify(deps);
 }
 
+export class SetupInputError extends Error {
+  readonly status = 400;
+}
+
+/**
+ * Add one repository to the landscape after the interview. It's appended to the draft as a new
+ * ledger event; the caller re-runs verification, which probes it like every other repo.
+ */
+export function addRepo(deps: FactoryDeps, input: { location: string; testCommand?: string }): RepoSpec {
+  const raw = input.location.trim();
+  if (!raw) throw new SetupInputError('give a local path or a git URL');
+  if (/^[a-z]+:\/\/[^/\s]*:[^/\s]*@/i.test(raw) || redactSecrets(raw).redacted) {
+    throw new SetupInputError('that location contains a credential. Give the plain URL and let gh, SSH or your credential helper handle access');
+  }
+  const { draft } = currentDraft(deps);
+  const location = normalizeLocation(raw);
+  if (draft.repos.some((r) => r.location === location)) throw new SetupInputError(`${location} is already in the landscape`);
+  const id = uniqueRepoId(draft.repos, location);
+  const testCommand = input.testCommand?.trim() || undefined;
+  const repo: RepoSpec = { id, name: id, location, ...(testCommand ? { testCommand } : {}) };
+  const next: DraftManifest = { ...structuredClone(draft), repos: [...draft.repos, repo] };
+  deps.ledger.append({ stream: STREAM, type: 'env.message', actor: 'user', payload: { from: 'user', text: `Add repository ${location}${testCommand ? ` (tests: \`${testCommand}\`)` : ''}` } });
+  deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'user', payload: { draft: next } });
+  say(deps, `Added **${id}**. Re-running probes for the whole landscape: repo access, mirror clone, stack detection and a green baseline. Repos that are already verified stay usable while this runs.`);
+  return repo;
+}
+
+/** Remove a repository from the landscape. Returns how many repos are left. */
+export function removeRepo(deps: FactoryDeps, id: string): number {
+  const { draft } = currentDraft(deps);
+  const repo = draft.repos.find((r) => r.id === id);
+  if (!repo) throw new SetupInputError(`no repository ${id} in the landscape`);
+  const next: DraftManifest = { ...structuredClone(draft), repos: draft.repos.filter((r) => r.id !== id) };
+  deps.ledger.append({ stream: STREAM, type: 'env.message', actor: 'user', payload: { from: 'user', text: `Remove repository ${repo.location}` } });
+  deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'user', payload: { draft: next } });
+  say(deps, next.repos.length
+    ? `Removed **${id}**. Re-verifying the remaining ${next.repos.length} repo(s).`
+    : `Removed **${id}**. There are no repositories left: add one to verify the landscape again.`);
+  return next.repos.length;
+}
+
 export function editDraft(deps: FactoryDeps, draft: DraftManifest): void {
   deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'user', payload: { draft } });
 }
@@ -135,7 +201,16 @@ interface Probe {
   ok: boolean;
   required: boolean;
   detail: string;
+  /** The last lines of command output, for failures. */
+  output?: string;
   data?: Record<string, unknown>;
+}
+
+/** The last few whole lines of a command's output, without colour codes or blank tail. */
+export function outputTail(text: string, maxLines = 15): string {
+  const lines = text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '').split('\n').map((l) => l.trimEnd());
+  while (lines.length && !lines.at(-1)) lines.pop();
+  return lines.slice(-maxLines).map((l) => (l.length > 220 ? `${l.slice(0, 217)}…` : l)).join('\n').replace(/```/g, "'''");
 }
 
 function recordProbe(deps: FactoryDeps, p: Probe): Probe {
@@ -168,7 +243,7 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
     probes.push(recordProbe(deps, { id: 'repo-access', target: repo.id, ok: reachable, required: true, detail: reachable ? 'reachable' : (reach.stderr || 'not a git repository').trim().slice(0, 300) }));
     if (!reachable) continue;
     try {
-      const mirror = await ensureMirror(deps.config.home, repo.id, repo.location);
+      const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [draft.permissions.branchPrefix]);
       const branch = repo.defaultBranch ?? (await defaultBranch(mirror));
       const dir = join(deps.config.home, 'baseline', `${repo.id}-${Date.now()}`);
       await createWorktree(mirror, dir, null, branch);
@@ -185,14 +260,21 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
       };
       probes.push(recordProbe(deps, { id: 'repo-profile', target: repo.id, ok: !!enriched.testCommand, required: true, detail: enriched.testCommand ? `${profile.stack.join('+') || 'unknown stack'}; ${files.length} files; test: \`${enriched.testCommand}\`` : 'no test command detected: set one in the manifest', data: { ...profile, defaultBranch: branch } }));
       if (enriched.testCommand) {
+        let installed = true;
         if (enriched.installCommand) {
-          const inst = await execShell(enriched.installCommand, { cwd: dir, env: testEnv(), timeoutMs: 600_000 });
-          probes.push(recordProbe(deps, { id: 'repo-install', target: repo.id, ok: inst.code === 0, required: true, detail: inst.code === 0 ? `\`${enriched.installCommand}\` ok` : (inst.stderr || inst.stdout).slice(-400) }));
+          const inst = await execShell(enriched.installCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: 600_000 });
+          installed = inst.code === 0;
+          probes.push(recordProbe(deps, { id: 'repo-install', target: repo.id, ok: inst.code === 0, required: true, detail: inst.code === 0 ? `\`${enriched.installCommand}\` ok` : `\`${enriched.installCommand}\` failed (exit ${inst.code}). Set \`installCommand\` in the manifest if this isn't how the repo installs.`, ...(inst.code === 0 ? {} : { output: outputTail(inst.stderr + '\n' + inst.stdout) }) }));
         }
-        const t = await execShell(enriched.testCommand, { cwd: dir, env: testEnv(), timeoutMs: deps.config.budgets.stageTimeoutMs });
-        const green = t.code === 0;
-        probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: green, required: true, detail: green ? `baseline green in ${t.durationMs}ms` : `baseline failing (exit ${t.code}): the factory needs a green baseline. ${(t.stdout + t.stderr).slice(-300)}` }));
-        if (green) verifiedRepos.push(enriched);
+        if (!installed) {
+          // Tests can't mean anything without dependencies; don't bury the real problem under test noise.
+          probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: false, required: true, detail: 'skipped: dependencies did not install' }));
+        } else {
+          const t = await execShell(enriched.testCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: deps.config.budgets.stageTimeoutMs });
+          const green = t.code === 0;
+          probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: green, required: true, detail: green ? `baseline green in ${t.durationMs}ms` : `\`${enriched.testCommand}\` failed (exit ${t.code}) on a clean checkout of ${branch}. The factory needs a green baseline.`, ...(green ? {} : { output: outputTail(t.stdout + '\n' + t.stderr) }) }));
+          if (green) verifiedRepos.push(enriched);
+        }
       }
       await removeWorktree(mirror, dir);
     } catch (err) {
@@ -212,7 +294,7 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
     return true;
   }
   deps.ledger.append({ stream: STREAM, type: 'env.manifest.blocked', actor: 'agent:analyst', payload: { failed: failed.map((f) => ({ id: f.id, target: f.target, detail: f.detail })) } });
-  say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
+  say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}${f.output ? `\n\`\`\`\n${f.output}\n\`\`\`` : ''}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
   return false;
 }
 

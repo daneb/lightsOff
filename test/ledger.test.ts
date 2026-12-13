@@ -50,3 +50,19 @@ test('blob store is content-addressed and write-once', () => {
   assert.equal(b.get(h), 'hello');
   assert.throws(() => b.get('../../etc/passwd'), /invalid blob hash/);
 });
+
+test('a second writer on the same file does not crash the first or fork the chain', () => {
+  const path = join(tmp(), 'ledger.db');
+  const server = new Ledger(path);
+  const seen: number[] = [];
+  server.subscribe((e) => seen.push(e.seq));
+  server.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: {} });
+  // e.g. a second `pnpm start` that booted, wrote, then failed to bind the port
+  const intruder = new Ledger(path);
+  intruder.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: {} });
+  intruder.close();
+  const e = server.append({ stream: 'env', type: 'env.message', actor: 'user', payload: { text: 'hi' } });
+  assert.equal(e.seq, 3);
+  assert.deepEqual(seen, [1, 2, 3], 'the foreign event is replayed to listeners');
+  assert.equal(server.verifyChain().ok, true);
+});

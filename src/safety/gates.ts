@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs';
+import { basename, isAbsolute, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { GateId } from '../contracts/contract.ts';
 import type { Review, SecurityReport } from '../contracts/schemas.ts';
 import { OUTPUT_SCHEMAS, type OutputKind } from '../contracts/schemas.ts';
@@ -45,9 +48,113 @@ export function diffBudgetGate(diff: WorkingDiff, maxLines: number, maxFiles: nu
   return ok ? pass('diff-budget', detail, { lines: diff.changedLines, files: diff.files.length }) : fail('diff-budget', `over budget: ${detail}`);
 }
 
-export function testsRedGate(run: ExecResult): GateResult {
+/** What the tests-red gate needs to tell a real red from a broken or vacuous one. */
+export interface RedContext {
+  /** Worktree root, to resolve absolute paths in runner output. */
+  cwd: string;
+  /** Test files the stage added or changed. */
+  testFiles: string[];
+  /** Files the agent's TestReport says hold the new tests. */
+  claimedFiles: string[];
+  /** Where the developer may write: a missing module there is legitimately "not implemented yet". */
+  implGlobs: string[];
+  testGlobs: string[];
+}
+
+export type RedCause = 'assertion' | 'missing-implementation';
+
+const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+
+const NO_TESTS = [/^\s*ℹ tests 0\s*$/m, /\bno tests (ran|found|collected)\b/i, /\bNo tests found\b/, /\btests? 0\b.*\bpass(ed)? 0\b/i];
+
+/** Normalise a module path from runner output to a repo-relative path, or undefined if it isn't inside the repo. */
+function repoRelative(raw: string, cwd: string): string | undefined {
+  let p = raw.startsWith('file://') ? fileURLToPath(raw) : raw;
+  if (isAbsolute(p)) {
+    for (const root of [cwd, safeRealpath(cwd)]) {
+      const r = relative(root, p);
+      if (r && !r.startsWith('..') && !isAbsolute(r)) return r;
+    }
+    return undefined;
+  }
+  if (p.startsWith('./') || p.startsWith('../')) return p.replace(/^(\.\.?\/)+/, '');
+  return undefined; // bare specifier: a package, not a repo file
+}
+
+function safeRealpath(p: string): string {
+  try { return realpathSync(p); } catch { return p; }
+}
+
+/**
+ * Classify why the new tests fail. A red only counts when it comes from the new tests asserting on
+ * behaviour, or from code the developer is allowed to create not existing yet. Broken tests (syntax
+ * errors, missing packages, missing fixtures) and vacuous runs (no tests discovered) don't count.
+ */
+export function classifyRed(output: string, rc: RedContext): { ok: true; cause: RedCause; detail: string } | { ok: false; detail: string } {
+  const out = stripAnsi(output);
+  if (NO_TESTS.some((re) => re.test(out))) return { ok: false, detail: 'the runner found no tests to run' };
+
+  const syntax = out.match(/^.*\b(SyntaxError|IndentationError|TabError)\b.*$/m);
+  if (syntax && !/does not provide an export named|JSON|is not valid JSON/.test(syntax[0])) {
+    return { ok: false, detail: `tests don't parse: ${syntax[0].trim().slice(0, 160)}` };
+  }
+
+  // Rust: a parse error in a test file, or a crate the repo doesn't depend on.
+  const rustParse = out.match(/^error: (expected|unexpected|unterminated|mismatched closing delimiter|this file contains an unclosed delimiter).*$/m);
+  if (rustParse) return { ok: false, detail: `tests don't parse: ${rustParse[0].trim().slice(0, 160)}` };
+  const crate = out.match(/use of (?:undeclared crate or module|unresolved module or unlinked crate) `([^`]+)`/);
+  if (crate) return { ok: false, detail: `tests use crate "${crate[1]}", which the repo doesn't depend on (no new dependencies)` };
+
+  const pkg = out.match(/Cannot find package '([^']+)'/);
+  if (pkg) return { ok: false, detail: `tests need package "${pkg[1]}", which isn't installed (no new dependencies)` };
+
+  let cause: RedCause = 'assertion';
+  const missing = [
+    ...[...out.matchAll(/Cannot find module '([^']+)'/g)].map((m) => m[1]),
+    ...[...out.matchAll(/url: '(file:\/\/[^']+)'/g)].map((m) => m[1]),
+  ];
+  for (const raw of new Set(missing)) {
+    const rel = repoRelative(raw, rc.cwd);
+    if (rel === undefined) {
+      if (!raw.startsWith('/') && !raw.startsWith('file:')) return { ok: false, detail: `tests need module "${raw}", which isn't installed (no new dependencies)` };
+      continue; // absolute path outside the repo: not ours to judge
+    }
+    if (matchAny(rel, rc.testGlobs)) return { ok: false, detail: `tests import ${rel}, a test file or fixture that doesn't exist (the developer can't create it)` };
+    if (!matchAny(rel, rc.implGlobs) && !rc.implGlobs.some((g) => matchAny(`${rel}.js`, [g]) || matchAny(`${rel}.ts`, [g]))) {
+      return { ok: false, detail: `tests import ${rel}, which is outside the developer's write scope (${rc.implGlobs.join(', ')})` };
+    }
+    cause = 'missing-implementation';
+  }
+
+  // Names the tests reference that the implementation doesn't provide yet (Node ESM, Python, Go, TypeScript).
+  if (/does not provide an export named|ModuleNotFoundError: No module named|ImportError: cannot import name|\bundefined: \w+|has no exported member|is not a function/.test(out)) cause = 'missing-implementation';
+  // Rust: unresolved names, imports, types, methods and fields are "not implemented yet".
+  if (/error\[E0(425|432|412|422|423|599|609|560|061|107)\]/.test(out)) cause = 'missing-implementation';
+
+  const mentioned = rc.testFiles.some((f) => out.includes(f) || out.includes(basename(f)));
+  if (!mentioned) return { ok: false, detail: `the failure output doesn't mention any new test file (${rc.testFiles.join(', ')}), so it can't be attributed to them` };
+
+  return { ok: true, cause, detail: cause === 'assertion' ? 'new tests fail on assertions (red)' : 'new tests fail because the implementation does not exist yet (red)' };
+}
+
+/**
+ * Tests-first gate. `run` is the suite with the new tests; `control` is the same worktree with the
+ * test changes reverted, which must pass, so the red is caused by the new tests and nothing else.
+ */
+export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContext): GateResult {
   if (run.timedOut) return fail('tests-red', 'test run timed out');
-  return run.code !== 0 ? pass('tests-red', 'new tests fail as expected (red)', { exit: run.code }) : fail('tests-red', 'tests pass before implementation: they do not encode new behaviour');
+  if (control.timedOut || control.code !== 0) {
+    return fail('tests-red', `the suite fails even without the new tests (exit ${control.code}): existing tests or the environment are broken`, { controlExit: control.code, tail: stripAnsi(control.stdout + control.stderr).slice(-800) });
+  }
+  if (run.code === 0) return fail('tests-red', 'tests pass before implementation: they do not encode new behaviour');
+  if (rc.testFiles.length === 0) return fail('tests-red', 'no test files were written');
+  const unclaimed = rc.claimedFiles.filter((f) => !rc.testFiles.includes(f));
+  if (unclaimed.length) return fail('tests-red', `report claims tests in files that were not written: ${unclaimed.join(', ')}`);
+  const verdict = classifyRed(run.stdout + '\n' + run.stderr, rc);
+  const tail = stripAnsi(run.stdout + run.stderr).slice(-800);
+  return verdict.ok
+    ? pass('tests-red', verdict.detail, { exit: run.code, cause: verdict.cause, controlExit: control.code })
+    : fail('tests-red', verdict.detail, { exit: run.code, tail });
 }
 
 export function testsGreenGate(run: ExecResult): GateResult {

@@ -51,8 +51,12 @@ tripwire event stores the evidence hash. Halted runs need a human acknowledgemen
 ## Residual risks (be honest)
 
 * Without the Docker profile, the driver CLI runs as your user. Tool restrictions are enforced by
-  the CLI itself, with post-hoc gates and tripwires behind them. For untrusted repos, use the
-  Docker profile.
+  the CLI itself, with post-hoc gates and tripwires behind them. The Docker profile is on the
+  [roadmap](ROADMAP.md) and doesn't exist yet, so don't point the factory at untrusted repos.
 * The driver needs network access to its own API, so network isolation is at the tool level unless
   an egress proxy is configured.
 * Tripwires detect. They don't prevent everything. The ledger makes every action attributable.
+* Rust builds run by the factory share one target directory per repo (`.factory/cache/<repo>/`), so
+  dependencies compile once. Agents' own `cargo` runs stay in their worktree, and a write outside
+  the worktree trips scope-breach, but a build script (`build.rs`) in the repo runs code during
+  `cargo test` either way. That's the same trust you give a repo by building it.

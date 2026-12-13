@@ -10,6 +10,7 @@ import { INTERVIEW } from '../agents/analyst.ts';
 import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
 import { readJson, Router, sendJson, serveStatic } from './http.ts';
+import { acquireLock, FactoryLockedError } from '../core/lock.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -23,6 +24,23 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
     for (const res of sse) res.write(data);
   });
   setInterval(() => { for (const res of sse) res.write(': keepalive\n\n'); }, 15_000).unref();
+
+  /**
+   * Agent work runs after the HTTP response. A failure there must never take the server down:
+   * log it, record it, and tell the user in the conversation they were in.
+   */
+  const background = (label: string, work: () => Promise<unknown>, tell?: { stream: string; type: string; from: string }) => {
+    work().catch((err: unknown) => {
+      const message = String((err as Error)?.message ?? err);
+      console.error(`[lightsOff] ${label} failed:`, err);
+      try {
+        ledger.append({ stream: 'factory', type: 'factory.error', actor: 'factory', payload: { label, message } });
+        if (tell) ledger.append({ stream: tell.stream, type: tell.type, actor: 'factory', payload: { from: tell.from, text: `⚠️ Something went wrong (${label}): ${message}. Nothing was lost; try again.` } });
+      } catch { /* the ledger itself may be the problem; the console has it */ }
+    });
+  };
+  const setupTell = { stream: 'env', type: 'env.message', from: 'analyst' };
+  const workTell = (id: string) => ({ stream: `work:${id}`, type: 'work.message', from: 'supervisor' });
 
   const r = new Router();
   r.on('GET', '/api/session', () => ({ token, readOnly: factory.readOnly }));
@@ -39,14 +57,24 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
   r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
 
   r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });
-  r.on('POST', '/api/setup/answer', (_q, _s, _p, b) => { void factory.setupAnswer(String(b.text ?? '')); return { ok: true }; });
+  r.on('POST', '/api/setup/answer', (_q, _s, _p, b) => { background('setup answer', () => factory.setupAnswer(String(b.text ?? '')), setupTell); return { ok: true }; });
   r.on('POST', '/api/setup/draft', (_q, _s, _p, b) => { factory.editDraft(b.draft); return { ok: true }; });
-  r.on('POST', '/api/setup/verify', () => { void factory.verify(); return { ok: true }; });
+  r.on('POST', '/api/setup/repos', (_q, _s, _p, b) => {
+    const added = factory.addRepo({ location: String(b.location ?? ''), testCommand: b.testCommand ? String(b.testCommand) : undefined });
+    background('verification', () => factory.verify(), setupTell);
+    return added;
+  });
+  r.on('POST', '/api/setup/repos/:id/remove', (_q, _s, p) => {
+    const left = factory.removeRepo(p.id);
+    if (left > 0) background('verification', () => factory.verify(), setupTell);
+    return { ok: true, remaining: left };
+  });
+  r.on('POST', '/api/setup/verify', () => { background('verification', () => factory.verify(), setupTell); return { ok: true }; });
 
   r.on('POST', '/api/work', async (_q, _s, _p, b) => ({ id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request' }) }));
-  r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { void factory.reply(p.id, String(b.text ?? '')); return { ok: true }; });
-  r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { void factory.draftSpec(p.id); return { ok: true }; });
-  r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { void factory.acceptSpec(p.id); return { ok: true }; });
+  r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { background('reply', () => factory.reply(p.id, String(b.text ?? '')), workTell(p.id)); return { ok: true }; });
+  r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { background('spec draft', () => factory.draftSpec(p.id), workTell(p.id)); return { ok: true }; });
+  r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { background('accept spec', () => factory.acceptSpec(p.id), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/approve', (_q, _s, p) => { factory.approvePlan(p.id); return { ok: true }; });
   r.on('POST', '/api/runs/:id/approve-pr', (_q, _s, p, b) => { factory.approvePr(p.id, b.ok !== false); return { ok: true }; });
   r.on('POST', '/api/runs/:id/acknowledge', (_q, _s, p, b) => { factory.acknowledge(p.id, String(b.note ?? 'acknowledged')); return { ok: true }; });
@@ -86,9 +114,22 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
 
 if (import.meta.main) {
   const config = loadConfig(ROOT);
+  try {
+    acquireLock(config.home);
+  } catch (err) {
+    if (!(err instanceof FactoryLockedError)) throw err;
+    console.error(`\n  lightsOff is already running: ${err.message}\n`);
+    process.exit(1);
+  }
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => process.exit(0));
+  process.on('unhandledRejection', (err) => console.error('[lightsOff] unhandled rejection (server kept running):', err));
   const factory = new Factory(createDeps(config));
   const { chainOk } = factory.boot();
   const server = buildApp(factory, config);
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(err.code === 'EADDRINUSE' ? `\n  Port ${config.server.port} is in use by another program. Set FACTORY_PORT to use a different one.\n` : err);
+    process.exit(1);
+  });
   server.listen(config.server.port, config.server.host, () => {
     const head = factory.deps.ledger.head;
     console.log(`\n  lightsOff dark factory  →  http://${config.server.host}:${config.server.port}`);

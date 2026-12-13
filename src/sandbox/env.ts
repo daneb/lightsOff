@@ -1,6 +1,10 @@
+import { join } from 'node:path';
 import type { DriverName } from '../core/config.ts';
+import type { RepoSpec } from '../contracts/schemas.ts';
 
 const BASE_ALLOW = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'TMPDIR', 'TZ'];
+/** Toolchain locations (paths only, never tokens), so non-default Rust installs keep working. */
+const TOOLCHAIN_ALLOW = ['CARGO_HOME', 'RUSTUP_HOME', 'RUSTUP_TOOLCHAIN'];
 
 /** Driver auth/config variables only. No VCS tokens, cloud keys or package registry tokens. */
 const DRIVER_ALLOW: Record<DriverName, RegExp[]> = {
@@ -15,7 +19,7 @@ const DRIVER_ALLOW: Record<DriverName, RegExp[]> = {
  */
 export function scrubbedEnv(driver: DriverName, canary: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of BASE_ALLOW) if (process.env[key] !== undefined) env[key] = process.env[key];
+  for (const key of [...BASE_ALLOW, ...TOOLCHAIN_ALLOW]) if (process.env[key] !== undefined) env[key] = process.env[key];
   for (const [key, value] of Object.entries(process.env)) {
     if (DRIVER_ALLOW[driver].some((re) => re.test(key))) env[key] = value;
   }
@@ -28,8 +32,21 @@ export function scrubbedEnv(driver: DriverName, canary: string, extra: Record<st
 /** Environment for factory-run test commands: even narrower, no driver vars at all. */
 export function testEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of BASE_ALLOW) if (process.env[key] !== undefined) env[key] = process.env[key];
+  for (const key of [...BASE_ALLOW, ...TOOLCHAIN_ALLOW]) if (process.env[key] !== undefined) env[key] = process.env[key];
   env.CI = '1';
   env.NO_COLOR = '1';
+  return env;
+}
+
+const usesCargo = (repo: Pick<RepoSpec, 'testCommand' | 'installCommand'>) => [repo.testCommand, repo.installCommand].some((c) => c?.trim().startsWith('cargo '));
+
+/**
+ * Environment for the factory's own install and test runs in a repo. Rust builds share one target
+ * directory per repo, so dependencies compile once instead of in every stage's worktree. Cargo locks
+ * the directory, so parallel slices take turns. Agents' own `cargo` runs stay in their worktree.
+ */
+export function repoTestEnv(home: string, repo: Pick<RepoSpec, 'id' | 'testCommand' | 'installCommand'>): NodeJS.ProcessEnv {
+  const env = testEnv();
+  if (usesCargo(repo)) env.CARGO_TARGET_DIR = join(home, 'cache', repo.id, 'cargo-target');
   return env;
 }
