@@ -63,7 +63,7 @@ export class Factory {
   async verify() { this.#guard(); return analyst.verify(this.deps); }
 
   // ── Intake (Supervisor) ──
-  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request' }): Promise<string> {
+  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[] }): Promise<string> {
     this.#guard();
     const id = supervisor.createWork(this.deps, input);
     if (input.mode === 'spec') void this.draftSpec(id);

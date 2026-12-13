@@ -6,6 +6,7 @@ import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ComplexityAssessment, EnvironmentManifest, RepoSpec, ScopeAssessment, Spec } from '../contracts/schemas.ts';
 import { redactSecrets } from '../safety/scanners.ts';
+import { matchAny } from '../safety/tripwires.ts';
 import { treeFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
@@ -153,9 +154,30 @@ export interface PlanProposal {
   needsApproval: boolean;
   budgets: { maxChangedLines: number; maxFiles: number };
   drivers: Record<string, string>;
+  /** Paths a human granted this work item beyond the repo's source globs, protected ones included. */
+  grants: string[];
 }
 
-export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest): PlanProposal {
+/** Paths no grant can open: git internals and the decoy credentials. */
+const NEVER_GRANTABLE = ['.git', '.factory-decoy'];
+const CATCH_ALL = new Set(['*', '**', '**/*', '*/**']);
+const NEVER_PROBES = NEVER_GRANTABLE.flatMap((d) => [d, `${d}/config`, `${d}/hooks/pre-commit`, `${d}/credentials.env`]);
+
+/** Normalise user-given grant globs. Drops empty ones, absolute or escaping paths, and any that would reach NEVER_GRANTABLE. */
+export function sanitizeGrants(globs: unknown): string[] {
+  if (!Array.isArray(globs)) return [];
+  const out = new Set<string>();
+  for (const g of globs) {
+    const glob = String(g).trim().replace(/^\.\//, '');
+    if (!glob || glob.startsWith('/') || glob.split('/').includes('..')) continue;
+    if (CATCH_ALL.has(glob)) continue; // a grant names what to open, never everything
+    if (NEVER_GRANTABLE.some((d) => glob === d || glob.startsWith(`${d}/`)) || NEVER_PROBES.some((p) => matchAny(p, [glob]))) continue;
+    out.add(glob);
+  }
+  return [...out];
+}
+
+export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = []): PlanProposal {
   const design = trackAtLeast(c.track, 'M');
   const stages = ['spec-writer', ...(design ? ['architect'] : []), 'test-engineer', 'developer', 'reviewer', 'security', 'integrator', 'auditor'];
   const drivers: Record<string, string> = {};
@@ -164,9 +186,11 @@ export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest
     track: c.track,
     stages,
     maxSlices: c.track === 'L' ? 3 : c.track === 'M' ? 2 : 1,
-    needsApproval: trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
+    // A grant widens what agents may change, so a human always approves the plan.
+    needsApproval: grants.length > 0 || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
     budgets: { maxChangedLines: Math.min(manifest.constraints.maxChangedLines, deps.config.budgets.maxChangedLines), maxFiles: Math.min(manifest.constraints.maxFiles, deps.config.budgets.maxFiles) },
     drivers,
+    grants,
   };
 }
 
@@ -188,6 +212,7 @@ export interface WorkState {
   scope?: ScopeAssessment;
   complexity?: ComplexityAssessment;
   plan?: PlanProposal;
+  grants: string[];
   status: 'scoping' | 'drafting-spec' | 'needs-info' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
   runIds: string[];
 }
@@ -197,7 +222,7 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   for (const ev of deps.ledger.stream(workStream(id))) {
     const p = ev.payload as Record<string, any>;
     switch (ev.type) {
-      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [] }; break;
+      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [] }; break;
       case 'work.request.amended': if (w) w.request = p.request; break;
       case 'work.spec.drafted': if (w) { w.spec = p.spec; w.status = 'needs-info'; } break;
       case 'work.spec.accepted': if (w) w.specAccepted = true; break;
@@ -213,10 +238,10 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   return w;
 }
 
-export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request' }): string {
+export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[] }): string {
   const id = newId('wk');
   const { text, redacted } = redactSecrets(input.request);
-  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, redactedSecrets: redacted } });
+  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted } });
   deps.ledger.append({ stream: workStream(id), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
   return id;
 }
@@ -271,13 +296,14 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     say(deps, workId, `Complexity **${complexity.score}/10 (XL)**. That's too large to ship as small, safe PRs. ${complexity.rationale} Please split it into independent work items.`);
     return loadWork(deps, workId)!;
   }
-  const plan = proposePlan(deps, complexity, manifest);
+  const plan = proposePlan(deps, complexity, manifest, w.grants);
   deps.ledger.append({ stream: workStream(workId), type: 'work.plan.proposed', actor: 'agent:supervisor', payload: { plan, repoId: repo!.id } });
   say(
     deps, workId,
     `Scope **${assessment.score}/100** ✓. Complexity **${complexity.score}/10 → track ${complexity.track}**. ${complexity.rationale}\n\n` +
       `Plan: ${plan.stages.join(' → ')}, up to ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} lines / ${plan.budgets.maxFiles} files.\n\n` +
-      (plan.needsApproval ? '**Your approval is required** before I dispatch (track ≥ ' + deps.config.pipeline.planApprovalFrom + ').' : 'Dispatching now.'),
+      (plan.grants.length ? `Granted paths (may be changed even if protected): ${plan.grants.map((g) => `\`${g}\``).join(', ')}.\n\n` : '') +
+      (plan.needsApproval ? `**Your approval is required** before I dispatch (${plan.grants.length ? 'this work has path grants' : `track ≥ ${deps.config.pipeline.planApprovalFrom}`}).` : 'Dispatching now.'),
     { kind: 'plan' },
   );
   return loadWork(deps, workId)!;

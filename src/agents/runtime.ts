@@ -26,6 +26,8 @@ export interface AgentInvocation {
   issuedFor: IssuedContract['issuedFor'];
   /** Paths the protected-path tripwire guards; defaults to the factory-wide list. */
   protectedPaths?: string[];
+  /** Paths a human granted this work item; exempt from the protected-path tripwire. */
+  grants?: string[];
 }
 
 export interface AgentOutcome<T = unknown> {
@@ -71,6 +73,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     canary,
     cwd,
     protectedPaths: inv.protectedPaths ?? config.protectedPaths,
+    grants: inv.grants,
     abort: () => abort.abort(),
     onTrip: (t) => ledger.append({ stream: inv.stream, type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { stageId: inv.stageId, role, ...t } }),
   });

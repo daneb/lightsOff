@@ -81,7 +81,7 @@ async function stage<T>(
     out = await runAgent<T>(deps, {
       contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
-      protectedPaths: protectedPathsFor(deps.config, ctx.repo),
+      protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [],
     });
     await checkSource(ctx, stageId, role);
 
@@ -232,25 +232,27 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     // 2. Design + slices (M+), otherwise one slice from the repo profile
     let design: Design | undefined;
     let slices: Slice[];
+    const grants = plan.grants ?? [];
     if (plan.stages.includes('architect')) {
       const a = await stage<Design>(ctx, 'architect', undefined, {
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
-        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines.`,
+        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines.` +
+          (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : ''),
         artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
-        hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs },
+        hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs, grants },
       }, async (_dir, out) => {
         const d = out.output!;
         const over = d.slices.filter((s) => s.estimatedLines > plan.budgets.maxChangedLines);
         return [
           { gate: 'diff-budget', passed: over.length === 0 && d.slices.length <= plan.maxSlices, detail: `${d.slices.length}/${plan.maxSlices} slice(s); over budget: ${over.map((s) => s.id).join(', ') || 'none'}` },
-          { gate: 'protected-paths', passed: !d.slices.some((s) => [...s.sourcePaths, ...s.testPaths].some((p) => matchAny(p, protectedPathsFor(deps.config, ctx.repo)))), detail: 'slice paths avoid protected paths' },
+          { gate: 'protected-paths', passed: !d.slices.some((s) => [...s.sourcePaths, ...s.testPaths].some((p) => matchAny(p, protectedPathsFor(deps.config, ctx.repo)) && !matchAny(p, grants))), detail: 'slice paths avoid protected paths' },
         ];
       });
       if (!a.out.ok || !a.out.output || a.gates.some((g) => !g.passed)) throw new Error(`design stage failed: ${a.out.error ?? a.gates.find((g) => !g.passed)?.detail}`);
       design = a.out.output;
       slices = design.slices;
     } else {
-      slices = [{ id: 'S1', title: spec.title, acceptanceCriteria: spec.acceptanceCriteria.map((a) => a.id), sourcePaths: repo.sourceGlobs ?? ['src/**'], testPaths: repo.testGlobs ?? ['test/**'], estimatedLines: 0, dependsOn: [] }];
+      slices = [{ id: 'S1', title: spec.title, acceptanceCriteria: spec.acceptanceCriteria.map((a) => a.id), sourcePaths: [...(repo.sourceGlobs ?? ['src/**']), ...grants], testPaths: repo.testGlobs ?? ['test/**'], estimatedLines: 0, dependsOn: [] }];
     }
     emit(ctx, 'run.slices', { slices, design: design ?? null });
 
@@ -324,7 +326,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       claimedFiles: [...new Set((out.output?.testsAdded ?? []).map((t) => t.file))],
       implGlobs: contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write,
     });
-    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo)), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
   });
   if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
   let head = t.commit;
@@ -348,7 +350,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const total = await rangeDiff(dir, base, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
-        protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo)),
+        protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []),
         testsUnmodifiedGate(testHashes, after, diff, testGlobs),
         testsGreenGate(run),
         diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),

@@ -71,7 +71,7 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
   });
   r.on('POST', '/api/setup/verify', () => { background('verification', () => factory.verify(), setupTell); return { ok: true }; });
 
-  r.on('POST', '/api/work', async (_q, _s, _p, b) => ({ id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request' }) }));
+  r.on('POST', '/api/work', async (_q, _s, _p, b) => ({ id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request', grants: Array.isArray(b.grants) ? b.grants.map(String) : [] }) }));
   r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { background('reply', () => factory.reply(p.id, String(b.text ?? '')), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { background('spec draft', () => factory.draftSpec(p.id), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { background('accept spec', () => factory.acceptSpec(p.id), workTell(p.id)); return { ok: true }; });

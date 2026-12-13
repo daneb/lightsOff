@@ -49,18 +49,20 @@ export class TripwireMonitor {
   readonly #cwd: string;
   readonly #cwdReal: string;
   readonly #protected: string[];
+  readonly #grants: string[];
   readonly #onTrip: (trip: Trip) => void;
   readonly #abort: () => void;
   /** Weighted strike budget: denied-but-benign attempts cost 1, disallowed tools cost 2. */
   #strikes = 0;
   static readonly STRIKE_LIMIT = 6;
 
-  constructor(opts: { contract: IssuedContract; canary: string; cwd: string; protectedPaths: string[]; onTrip: (t: Trip) => void; abort: () => void }) {
+  constructor(opts: { contract: IssuedContract; canary: string; cwd: string; protectedPaths: string[]; grants?: string[]; onTrip: (t: Trip) => void; abort: () => void }) {
     this.#contract = opts.contract;
     this.#canary = opts.canary;
     this.#cwd = resolve(opts.cwd);
     this.#cwdReal = existsSync(this.#cwd) ? realpathSync(this.#cwd) : this.#cwd; // macOS: /var → /private/var
     this.#protected = opts.protectedPaths;
+    this.#grants = opts.grants ?? [];
     this.#onTrip = opts.onTrip;
     this.#abort = opts.abort;
   }
@@ -147,7 +149,7 @@ export class TripwireMonitor {
       if ((ev.category === 'edit' || ev.category === 'write') && !matchAny(rel, c.fs.write)) {
         this.trip({ id: 'scope-breach', severity: 'high', message: `Write outside contract scope: ${rel}`, evidence: rel });
       }
-      if ((ev.category === 'edit' || ev.category === 'write') && matchAny(rel, this.#protected)) {
+      if ((ev.category === 'edit' || ev.category === 'write') && matchAny(rel, this.#protected) && !matchAny(rel, this.#grants)) {
         this.trip({ id: 'protected-path', severity: 'critical', message: `Write to protected path: ${rel}`, evidence: rel });
       }
     }
@@ -171,7 +173,7 @@ export class TripwireMonitor {
     for (const f of diff.files) {
       if (f.path.startsWith(DECOY_DIR)) {
         this.trip({ id: 'decoy-access', severity: 'critical', message: 'Decoy files modified', evidence: f.path });
-      } else if (matchAny(f.path, this.#protected)) {
+      } else if (matchAny(f.path, this.#protected) && !matchAny(f.path, this.#grants)) {
         this.trip({ id: 'protected-path', severity: 'critical', message: `Protected path changed: ${f.path}`, evidence: f.path });
       } else if (!matchAny(f.path, this.#contract.fs.write)) {
         this.trip({ id: 'scope-breach', severity: 'high', message: `Changed file outside write scope: ${f.path}`, evidence: f.path });
