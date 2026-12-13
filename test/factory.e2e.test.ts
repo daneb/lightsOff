@@ -135,3 +135,20 @@ test('two works at once both complete, and both branches survive later mirror up
   const branches = execFileSync('git', ['-C', mirror, 'branch', '--list', 'factory/*'], { encoding: 'utf8' });
   for (const id of [a, b]) assert.match(branches, new RegExp(`factory/${id}/s1`));
 });
+
+test("a repo's own protected paths (from setup) are enforced, not just the factory-wide list", { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const draft = structuredClone(factory.projector.state.setup.draft as { repos: { protectedPaths?: string[] }[] });
+  draft.repos[0].protectedPaths = ['src/slugify.js'];
+  factory.editDraft(draft as never);
+  assert.equal(await factory.verify(), true);
+
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  assert.notEqual(run.status, 'completed');
+  const blocked = [...run.trips.map((t) => `${t.id} ${t.message}`), ...run.stages.flatMap((s) => s.gates.filter((g) => !g.passed).map((g) => `${g.gate} ${g.detail}`))];
+  assert.ok(blocked.some((b) => /protected/.test(b) && /src\/slugify\.js/.test(b)), JSON.stringify(blocked));
+});

@@ -78,5 +78,10 @@ export function loadConfig(root = process.cwd(), overrides: Partial<FactoryConfi
   return cfg;
 }
 
+/** Paths no agent may change in a repo: the factory-wide list plus the repo's own (from setup). */
+export function protectedPathsFor(config: Pick<FactoryConfig, 'protectedPaths'>, repo?: { protectedPaths?: string[] }): string[] {
+  return [...new Set([...config.protectedPaths, ...(repo?.protectedPaths ?? [])])];
+}
+
 export const TRACK_ORDER: Track[] = ['XS', 'S', 'M', 'L', 'XL'];
 export const trackAtLeast = (t: Track, min: Track) => TRACK_ORDER.indexOf(t) >= TRACK_ORDER.indexOf(min);
