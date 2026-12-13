@@ -222,7 +222,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       const s = await stage<Spec>(ctx, 'spec-writer', undefined, {
         branch: `${branchRoot}/spec`, baseRef, readOnly: true,
         task: 'Write a testable specification for this request. Do not design the solution.',
-        artifacts: { 'work-request': w.request, 'repo-map': repoMap(files) }, hints: { title: w.title },
+        artifacts: { 'work-request': w.request, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand } }, hints: { title: w.title },
       });
       if (!s.out.ok || !s.out.output) throw new Error(`spec stage failed: ${s.out.error}`);
       spec = s.out.output;
@@ -238,7 +238,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
         task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines of implementation (its tests get a separate budget of ${plan.budgets.maxChangedLines} lines; estimatedLines is implementation only).` +
           (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : ''),
-        artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
+        artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
         hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs, grants },
       }, async (_dir, out) => {
         const d = out.output!;
@@ -315,7 +315,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: base,
     task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail. The shell runs only that command (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
-    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { testCommand: ctx.repo.testCommand, testGlobs } },
+    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: ctx.repo.testCommand, testGlobs } },
   }, async (dir, out) => {
     const diff = await workingDiff(dir);
     testFiles = diff.files.map((f) => f.path);
@@ -399,20 +399,47 @@ async function diffFor(ctx: RunCtx, base: string, head: string) {
   return rangeDiff(ctx.mirror, base, head);
 }
 
+/**
+ * Which PRs to open, in what order, against which base. Dependencies come first. A dependent slice is cut from its
+ * last dependency's head, so its PR targets that branch (when pushed) and shows only its own change.
+ */
+export function prPlan(slices: Pick<Slice, 'id' | 'dependsOn'>[], branches: string[], pushed: Set<string>, defaultBranch: string): { index: number; base: string; dep?: string; depBranch?: string }[] {
+  const order: number[] = [];
+  const visit = (i: number, seen: Set<number>) => {
+    if (order.includes(i) || seen.has(i)) return;
+    seen.add(i);
+    for (const d of slices[i].dependsOn) { const j = slices.findIndex((x) => x.id === d); if (j >= 0) visit(j, seen); }
+    order.push(i);
+  };
+  slices.forEach((_, i) => visit(i, new Set()));
+  return order.filter((i) => pushed.has(branches[i])).map((i) => {
+    const dep = slices[i].dependsOn.at(-1);
+    const depBranch = dep ? branches[slices.findIndex((x) => x.id === dep)] : undefined;
+    return { index: i, base: depBranch && pushed.has(depBranch) ? depBranch : defaultBranch, dep, depBranch };
+  });
+}
+
 async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Slice[]): Promise<string[]> {
-  const urls: string[] = [];
   const { manifest } = ctx;
-  for (const [i, branch] of branches.entries()) {
+  const pushed = new Set<string>();
+  for (const branch of branches) {
     const push = await pushBranch(ctx.mirror, branch);
     emit(ctx, 'integration.push', { branch, ok: push.code === 0, detail: (push.stderr || push.stdout).slice(-400) });
-    if (push.code !== 0 || manifest.permissions.openPr === 'none') continue;
-    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.`;
-    const args = ['pr', 'create', '--head', branch, '--base', ctx.repo.defaultBranch ?? 'main', '--title', `${spec.title} (${slices[i].id})`, '--body', body];
+    if (push.code === 0) pushed.add(branch);
+  }
+  if (manifest.permissions.openPr === 'none') return [];
+
+  const urlByBranch = new Map<string, string>();
+  for (const { index: i, base, dep, depBranch } of prPlan(slices, branches, pushed, ctx.repo.defaultBranch ?? 'main')) {
+    const branch = branches[i];
+    const stacked = base === depBranch ? `\n\n**Stacked on slice ${dep}** (\`${depBranch}\`${urlByBranch.has(depBranch) ? `, ${urlByBranch.get(depBranch)}` : ''}): merge that first.` : '';
+    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.`;
+    const args = ['pr', 'create', '--head', branch, '--base', base, '--title', `${spec.title} (${slices[i].id})`, '--body', body];
     if (manifest.permissions.openPr === 'draft') args.push('--draft');
     const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
     const url = pr.stdout.trim().split('\n').pop() ?? '';
-    emit(ctx, 'integration.pr', { branch, ok: pr.code === 0, url: pr.code === 0 ? url : null, detail: pr.code === 0 ? '' : pr.stderr.slice(-400) });
-    if (pr.code === 0) urls.push(url);
+    emit(ctx, 'integration.pr', { branch, base, ok: pr.code === 0, url: pr.code === 0 ? url : null, detail: pr.code === 0 ? '' : pr.stderr.slice(-400) });
+    if (pr.code === 0) urlByBranch.set(branch, url);
   }
-  return urls;
+  return branches.flatMap((b) => (urlByBranch.has(b) ? [urlByBranch.get(b)!] : []));
 }

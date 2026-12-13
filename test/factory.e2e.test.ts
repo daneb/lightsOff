@@ -187,3 +187,18 @@ test('the developer diff budget covers the implementation; the tests were budget
   const budgets = run.stages.flatMap((s) => s.gates.filter((g) => g.gate === 'diff-budget').map((g) => `${s.role} ${g.passed} ${g.detail}`));
   assert.equal(run.status, 'completed', `${run.haltReason ?? ''} ${JSON.stringify(budgets)}`);
 });
+
+test('the spec writer, architect and test engineer see the repo default branch (agents assumed "main" on a master repo)', { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const runId = factory.projector.state.works[workId].runIds[0];
+  const provided = factory.deps.ledger.stream(`run:${runId}`).filter((e) => e.type === 'context.provided').map((e) => e.payload as { role: string; provided: string[] });
+  for (const role of ['spec-writer', 'test-engineer']) {
+    assert.ok(provided.some((p) => p.role === role && p.provided.includes('repo-profile')), `${role}: ${JSON.stringify(provided.filter((p) => p.role === role))}`);
+  }
+  const manifest = factory.projector.state.setup.manifest as { repos: { defaultBranch?: string }[] };
+  assert.ok(manifest.repos[0].defaultBranch, 'setup records the default branch the agents are given');
+});

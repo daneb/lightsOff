@@ -267,7 +267,7 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     contract: contractFor('supervisor', { config: deps.config }),
     stream: workStream(workId), stageId: newId('sv'), trace,
     task: 'Assess whether this work request meets the Definition of Ready. Ask at most 5 precise questions for anything missing or ambiguous.',
-    artifacts: { 'work-request': w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, 'repo-profile': repo ? { id: repo.id, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs } : 'none selected' },
+    artifacts: { 'work-request': w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, 'repo-profile': repo ? { id: repo.id, defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs } : 'none selected' },
     hints: { rubric }, issuedFor: { workId },
   });
   if (llm.ok && llm.output) {
