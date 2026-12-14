@@ -27,6 +27,8 @@ export interface FactoryConfig {
   };
   integration: { push: boolean; openPr: 'none' | 'draft' | 'ready'; branchPrefix: string };
   protectedPaths: string[];
+  /** Per-repo globs whose changes raise sizing and always need plan approval. Not enforced at runtime. */
+  criticalPaths: Record<string, string[]>;
   telemetry: { otlpEndpoint?: string; serviceName: string };
   sandbox: { mode: 'worktree' | 'docker'; dockerImage?: string };
 }
@@ -55,6 +57,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     '.npmrc',
     '.factory-decoy/**',
   ],
+  criticalPaths: {},
   telemetry: { serviceName: 'lightsoff' },
   sandbox: { mode: 'worktree' },
 };
@@ -82,6 +85,12 @@ export function loadConfig(root = process.cwd(), overrides: Partial<FactoryConfi
 /** Paths no agent may change in a repo: the factory-wide list plus the repo's own (from setup). */
 export function protectedPathsFor(config: Pick<FactoryConfig, 'protectedPaths'>, repo?: { protectedPaths?: string[] }): string[] {
   return [...new Set([...config.protectedPaths, ...(repo?.protectedPaths ?? [])])];
+}
+
+/** Critical path globs configured for a repo, or [] if none. */
+export function criticalPathsFor(config: Pick<FactoryConfig, 'criticalPaths'>, repoId: string): string[] {
+  const paths = config.criticalPaths ?? {};
+  return Object.hasOwn(paths, repoId) ? paths[repoId] : [];
 }
 
 export const TRACK_ORDER: Track[] = ['XS', 'S', 'M', 'L', 'XL'];
