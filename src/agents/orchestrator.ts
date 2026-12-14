@@ -20,6 +20,11 @@ export class Factory {
   readonly #queue: string[] = [];
   #active = 0;
   readonly maxParallelRuns: number;
+  /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
+  #heldUntil = 0;
+  /** workId → the run a usage limit interrupted, to resume from when the work is dispatched again. */
+  readonly #resumeFor = new Map<string, string>();
+  #holdTimer: ReturnType<typeof setTimeout> | undefined;
   readOnly = false;
 
   constructor(deps: FactoryDeps, opts: { maxParallelRuns?: number } = {}) {
@@ -137,12 +142,49 @@ export class Factory {
     this.#pump();
   }
 
+  /** When dispatch is paused for a driver usage limit, until when (ISO); else null. */
+  get quotaHold(): string | null {
+    return this.#heldUntil > Date.now() ? new Date(this.#heldUntil).toISOString() : null;
+  }
+
+  #hold(workId: string, runId: string, resetAt: string) {
+    const until = Date.parse(resetAt);
+    // The interrupted work goes back to the front of the queue, once, and resumes from the interrupted run.
+    if (!this.#queue.includes(workId)) this.#queue.unshift(workId);
+    this.#resumeFor.set(workId, runId);
+    if (until <= this.#heldUntil) return;
+    this.#heldUntil = until;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
+    clearTimeout(this.#holdTimer);
+    this.#holdTimer = setTimeout(() => {
+      this.#heldUntil = 0;
+      this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
+      this.#pump();
+    }, Math.max(0, until - Date.now()));
+    this.#holdTimer.unref?.();
+  }
+
+  /** Operator override: dispatch again now (for example after upgrading the plan or switching driver). */
+  releaseQuotaHold() {
+    if (!this.#heldUntil) return false;
+    clearTimeout(this.#holdTimer);
+    this.#heldUntil = 0;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'user', payload: { queued: [...this.#queue] } });
+    this.#pump();
+    return true;
+  }
+
   #pump() {
+    if (this.#heldUntil > Date.now()) return;
     while (this.#active < this.maxParallelRuns && this.#queue.length) {
       const workId = this.#queue.shift()!;
       const m = this.manifest();
       if (!m) continue;
-      this.#launch(workId, m);
+      // Work held for a usage limit resumes from the run the limit interrupted.
+      const from = this.#resumeFor.get(workId);
+      this.#resumeFor.delete(workId);
+      const handle = this.#launch(workId, m, from ? resumeFrom(this.deps, from, this.projector.state.runs[from]?.costUsd ?? 0) : undefined);
+      if (from) this.deps.ledger.append({ stream: runStream(from), type: 'run.superseded', actor: 'factory', payload: { byRunId: handle.runId } });
     }
   }
 
@@ -152,8 +194,9 @@ export class Factory {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
       awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
     }, resume);
-    void handle.done.finally(() => {
+    void handle.done.then((outcome) => {
       this.#active--;
+      if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
       this.#pump();
     });
     return handle;
