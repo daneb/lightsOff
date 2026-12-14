@@ -23,6 +23,8 @@ export interface FactoryConfig {
     planApprovalFrom: Track;
     /** Always ask a human before anything leaves the machine (push / PR). */
     prApproval: boolean;
+    /** Tracks at or above this (and at least M, where the architect runs) need a human to approve the design. */
+    designApprovalFrom: Track;
   };
   integration: { push: boolean; openPr: 'none' | 'draft' | 'ready'; branchPrefix: string };
   protectedPaths: string[];
@@ -40,7 +42,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     copilot: { bin: 'copilot', maxCreditsPerStage: 20 },
   },
   budgets: { maxChangedLines: 200, maxFiles: 8, stageTimeoutMs: 15 * 60_000, maxOutputBytes: 2_000_000 },
-  pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true },
+  pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true, designApprovalFrom: 'L' },
   integration: { push: false, openPr: 'draft', branchPrefix: 'factory/' },
   protectedPaths: [
     '.git/**',
