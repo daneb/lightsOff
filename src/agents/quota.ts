@@ -1,0 +1,47 @@
+// Driver usage limits (subscription quotas). A run that hits one isn't a defect in the work: the factory holds the
+// queue until the limit resets and then runs the work again, instead of failing every queued item in turn.
+
+const LIMIT = /\b(hit your [\w -]*limit|usage limit (reached|exceeded)|quota (exceeded|exhausted)|out of (credits|quota))\b/i;
+const RESETS = /\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\))?/i;
+
+/** Wait this long when a limit is hit but its reset time can't be read. */
+export const FALLBACK_HOLD_MS = 30 * 60_000;
+/** Start again a little after the stated reset, so the provider's clock has turned over too. */
+export const RESET_SLACK_MS = 2 * 60_000;
+
+export interface UsageLimit {
+  resetAt: string;
+  /** The reset as the provider stated it, e.g. "3am (Africa/Johannesburg)". */
+  stated: string | null;
+}
+
+/** Is this driver error a usage limit? If so, when may the factory try again? */
+export function usageLimit(message: string, now = new Date()): UsageLimit | null {
+  if (!LIMIT.test(message)) return null;
+  const m = message.match(RESETS);
+  const at = m ? nextLocalTime(now, Number(m[1]), Number(m[2] ?? 0), m[3]?.toLowerCase() as 'am' | 'pm' | undefined, m[4]) : null;
+  const resetAt = at ? new Date(at.getTime() + RESET_SLACK_MS) : new Date(now.getTime() + FALLBACK_HOLD_MS);
+  return { resetAt: resetAt.toISOString(), stated: m ? m[0].replace(/^resets?\s+(at\s+)?/i, '') : null };
+}
+
+/** The next instant after `now` whose wall-clock time in `timeZone` (default: this machine's) is hour:minute. */
+export function nextLocalTime(now: Date, hour: number, minute: number, meridiem?: 'am' | 'pm', timeZone?: string): Date | null {
+  let h = hour;
+  if (meridiem === 'pm' && h < 12) h += 12;
+  if (meridiem === 'am' && h === 12) h = 0;
+  if (h > 23 || minute > 59) return null;
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  } catch {
+    return null; // unknown time zone
+  }
+  const start = Math.ceil(now.getTime() / 60_000) * 60_000;
+  for (let t = start; t <= start + 48 * 3_600_000; t += 60_000) {
+    const parts = fmt.formatToParts(new Date(t));
+    const hh = Number(parts.find((p) => p.type === 'hour')?.value);
+    const mm = Number(parts.find((p) => p.type === 'minute')?.value);
+    if (hh === h && mm === minute) return new Date(t);
+  }
+  return null;
+}

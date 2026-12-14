@@ -1,4 +1,4 @@
-import { elapsed, timeOf, useNow, type LedgerEvent } from '../api';
+import { elapsed, post, timeOf, useNow, type LedgerEvent } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { Badge, Empty, Meter, Panel, ROLE_META, Stat, statusTone } from '../components/ui';
 
@@ -42,6 +42,13 @@ export function Command({ state, feed, go }: { state: any; feed: LedgerEvent[]; 
       {state.setup.status !== 'verified' && (
         <div className="banner amber" onClick={() => go('setup')}>
           <strong>Landscape not verified.</strong> Talk to the Analyst in <u>Setup</u> before agents can work.
+        </div>
+      )}
+
+      {state.quotaHold && (
+        <div className="banner amber" role="status">
+          <strong>Paused: driver usage limit.</strong> Queued work starts again at {new Date(state.quotaHold).toLocaleTimeString()}.{' '}
+          <button className="btn" onClick={() => post('/api/quota/release').catch(() => {})}>Resume queue</button>
         </div>
       )}
 
