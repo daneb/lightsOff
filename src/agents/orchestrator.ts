@@ -2,10 +2,11 @@ import { Projector } from '../core/projections.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
-import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom } from './pipeline.ts';
+import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
 import * as supervisor from './supervisor.ts';
 
 const RESTART_REASON = 'factory restarted during run';
+const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /**
@@ -16,6 +17,7 @@ export class Factory {
   readonly deps: FactoryDeps;
   readonly projector = new Projector();
   readonly #pendingPr = new Map<string, (ok: boolean) => void>();
+  readonly #runs = new Map<string, RunHandle>();
   readonly #pendingDesign = new Map<string, (ok: boolean) => void>();
   readonly #queue: string[] = [];
   #active = 0;
@@ -117,6 +119,24 @@ export class Factory {
     resolve(ok);
   }
 
+  /** Operator cancellation of an active run: record it, abort its agents and release a pending PR or design approval. */
+  cancelRun(runId: string, reason?: unknown): { ok: true; runId: string } {
+    this.#guard();
+    if (reason !== undefined && (typeof reason !== 'string' || reason.length > MAX_CANCEL_REASON)) throw httpError(400, `reason must be a string of at most ${MAX_CANCEL_REASON} characters`);
+    const run = this.projector.state.runs[runId];
+    if (run?.status !== 'running' && run?.status !== 'awaiting-approval') throw httpError(409, `run ${runId} is not active (status: ${run?.status ?? 'unknown'})`);
+    const { ledger } = this.deps;
+    ledger.append({ stream: runStream(runId), type: 'run.cancelled', actor: 'user', payload: reason ? { reason } : {} });
+    ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+    ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Cancelled by the operator${reason ? `: ${reason}` : '.'}` } });
+    this.#runs.get(runId)?.cancel();
+    this.#pendingPr.get(runId)?.(false);
+    this.#pendingPr.delete(runId);
+    this.#pendingDesign.get(runId)?.(false);
+    this.#pendingDesign.delete(runId);
+    return { ok: true, runId };
+  }
+
   approveDesign(runId: string, ok: boolean) {
     const resolve = this.#pendingDesign.get(runId);
     if (!resolve) throw httpError(409, 'no pending design approval for this run');
@@ -194,7 +214,9 @@ export class Factory {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
       awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
     }, resume);
+    this.#runs.set(handle.runId, handle);
     void handle.done.then((outcome) => {
+      this.#runs.delete(handle.runId);
       this.#active--;
       if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
       this.#pump();

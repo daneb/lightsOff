@@ -148,3 +148,16 @@ test('AC16/AC17: a resumed run asks for design approval again only if none was r
   assert.equal(typeof evs(factory, unapproved).find(isDesign('run.awaiting-approval'))?.payload.design, 'object');
   assert.ok(!evs(factory, unapproved).some(isTestStage));
 });
+
+test('cancelling a run paused for design approval ends it and releases the pending approval', T, async () => {
+  const { factory } = await setup(gate('M'));
+  const { runId } = await dispatch(factory);
+  assert.ok(evs(factory, runId).some(isDesign('run.awaiting-approval')), 'precondition: paused for design');
+  (factory as Gated & { cancelRun(id: string, reason?: string): unknown }).cancelRun(runId, 'wrong design');
+  await factory.idle();
+  const all = evs(factory, runId);
+  assert.ok(all.some((e) => e.type === 'run.cancelled'));
+  assert.ok(!all.some((e) => isDesign('run.approved')(e) || isDesign('run.declined')(e) || isTestStage(e)), all.map((e) => e.type).join());
+  assert.notEqual(status(factory, runId), 'awaiting-approval');
+  assert.throws(() => factory.approveDesign(runId, true), (e: { status?: number }) => e.status === 409);
+});
