@@ -47,6 +47,8 @@ export interface RunView {
   durationMs?: number;
   /** Sum of diff lines of the latest completed developer stage per slice. */
   changedLines: number;
+  /** Set while the run is paused for a human decision; cleared on approve/decline/end. */
+  pendingApproval?: { kind: 'design' | 'pr'; design?: unknown };
 }
 
 /** Only the latest passed developer stage per slice counts, so review-loop reruns are not double-counted. */
@@ -226,8 +228,11 @@ export class Projector {
           s.kpis.avgPrLines = Math.round(this.#prLines.reduce((a, b) => a + b, 0) / this.#prLines.length);
           break;
         }
-        case 'run.awaiting-approval': r.status = 'awaiting-approval'; break;
-        case 'run.approved': case 'run.declined': r.status = 'running'; break;
+        case 'run.awaiting-approval':
+          r.status = 'awaiting-approval';
+          r.pendingApproval = p.kind === 'design' ? { kind: 'design', design: p.design } : { kind: 'pr' };
+          break;
+        case 'run.approved': case 'run.declined': r.status = 'running'; r.pendingApproval = undefined; break;
         case 'run.integrated': r.integration = p; break;
         case 'run.halted': r.haltReason = p.reason; break;
         case 'run.failed': r.haltReason = p.error; break;
@@ -238,6 +243,7 @@ export class Projector {
           r.status = e.type === 'run.abandoned' ? 'failed' : p.status;
           r.endedAt = e.ts;
           if (e.type === 'run.completed') r.durationMs = Date.parse(e.ts) - Date.parse(r.startedAt);
+          r.pendingApproval = undefined;
           for (const st of r.stages) if (st.status === 'running') { st.status = 'failed'; st.endedAt = e.ts; }
           for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';
           if (r.status === 'completed') s.kpis.completed++;

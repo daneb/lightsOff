@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { complexityScore, estimateTouchedFiles, referencedPaths, scopeRubric } from '../src/agents/supervisor.ts';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { assess, complexityScore, createWork, estimateTouchedFiles, proposePlan, referencedPaths, scopeRubric, workStream } from '../src/agents/supervisor.ts';
+import * as configMod from '../src/core/config.ts';
+import { DEFAULT_CONFIG } from '../src/core/config.ts';
+import { createDeps } from '../src/agents/deps.ts';
+import { MockDriver } from '../src/drivers/mock.ts';
 
 const repo = { id: 'r', name: 'r', location: '/tmp/r', testCommand: 'npm test' };
 
@@ -116,6 +123,136 @@ test('complexity: evidence quotes the matched unquoted text', () => {
 test('complexity: an unbalanced quote or backtick does not hide the rest of the request', () => {
   assert.ok(factorNames('add SSO login, see the "setup notes').includes('authentication / session'));
   assert.ok(factorNames('add SSO login, see the `setup notes').includes('authentication / session'));
+});
+
+// ── S1: critical paths, recovery / restart, route ────────────────────────────────
+const cp = (text: string, facts: Record<string, unknown>) => complexityScore(text, undefined, facts as any);
+const cpFactor = (c: { factors: Array<{ name: string }> }) => c.factors.filter((f) => f.name === 'critical paths') as any[];
+const criticalPathsFor = (cfg: unknown, id: string): string[] => (configMod as any).criticalPathsFor(cfg, id);
+
+test('critical paths: default config has none, and criticalPathsFor returns [] for any repo', () => {
+  assert.deepEqual((DEFAULT_CONFIG as any).criticalPaths, {});
+  assert.deepEqual(criticalPathsFor(DEFAULT_CONFIG, 'any-repo'), []);
+});
+
+test('critical paths: criticalPathsFor returns the configured list for a repo', () => {
+  const cfg = { ...DEFAULT_CONFIG, criticalPaths: { lightsOff: ['src/agents/orchestrator.ts', 'src/server/**'] } };
+  assert.deepEqual(criticalPathsFor(cfg, 'lightsOff'), ['src/agents/orchestrator.ts', 'src/server/**']);
+});
+
+test('critical paths: criticalPathsFor returns [] for an unknown repo', () => {
+  assert.deepEqual(criticalPathsFor({ ...DEFAULT_CONFIG, criticalPaths: { lightsOff: ['src/server/**'] } }, 'other-repo'), []);
+});
+
+test('critical paths: an existing touched file that matches adds one weight-3 factor', () => {
+  const text = 'Tidy up src/agents/orchestrator.ts';
+  const base = cp(text, { files: ['src/agents/orchestrator.ts'] });
+  const c = cp(text, { files: ['src/agents/orchestrator.ts'], criticalPaths: ['src/agents/orchestrator.ts'] });
+  assert.equal(cpFactor(c).length, 1, JSON.stringify(c.factors));
+  assert.equal(cpFactor(c)[0].weight, 3);
+  assert.match(cpFactor(c)[0].evidence, /src\/agents\/orchestrator\.ts/);
+  assert.equal(c.score, Math.min(10, base.score + 3));
+});
+
+test('critical paths: a new (added) touched file that matches adds the factor', () => {
+  const c = cp('Add src/server/resume.ts', { files: [], criticalPaths: ['src/server/**'] });
+  assert.equal(cpFactor(c)[0]?.weight, 3, JSON.stringify(c.factors));
+  assert.match(cpFactor(c)[0].evidence, /src\/server\/resume\.ts/);
+});
+
+test('critical paths: evidence lists at most 3 matching files', () => {
+  const c = cp('Add src/a1.ts, src/a2.ts, src/a3.ts, src/a4.ts and src/a5.ts', { files: [], criticalPaths: ['src/**'] });
+  assert.equal(cpFactor(c).length, 1, JSON.stringify(c.factors));
+  assert.equal(cpFactor(c)[0].weight, 3);
+  assert.ok((cpFactor(c)[0].evidence.match(/src\/a\d\.ts/g) ?? []).length <= 3, cpFactor(c)[0].evidence);
+});
+
+test('critical paths: configured but unmatched leaves the result unchanged', () => {
+  const c = cp('Fix a typo in README.md', { files: ['README.md'], criticalPaths: ['src/core/ledger.ts'] });
+  assert.deepEqual(c, cp('Fix a typo in README.md', { files: ['README.md'] }));
+});
+
+test('critical paths: an empty or omitted list leaves the result unchanged', () => {
+  const text = 'Tidy up src/agents/orchestrator.ts';
+  const expected = { score: 0, track: 'XS', factors: [], rationale: 'Small, low-risk change with no risk domains detected.' };
+  assert.deepEqual(cp(text, { files: [], criticalPaths: [] }), expected);
+  assert.deepEqual(cp(text, { files: [] }), expected);
+});
+
+const MANIFEST = {
+  driver: { name: 'mock', ssoConfirmed: true }, repos: [{ id: 'r', name: 'r', location: '/nonexistent/r', testCommand: 'npm test' }], credentials: [],
+  permissions: { push: false, openPr: 'none', branchPrefix: 'factory/' }, constraints: { maxChangedLines: 200, maxFiles: 8 }, notes: [],
+} as any;
+const planDeps = { config: DEFAULT_CONFIG, drivers: { forRole: () => ({ name: 'mock' }) } } as any;
+const assessment = (track: string, names: string[]) => ({ score: 3, track, rationale: 'x', factors: names.map((name) => ({ name, weight: 3, evidence: 'e' })) }) as any;
+
+test('proposePlan: a track S assessment with the critical paths factor needs approval', () => {
+  assert.equal(proposePlan(planDeps, assessment('S', ['critical paths']), MANIFEST).needsApproval, true);
+});
+
+test('proposePlan: a track S assessment without the critical paths factor does not need approval', () => {
+  assert.equal(proposePlan(planDeps, assessment('S', ['cross-module']), MANIFEST).needsApproval, false);
+});
+
+test('proposePlan: grants still force approval', () => {
+  assert.equal(proposePlan(planDeps, assessment('XS', []), MANIFEST, ['docs/**']).needsApproval, true);
+});
+
+const CRITICAL_REQUEST = `Add a slugify(text) helper to src/agents/orchestrator.ts so consumers stop re-implementing URL slugs.
+
+- Given "Hello World" when slugify is called then it returns "hello-world"
+- Given a non-string when slugify is called then it throws a TypeError
+
+Non-goals: transliteration.`;
+
+async function assessCritical() {
+  const config = structuredClone({ ...DEFAULT_CONFIG, home: join(mkdtempSync(join(tmpdir(), 'lightsoff-sv-')), '.factory'), criticalPaths: { r: ['src/agents/**'] } }) as any;
+  const deps = createDeps(config, { mock: new MockDriver(0) });
+  const id = createWork(deps, { title: 't', request: CRITICAL_REQUEST, repoId: 'r', mode: 'request' });
+  const w = await assess(deps, id, MANIFEST);
+  const plan = [...deps.ledger.stream(workStream(id))].map((e) => e.payload as any).filter((p) => p.kind === 'plan').at(-1);
+  return { deps, w, plan };
+}
+
+test('assess: passes the repo critical paths into sizing', async () => {
+  const { deps, w } = await assessCritical();
+  const expected = cp(CRITICAL_REQUEST, { files: [], maxFiles: 8, criticalPaths: criticalPathsFor(deps.config, 'r') });
+  assert.deepEqual(w.complexity, expected);
+  assert.equal(cpFactor(w.complexity!).length, 1, JSON.stringify(w.complexity));
+});
+
+test('assess: the plan message names the critical paths reason for approval', async () => {
+  const { w, plan } = await assessCritical();
+  assert.equal(w.plan?.needsApproval, true);
+  assert.match(plan?.text ?? '', /approval is required/);
+  assert.match(plan?.text ?? '', /this work touches critical paths/);
+});
+
+const RECOVERY = (text: string) => complexityScore(text, undefined, { files: [] }).factors.find((f) => f.name === 'recovery / restart');
+
+test('recovery / restart: each unquoted keyword adds a weight-1 factor quoting the word', () => {
+  assert.deepEqual(RECOVERY('make the worker restart cleanly'), { name: 'recovery / restart', weight: 1, evidence: 'mentions "restart"' });
+  assert.deepEqual(RECOVERY('let runs resume after a stop'), { name: 'recovery / restart', weight: 1, evidence: 'mentions "resume"' });
+  assert.deepEqual(RECOVERY('recover stuck stages'), { name: 'recovery / restart', weight: 1, evidence: 'mentions "recover"' });
+  assert.deepEqual(RECOVERY('survive a crash mid-stage'), { name: 'recovery / restart', weight: 1, evidence: 'mentions "crash"' });
+  assert.deepEqual(RECOVERY('abandon orphaned runs'), { name: 'recovery / restart', weight: 1, evidence: 'mentions "abandon"' });
+});
+
+test('recovery / restart: keywords only inside quotes are ignored', () => {
+  assert.equal(RECOVERY('Show the hint for `resume` and `crash`\n```\nrestart recover abandon\n```\nand "abandon run" text'), undefined);
+});
+
+test('recovery / restart: keywords embedded in other words do not count', () => {
+  assert.equal(RECOVERY('the parser presumes valid input'), undefined);
+});
+
+test('public API: unquoted route or routes counts as public API', () => {
+  assert.ok(factorNames('add a route for health').includes('public API / breaking change'));
+  assert.ok(factorNames('rename the routes for users').includes('public API / breaking change'));
+});
+
+test('public API: a route only inside backticks is ignored', () => {
+  assert.ok(!factorNames('fix the typo in the `route` hint').includes('public API / breaking change'));
 });
 
 test('complexity: the setup-probe remediation request is not over-sized by dependency or permission factors', () => {

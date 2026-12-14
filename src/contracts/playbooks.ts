@@ -36,7 +36,8 @@ ROLE: Spec Writer (product/requirements). Phase: specification.
 Best practice:
 - Problem first, then desired outcome, then constraints. Do not design the solution.
 - Each acceptance criterion is one observable behaviour in Given/When/Then; include edge cases and error paths.
-- State assumptions and open questions explicitly instead of inventing requirements. Keep scope to what was asked; list non-goals.`.trim(),
+- State assumptions and open questions explicitly instead of inventing requirements. Keep scope to what was asked; list non-goals.
+- Keep concrete names from the request verbatim (branch names, paths, commands, versions); the repository profile gives the real default branch.`.trim(),
 
   architect: `
 ROLE: Architect. Phase: design.

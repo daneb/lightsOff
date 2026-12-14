@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId } from '../core/canonical.ts';
-import { trackAtLeast, type Track } from '../core/config.ts';
+import { criticalPathsFor, trackAtLeast, type Track } from '../core/config.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ComplexityAssessment, EnvironmentManifest, RepoSpec, ScopeAssessment, Spec } from '../contracts/schemas.ts';
@@ -69,7 +69,8 @@ const RISK_DOMAINS: Array<[string, RegExp, number]> = [
   ['payments / billing', /\b(payment|billing|invoice|charge|refund|stripe)\b/i, 2],
   ['data migration / schema', /\b(migration|schema|database|ddl|backfill)\b/i, 2],
   ['concurrency', /\b(concurren|race condition|thread|lock|queue|async worker)\b/i, 1],
-  ['public API / breaking change', /\b(public api|breaking|endpoint|deprecat|versioning)\b/i, 1],
+  ['public API / breaking change', /\b(public api|breaking|endpoint|deprecat|versioning|routes?)\b/i, 1],
+  ['recovery / restart', /\b(restart|resume|recover|crash|abandon)\b/i, 1],
   ['new dependency', /\b(new dependenc\w*|add (?:a |an |the )?(?:new )?(?:[\w@./-]+ )?(?:library|package|dependency)|install (?:a |the )?(?:[\w@./-]+ )?(?:library|package)|(?:npm|pnpm|yarn|bun) (?:install|i|add) (?!-)[\w@][\w@./-]*)\b/i, 1],
   ['permissions / access control', /\b(permissions?(?!\s+denied)|rbac|role-based|access control|admin)\b/i, 2],
 ];
@@ -91,7 +92,11 @@ export interface RepoFacts {
   files: string[];
   /** Per-PR file budget; estimates above it push the track up. */
   maxFiles?: number;
+  /** Globs for files whose changes always need a human to approve the plan. */
+  criticalPaths?: string[];
 }
+
+const CRITICAL_PATHS = 'critical paths';
 
 const CODE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|rb|php|cs|swift|c|h|cpp|hpp|scala|sql|json|ya?ml|toml|md|sh|css|scss|html|vue|svelte)$/i;
 
@@ -141,6 +146,9 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   const modules = new Set([...touched.existing, ...touched.added].map((f) => f.split('/').slice(0, -1).join('/') || '.'));
   if (modules.size > 2) factors.push({ name: 'cross-module', weight: 1, evidence: `${modules.size} directories: ${[...modules].slice(0, 5).join(', ')}` });
 
+  const critical = [...touched.existing, ...touched.added].filter((f) => matchAny(f, repo.criticalPaths ?? []));
+  if (critical.length) factors.push({ name: CRITICAL_PATHS, weight: 3, evidence: `touches ${critical.slice(0, 3).join(', ')}${critical.length > 3 ? ', …' : ''}` });
+
   if (repo.files.length > 2000) factors.push({ name: 'large codebase', weight: 1, evidence: `${repo.files.length} tracked files` });
   if (text.length > 4000) factors.push({ name: 'long request', weight: 1, evidence: `${text.length} chars` });
   const score = Math.min(10, factors.reduce((s, f) => s + f.weight, 0));
@@ -189,6 +197,14 @@ export function sanitizeGrants(globs: unknown): string[] {
   return [...out];
 }
 
+const touchesCriticalPaths = (c: ComplexityAssessment) => c.factors.some((f) => f.name === CRITICAL_PATHS);
+
+function approvalReason(deps: FactoryDeps, c: ComplexityAssessment, plan: PlanProposal): string {
+  if (plan.grants.length) return 'this work has path grants';
+  if (touchesCriticalPaths(c)) return 'this work touches critical paths';
+  return `track ≥ ${deps.config.pipeline.planApprovalFrom}`;
+}
+
 export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = []): PlanProposal {
   const design = trackAtLeast(c.track, 'M');
   const stages = ['spec-writer', ...(design ? ['architect'] : []), 'test-engineer', 'developer', 'reviewer', 'security', 'integrator', 'auditor'];
@@ -199,7 +215,8 @@ export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest
     stages,
     maxSlices: c.track === 'L' ? 3 : c.track === 'M' ? 2 : 1,
     // A grant widens what agents may change, so a human always approves the plan.
-    needsApproval: grants.length > 0 || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
+    // So does work that touches a repo's critical paths.
+    needsApproval: grants.length > 0 || touchesCriticalPaths(c) || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
     budgets: { maxChangedLines: Math.min(manifest.constraints.maxChangedLines, deps.config.budgets.maxChangedLines), maxFiles: Math.min(manifest.constraints.maxFiles, deps.config.budgets.maxFiles) },
     drivers,
     grants,
@@ -279,7 +296,7 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     contract: contractFor('supervisor', { config: deps.config }),
     stream: workStream(workId), stageId: newId('sv'), trace,
     task: 'Assess whether this work request meets the Definition of Ready. Ask at most 5 precise questions for anything missing or ambiguous.',
-    artifacts: { 'work-request': w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, 'repo-profile': repo ? { id: repo.id, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs } : 'none selected' },
+    artifacts: { 'work-request': w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, 'repo-profile': repo ? { id: repo.id, defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs } : 'none selected' },
     hints: { rubric }, issuedFor: { workId },
   });
   if (llm.ok && llm.output) {
@@ -301,7 +318,7 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
   // 2. Complexity → track → plan
   const files = await repoFiles(deps, repo!);
   const maxFiles = Math.min(manifest.constraints.maxFiles, deps.config.budgets.maxFiles);
-  const complexity = complexityScore(w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, w.specAccepted ? w.spec : undefined, { files, maxFiles });
+  const complexity = complexityScore(w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, w.specAccepted ? w.spec : undefined, { files, maxFiles, criticalPaths: criticalPathsFor(deps.config, repo!.id) });
   deps.ledger.append({ stream: workStream(workId), type: 'work.complexity.assessed', actor: 'agent:supervisor', payload: { assessment: complexity, repoFileCount: files.length } });
   if (complexity.track === 'XL') {
     deps.ledger.append({ stream: workStream(workId), type: 'work.rejected', actor: 'agent:supervisor', payload: { reason: 'XL: split into smaller work items' } });
@@ -315,7 +332,7 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     `Scope **${assessment.score}/100** ✓. Complexity **${complexity.score}/10 → track ${complexity.track}**. ${complexity.rationale}\n\n` +
       `Plan: ${plan.stages.join(' → ')}, up to ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} lines / ${plan.budgets.maxFiles} files.\n\n` +
       (plan.grants.length ? `Granted paths (may be changed even if protected): ${plan.grants.map((g) => `\`${g}\``).join(', ')}.\n\n` : '') +
-      (plan.needsApproval ? `**Your approval is required** before I dispatch (${plan.grants.length ? 'this work has path grants' : `track ≥ ${deps.config.pipeline.planApprovalFrom}`}).` : 'Dispatching now.'),
+      (plan.needsApproval ? `**Your approval is required** before I dispatch (${approvalReason(deps, complexity, plan)}).` : 'Dispatching now.'),
     { kind: 'plan' },
   );
   return loadWork(deps, workId)!;
