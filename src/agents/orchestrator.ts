@@ -2,10 +2,11 @@ import { Projector } from '../core/projections.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
-import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom } from './pipeline.ts';
+import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
 import * as supervisor from './supervisor.ts';
 
 const RESTART_REASON = 'factory restarted during run';
+const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /**
@@ -16,6 +17,7 @@ export class Factory {
   readonly deps: FactoryDeps;
   readonly projector = new Projector();
   readonly #pendingPr = new Map<string, (ok: boolean) => void>();
+  readonly #runs = new Map<string, RunHandle>();
   readonly #queue: string[] = [];
   #active = 0;
   readonly maxParallelRuns: number;
@@ -111,6 +113,22 @@ export class Factory {
     resolve(ok);
   }
 
+  /** Operator cancellation of an active run: record it, abort its agents and release a pending PR approval. */
+  cancelRun(runId: string, reason?: unknown): { ok: true; runId: string } {
+    this.#guard();
+    if (reason !== undefined && (typeof reason !== 'string' || reason.length > MAX_CANCEL_REASON)) throw httpError(400, `reason must be a string of at most ${MAX_CANCEL_REASON} characters`);
+    const run = this.projector.state.runs[runId];
+    if (run?.status !== 'running' && run?.status !== 'awaiting-approval') throw httpError(409, `run ${runId} is not active (status: ${run?.status ?? 'unknown'})`);
+    const { ledger } = this.deps;
+    ledger.append({ stream: runStream(runId), type: 'run.cancelled', actor: 'user', payload: reason ? { reason } : {} });
+    ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+    ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Cancelled by the operator${reason ? `: ${reason}` : '.'}` } });
+    this.#runs.get(runId)?.cancel();
+    this.#pendingPr.get(runId)?.(false);
+    this.#pendingPr.delete(runId);
+    return { ok: true, runId };
+  }
+
   acknowledge(runId: string, note: string) {
     this.deps.ledger.append({ stream: runStream(runId), type: 'run.acknowledged', actor: 'user', payload: { note } });
   }
@@ -143,7 +161,9 @@ export class Factory {
     const handle = startRun(this.deps, workId, m, {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
     }, resume);
+    this.#runs.set(handle.runId, handle);
     void handle.done.finally(() => {
+      this.#runs.delete(handle.runId);
       this.#active--;
       this.#pump();
     });

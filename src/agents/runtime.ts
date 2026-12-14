@@ -28,6 +28,8 @@ export interface AgentInvocation {
   protectedPaths?: string[];
   /** Paths a human granted this work item; exempt from the protected-path tripwire. */
   grants?: string[];
+  /** The run's cancellation signal: aborting it aborts the agent, and nothing more is recorded for it. */
+  signal?: AbortSignal;
 }
 
 export interface AgentOutcome<T = unknown> {
@@ -104,10 +106,14 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     outputJsonSchema: jsonSchemaFor(contract.output),
     cwd,
     env: scrubbedEnv(driver.name, canary),
-    signal: abort.signal,
+    signal: inv.signal ? AbortSignal.any([abort.signal, inv.signal]) : abort.signal,
     onEvent,
     hints: inv.hints,
   });
+  if (inv.signal?.aborted) {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    throw new Error('run cancelled');
+  }
 
   monitor.scanText(result.rawText, 'final output');
   if (result.output !== undefined) monitor.scanText(JSON.stringify(result.output), 'structured output');

@@ -34,10 +34,13 @@ interface RunCtx {
   plan: PlanProposal;
   request: string;
   sourcePrint: string;
+  /** Aborted when the operator cancels the run. */
+  signal: AbortSignal;
 }
 
+/** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
 function emit(ctx: RunCtx, type: string, payload: Record<string, unknown>, actor = 'factory') {
-  return ctx.deps.ledger.append({ stream: ctx.stream, type, actor, payload });
+  if (!ctx.signal.aborted) ctx.deps.ledger.append({ stream: ctx.stream, type, actor, payload });
 }
 
 function gateEvent(ctx: RunCtx, stageId: string, role: string, g: GateResult) {
@@ -63,6 +66,7 @@ async function stage<T>(
   after?: (dir: string, out: AgentOutcome<T>, stageId: string) => Promise<GateResult[]>,
 ): Promise<{ out: AgentOutcome<T>; gates: GateResult[]; commit: string | null }> {
   const { deps } = ctx;
+  ctx.signal.throwIfAborted();
   const stageId = newId(`st_${role.replace('-', '')}`);
   const dir = join(deps.config.home, 'work', ctx.runId, stageId);
   emit(ctx, 'stage.started', { stageId, role, sliceId: slice?.id ?? null, branch: opts.branch });
@@ -81,7 +85,7 @@ async function stage<T>(
     out = await runAgent<T>(deps, {
       contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
-      protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [],
+      protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
     });
     await checkSource(ctx, stageId, role);
 
@@ -186,6 +190,8 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
 export interface RunHandle {
   runId: string;
   done: Promise<void>;
+  /** Aborts the run's agents and stops the pipeline; the caller records run.cancelled. */
+  cancel: () => void;
 }
 
 /** What a resumed run carries over from the run it replaces (all read from the old run's ledger stream). */
@@ -220,22 +226,24 @@ export function startRun(deps: FactoryDeps, workId: string, manifest: Environmen
   const w = loadWork(deps, workId)!;
   const runId = newId('run');
   deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
-  const done = executeRun(deps, runId, workId, manifest, approvals, resume).catch((err) => {
+  const abort = new AbortController();
+  const done = executeRun(deps, runId, workId, manifest, approvals, abort.signal, resume).catch((err) => {
+    if (abort.signal.aborted) return;
     deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000) } });
     deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
   });
   void w;
-  return { runId, done };
+  return { runId, done, cancel: () => abort.abort() };
 }
 
-async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom) {
+async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, signal: AbortSignal, resume?: ResumeFrom) {
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
   const plan = w.plan!;
   const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
-  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location) };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal };
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
 
@@ -326,6 +334,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       emit(ctx, 'run.failed', { error: haltReason });
     }
   }
+  if (signal.aborted) return;
 
   // 5. Audit, always, including failed and halted runs.
   try {

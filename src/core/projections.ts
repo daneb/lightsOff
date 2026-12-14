@@ -29,7 +29,7 @@ export interface RunView {
   title: string;
   repoId: string;
   track: string;
-  status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed';
+  status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed' | 'cancelled';
   startedAt: string;
   endedAt?: string;
   traceId: string;
@@ -221,7 +221,8 @@ export class Projector {
         case 'audit.report': r.audit = p.report; break;
         case 'run.completed':
         case 'run.abandoned':
-          r.status = e.type === 'run.abandoned' ? 'failed' : p.status;
+        case 'run.cancelled':
+          r.status = e.type === 'run.abandoned' ? 'failed' : e.type === 'run.cancelled' ? 'cancelled' : p.status;
           r.endedAt = e.ts;
           for (const st of r.stages) if (st.status === 'running') { st.status = 'failed'; st.endedAt = e.ts; }
           for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';
