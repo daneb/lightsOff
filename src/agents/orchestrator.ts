@@ -2,8 +2,11 @@ import { Projector } from '../core/projections.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
-import { draftSpec, runStream, startRun } from './pipeline.ts';
+import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom } from './pipeline.ts';
 import * as supervisor from './supervisor.ts';
+
+const RESTART_REASON = 'factory restarted during run';
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /**
  * The factory facade used by the API: setup, intake, dispatch queue and human approvals.
@@ -18,6 +21,8 @@ export class Factory {
   readonly maxParallelRuns: number;
   /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
   #heldUntil = 0;
+  /** workId → the run a usage limit interrupted, to resume from when the work is dispatched again. */
+  readonly #resumeFor = new Map<string, string>();
   #holdTimer: ReturnType<typeof setTimeout> | undefined;
   readOnly = false;
 
@@ -41,7 +46,7 @@ export class Factory {
     // Runs that were in flight when the factory stopped can't be resumed safely.
     for (const run of Object.values(this.projector.state.runs)) {
       if (run.status === 'running' || run.status === 'awaiting-approval') {
-        ledger.append({ stream: runStream(run.id), type: 'run.abandoned', actor: 'factory', payload: { reason: 'factory restarted during run' } });
+        ledger.append({ stream: runStream(run.id), type: 'run.abandoned', actor: 'factory', payload: { reason: RESTART_REASON } });
         ledger.append({ stream: `work:${run.workId}`, type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId: run.id } });
       }
     }
@@ -136,8 +141,9 @@ export class Factory {
 
   #hold(workId: string, runId: string, resetAt: string) {
     const until = Date.parse(resetAt);
-    // The interrupted work goes back to the front of the queue, once.
+    // The interrupted work goes back to the front of the queue, once, and resumes from the interrupted run.
     if (!this.#queue.includes(workId)) this.#queue.unshift(workId);
+    this.#resumeFor.set(workId, runId);
     if (until <= this.#heldUntil) return;
     this.#heldUntil = until;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
@@ -166,16 +172,44 @@ export class Factory {
       const workId = this.#queue.shift()!;
       const m = this.manifest();
       if (!m) continue;
-      this.#active++;
-      const handle = startRun(this.deps, workId, m, {
-        awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
-      });
-      void handle.done.then((outcome) => {
-        this.#active--;
-        if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
-        this.#pump();
-      });
+      // Work held for a usage limit resumes from the run the limit interrupted.
+      const from = this.#resumeFor.get(workId);
+      this.#resumeFor.delete(workId);
+      const handle = this.#launch(workId, m, from ? resumeFrom(this.deps, from, this.projector.state.runs[from]?.costUsd ?? 0) : undefined);
+      if (from) this.deps.ledger.append({ stream: runStream(from), type: 'run.superseded', actor: 'factory', payload: { byRunId: handle.runId } });
     }
+  }
+
+  #launch(workId: string, m: EnvironmentManifest, resume?: ResumeFrom) {
+    this.#active++;
+    const handle = startRun(this.deps, workId, m, {
+      awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
+    }, resume);
+    void handle.done.then((outcome) => {
+      this.#active--;
+      if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
+      this.#pump();
+    });
+    return handle;
+  }
+
+  /** Start a new run for a run abandoned by a factory restart, reusing its spec, slices and still-valid slice heads. */
+  async resumeRun(runId: string): Promise<{ runId: string }> {
+    this.#guard();
+    const { runs, works } = this.projector.state;
+    const run = runs[runId];
+    if (!run) throw httpError(404, `unknown run ${runId}`);
+    const events = this.deps.ledger.stream(runStream(runId));
+    const abandoned = events.find((e) => e.type === 'run.abandoned')?.payload as { reason?: string } | undefined;
+    if (abandoned?.reason !== RESTART_REASON) throw httpError(400, `run ${runId} can't be resumed: only runs abandoned by a factory restart can be resumed (status: ${run.status})`);
+    if (events.some((e) => e.type === 'run.superseded')) throw httpError(409, `run ${runId} was already resumed`);
+    const active = works[run.workId]?.runIds.some((id) => runs[id]?.status === 'running' || runs[id]?.status === 'awaiting-approval');
+    if (active) throw httpError(409, `work item ${run.workId} already has an active run`);
+    const m = this.manifest();
+    if (!m) throw httpError(409, 'no verified environment manifest');
+    const handle = this.#launch(run.workId, m, resumeFrom(this.deps, runId, run.costUsd));
+    this.deps.ledger.append({ stream: runStream(runId), type: 'run.superseded', actor: 'factory', payload: { byRunId: handle.runId } });
+    return { runId: handle.runId };
   }
 
   /** Test helper: wait until no run is active or queued. */

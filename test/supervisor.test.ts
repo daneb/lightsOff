@@ -61,3 +61,65 @@ test('complexity: a change spanning more files than the budget raises the track'
   assert.ok(tight.factors.some((f) => f.name === 'exceeds file budget'), JSON.stringify(tight.factors));
   assert.ok(tight.score > small.score);
 });
+
+const factorNames = (text: string) => complexityScore(text, undefined, { files: [] }).factors.map((f) => f.name);
+
+test('complexity: a risk keyword only inside inline backticks is ignored', () => {
+  assert.ok(!factorNames('Show a hint telling the user to run `npm install` when the probe fails').includes('new dependency'));
+});
+
+test('complexity: risk keywords only inside a fenced code block are ignored', () => {
+  const names = factorNames('Improve the hint for this probe output:\n```\nlogin failed: permission denied\n```\nthanks');
+  assert.ok(!names.includes('authentication / session'), JSON.stringify(names));
+  assert.ok(!names.includes('permissions / access control'), JSON.stringify(names));
+});
+
+test('complexity: a risk keyword only inside double quotes is ignored', () => {
+  assert.ok(!factorNames('Improve the hint shown when the probe prints "session expired"').includes('authentication / session'));
+});
+
+test('complexity: installing a tool is not a new dependency', () => {
+  assert.ok(!factorNames('Add a remediation hint telling the user to install Claude Code or run the installer').includes('new dependency'));
+});
+
+test('complexity: adding a dependency still counts as a new dependency', () => {
+  assert.ok(factorNames('add a new dependency for parsing').includes('new dependency'));
+  assert.ok(factorNames('add the zod package').includes('new dependency'));
+  assert.ok(factorNames('install the lodash library').includes('new dependency'));
+  assert.ok(factorNames('npm install lodash').includes('new dependency'));
+  assert.ok(factorNames('pnpm add zod').includes('new dependency'));
+});
+
+test('complexity: an unquoted "permission denied" error is not access control', () => {
+  assert.ok(!factorNames('Show a remediation hint when the probe fails with permission denied').includes('permissions / access control'));
+});
+
+test('complexity: genuine access-control work still counts', () => {
+  assert.ok(factorNames('add an admin role').includes('permissions / access control'));
+  assert.ok(factorNames('check permissions before deleting').includes('permissions / access control'));
+});
+
+test('complexity: an unquoted authentication keyword still counts', () => {
+  assert.ok(factorNames('add SSO login').includes('authentication / session'));
+});
+
+test('complexity: a keyword both quoted and unquoted counts exactly once', () => {
+  const names = factorNames('Add SSO login and update the hint that shows "login failed"');
+  assert.equal(names.filter((n) => n === 'authentication / session').length, 1);
+});
+
+test('complexity: evidence quotes the matched unquoted text', () => {
+  const f = complexityScore('add SSO login', undefined, { files: [] }).factors.find((x) => x.name === 'authentication / session');
+  assert.match(f?.evidence ?? '', /^mentions "(SSO|login)"$/i);
+});
+
+test('complexity: an unbalanced quote or backtick does not hide the rest of the request', () => {
+  assert.ok(factorNames('add SSO login, see the "setup notes').includes('authentication / session'));
+  assert.ok(factorNames('add SSO login, see the `setup notes').includes('authentication / session'));
+});
+
+test('complexity: the setup-probe remediation request is not over-sized by dependency or permission factors', () => {
+  const names = factorNames('Add remediation hints for failed setup probes: if Claude Code is missing, tell the user to install Claude Code; if the probe fails with permission denied, suggest checking the folder owner.');
+  assert.ok(!names.includes('new dependency'), JSON.stringify(names));
+  assert.ok(!names.includes('permissions / access control'), JSON.stringify(names));
+});

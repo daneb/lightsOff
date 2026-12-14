@@ -57,12 +57,13 @@ Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
    packages, missing fixtures, imports outside the developer's scope, and runs with no tests are
    rejected. The error signatures cover Node, Python, Go and TypeScript; other runners fall back to
    the control and attribution checks. The control run doubles test time in the test stage.
-3. **No full end-to-end run with a real driver.** This is step 1 of the test plan.
+3. ~~**No full end-to-end run with a real driver.**~~ **Done.** lightsOff ran its own roadmap items on
+   Claude Code end to end; see [SELF-HOSTING.md](SELF-HOSTING.md).
 
 **P1: needed for everyday use**
 
-4. **No resume after a restart.** In-flight runs are marked `run.abandoned` on boot. Fix: resume
-   from the last completed stage, since stage outputs are already in the ledger.
+4. **No resume after a restart.** In-flight runs are marked `run.abandoned` on boot. **In progress:**
+   the core (reuse the spec, design and completed slices) is in #13; the route and UI button follow.
 5. **The L-track design-approval and threat-model step is documented but not implemented.**
    Implement it, or remove it from ARCHITECTURE.md.
 6. **Copilot driver unverified.** Run one stage for real and fix the flag mapping.
@@ -71,7 +72,8 @@ Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
 
 **P2: quality of life**
 
-9. A clearer error in the UI when a driver probe fails or SSO has expired.
+9. ~~A clearer error in the UI when a driver probe fails or SSO has expired.~~ **Done** (#4, #5),
+   built by the factory itself.
 10. Cost and time per run shown alongside the audit score.
 
 ## 4. Roadmap
