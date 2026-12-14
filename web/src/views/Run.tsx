@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { elapsed, post, timeOf, useNow } from '../api';
+import { elapsed, post, runDuration, timeOf, useNow } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
-import { Badge, Empty, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
+import { Badge, Empty, formatUsd, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
 const RESTART_REASON = 'factory restarted during run';
 
@@ -34,6 +34,12 @@ function StageRow({ s }: { s: any }) {
       )}
     </div>
   );
+}
+
+/** Cost, duration and (for ended runs that changed code) cost per changed line. */
+function RunMetrics({ r }: { r: any }) {
+  const perLine = r.durationMs !== undefined && r.changedLines > 0 ? `${formatUsd(r.costUsd / r.changedLines, 3)}/line` : null;
+  return <span className="mono xs dim">{formatUsd(r.costUsd)} · {runDuration(r)}{perLine && ` · ${perLine}`}</span>;
 }
 
 const isObj = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -169,7 +175,7 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           {r.stages.map((s: any) => <StageRow key={s.stageId} s={s} />)}
         </Panel>
         <div className="stack">
-          <Panel title={<>Audit {audit && <Badge tone={audit.overall >= 80 ? 'green' : audit.overall >= 60 ? 'amber' : 'red'}>{audit.overall}/100</Badge>}</>}>
+          <Panel title={<>Audit {audit && <Badge tone={audit.overall >= 80 ? 'green' : audit.overall >= 60 ? 'amber' : 'red'}>{audit.overall}/100</Badge>}</>} right={audit && <RunMetrics r={r} />}>
             {!audit ? <Empty>The Auditor reviews the run when it ends.</Empty> : (
               <>
                 {audit.dimensions.map((d: any) => (

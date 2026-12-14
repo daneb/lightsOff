@@ -1,6 +1,6 @@
-import { elapsed, post, timeOf, useNow, type LedgerEvent } from '../api';
+import { elapsed, post, runDuration, timeOf, useNow, type LedgerEvent } from '../api';
 import { Pipeline } from '../components/Pipeline';
-import { Badge, Empty, Meter, Panel, ROLE_META, Stat, statusTone } from '../components/ui';
+import { Badge, Empty, formatUsd, Meter, Panel, ROLE_META, Stat, statusTone } from '../components/ui';
 
 const FEED_TONE: Record<string, string> = { 'tripwire.tripped': 'red', 'gate.evaluated': 'sky', 'stage.started': 'cyan', 'stage.completed': 'green', 'stage.failed': 'red', 'contract.issued': 'violet', 'run.halted': 'red', 'audit.report': 'violet', 'agent.telemetry': 'muted' };
 
@@ -62,7 +62,7 @@ export function Command({ state, feed, go }: { state: any; feed: LedgerEvent[]; 
                 <Badge tone={statusTone(r.status)}>{r.status}</Badge>
                 <Badge tone="violet">track {r.track}</Badge>
                 <span className="mono dim">{r.repoId}</span>
-                <span className="dim">{elapsed(r.startedAt, r.endedAt)}</span>
+                <span className="dim">{runDuration(r)} · {formatUsd(r.costUsd)}</span>
               </div>
             </div>
             <Pipeline run={r} />
