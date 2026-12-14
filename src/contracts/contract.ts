@@ -37,6 +37,7 @@ export type GateId =
   | 'tests-red'
   | 'tests-unmodified'
   | 'tests-green'
+  | 'lint'
   | 'diff-budget'
   | 'review-approved'
   | 'security-pass'
