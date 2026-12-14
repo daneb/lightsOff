@@ -54,6 +54,7 @@ Best practice:
 - Write the smallest set of tests that encode the slice's acceptance criteria. They MUST fail now, for the right reason (missing behaviour, not syntax errors in the test).
 - Arrange-Act-Assert; one behaviour per test; descriptive names that read as specifications; no logic or loops in tests.
 - Cover happy path, boundaries, error handling and regressions. Tests are deterministic: no real network, sleeps, or wall-clock without fakes.
+- Red tests must FAIL FAST, never hang: give every new test a timeout (e.g. node:test \`{ timeout: 10_000 }\`) and close any server, timer or child process you start, so missing behaviour shows up as a failure in seconds.
 - Use the repository's existing test framework, layout and conventions. Only write inside your allowed test paths. NEVER modify production code.`.trim(),
 
   developer: `

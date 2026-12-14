@@ -122,8 +122,10 @@ async function stage<T>(
   }
 }
 
+const testRunTimeout = (config: FactoryDeps['config']) => Math.min(config.budgets.testRunTimeoutMs ?? config.budgets.stageTimeoutMs, config.budgets.stageTimeoutMs);
+
 async function runTests(ctx: RunCtx, dir: string) {
-  return execShell(ctx.repo.testCommand!, { cwd: dir, env: repoTestEnv(ctx.deps.config.home, ctx.repo), timeoutMs: ctx.deps.config.budgets.stageTimeoutMs });
+  return execShell(ctx.repo.testCommand!, { cwd: dir, env: repoTestEnv(ctx.deps.config.home, ctx.repo), timeoutMs: testRunTimeout(ctx.deps.config) });
 }
 
 /**
@@ -402,7 +404,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const diff = await workingDiff(dir);
       const after = await hashFiles(dir, testFiles);
       const run = await runTests(ctx, dir);
-      const lint = ctx.repo.lintCommand ? await execShell(ctx.repo.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: deps.config.budgets.stageTimeoutMs }) : null;
+      const lint = ctx.repo.lintCommand ? await execShell(ctx.repo.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: testRunTimeout(deps.config) }) : null;
       const total = await rangeDiff(dir, testCommit, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),

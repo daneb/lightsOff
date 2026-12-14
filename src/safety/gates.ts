@@ -164,7 +164,7 @@ export function classifyRed(output: string, rc: RedContext): { ok: true; cause: 
  * test changes reverted, which must pass, so the red is caused by the new tests and nothing else.
  */
 export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContext): GateResult {
-  if (run.timedOut) return fail('tests-red', 'test run timed out');
+  if (run.timedOut) return fail('tests-red', `the test run timed out after ${Math.round(run.durationMs / 1000)}s: new tests must fail fast, not hang waiting for behaviour that doesn't exist yet (give each test a timeout and close what it starts)`);
   if (control.timedOut || control.code !== 0) {
     return fail('tests-red', `the suite fails even without the new tests (exit ${control.code}): existing tests or the environment are broken`, { controlExit: control.code, tail: stripAnsi(control.stdout + control.stderr).slice(-800) });
   }

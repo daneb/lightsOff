@@ -2,7 +2,7 @@ import { sanitizeGrants } from '../src/agents/supervisor.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
@@ -433,4 +433,33 @@ test('work held for a usage limit resumes from the interrupted run: the accepted
   assert.equal((resumed?.payload as { fromRunId?: string } | undefined)?.fromRunId, first);
   const superseded = factory.deps.ledger.stream(runStream(first)).find((e) => e.type === 'run.superseded');
   assert.equal((superseded?.payload as { byRunId?: string } | undefined)?.byRunId, second);
+});
+
+test('a red test that hangs is cut off at the test-run cap, not the stage budget', { timeout: 120_000 }, async () => {
+  const mock = new MockDriver(0);
+  // The test engineer writes the usual tests plus one that never settles (an open interval keeps it alive).
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      const out = await mock.run(req);
+      if (req.contract.role === 'test-engineer') {
+        // Its own file: the slugify test file fails at import (no implementation yet) before any test in it runs.
+        writeFileSync(join(req.cwd, 'test/cancel.test.js'), "import { test } from 'node:test';\ntest('waits for cancel', () => new Promise(() => { setInterval(() => {}, 1000); }));\n");
+        const report = out.output as { testsAdded: { file: string; name: string; coversAc: string }[] };
+        report.testsAdded.push({ file: 'test/cancel.test.js', name: 'waits for cancel', coversAc: 'AC1' });
+      }
+      return out;
+    },
+  };
+  const { factory, repo } = setupFactory((c) => { c.budgets.testRunTimeoutMs = 3_000; }, driver);
+  await verifiedSetup(factory, repo);
+  const started = Date.now();
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  const red = run.stages.flatMap((s) => s.gates).find((g) => g.gate === 'tests-red');
+  assert.ok(red && !red.passed && /fail fast/.test(red.detail), JSON.stringify(red));
+  assert.ok(Date.now() - started < 60_000, 'cut off in seconds');
 });
