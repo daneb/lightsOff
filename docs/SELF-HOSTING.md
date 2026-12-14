@@ -25,6 +25,7 @@ Code driver. Factory branches start from `master` in the factory's mirror, and P
 | P1 #4: resume, part A (core) | XS (split by hand) | completed, audit 80, $1.57 | #13 |
 | P1 #4: resume, part B (route and button) | S | completed, audit 84, $1.29; 2 earlier attempts hit findings 14 and 16 | #19 |
 | P1 #4: resume, single item | S (under-sized) | failed: review fixes pushed it to 162/150 lines | none |
+| P1 #5: L-track design approval, part A (server) | L | completed, audit 70, $4.13, 2 slices, 3 medium trips (finding 17) | #22, #23 |
 
 The probe-hints run was the first end-to-end run on a real driver (P0 #3).
 
@@ -83,6 +84,13 @@ were in protected code, which agents may not touch.
     limit in its security stage. The work waited and re-queued itself when the limit reset (#8
     working as designed). The new run then repaid for the spec and tests. Fixed in #8: a held work
     item now resumes from the interrupted run (`resumeFrom`, #13), so the spec is written once.
+17. **Agents chain allowed commands with `;` and get strikes.** In design-approval part A the
+    test engineer ran `pnpm run typecheck …; pnpm test …` as one command. Each half is allowed by
+    its contract, but the tool policy judges the whole line, so the driver denied it twice and the
+    stage logged two `tool-violation` trips, then ran out of turns (a third trip) while retrying.
+    The developer did the same in resume part B. **Open.** Options: allow a `;`/`&&` chain when
+    every segment is allowed on its own, or tell agents in the stage task to run one command per
+    call.
 
 ## Lessons
 
