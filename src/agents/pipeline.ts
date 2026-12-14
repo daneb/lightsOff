@@ -6,7 +6,7 @@ import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
-import { chainGate, diffBudgetGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
+import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, execShell } from '../sandbox/exec.ts';
@@ -349,12 +349,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const diff = await workingDiff(dir);
       const after = await hashFiles(dir, testFiles);
       const run = await runTests(ctx, dir);
+      const lint = ctx.repo.lintCommand ? await execShell(ctx.repo.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: deps.config.budgets.stageTimeoutMs }) : null;
       const total = await rangeDiff(dir, testCommit, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
         protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []),
         testsUnmodifiedGate(testHashes, after, diff, testGlobs),
         testsGreenGate(run),
+        ...(lint ? [lintGate(lint, ctx.repo.lintCommand!)] : []),
         diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),
         secretScanGate(diff),
       ];

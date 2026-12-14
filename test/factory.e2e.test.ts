@@ -202,3 +202,33 @@ test('the spec writer, architect and test engineer see the repo default branch (
   const manifest = factory.projector.state.setup.manifest as { repos: { defaultBranch?: string }[] };
   assert.ok(manifest.repos[0].defaultBranch, 'setup records the default branch the agents are given');
 });
+
+test('the lint gate blocks a change that breaks the repo static check; a check that fails on the baseline is not used', { timeout: 180_000 }, async () => {
+  // "Lint" here fails once src/slugify.js exists: clean on the baseline, broken by the developer's change.
+  const lint = `node -e "process.exit(require('fs').existsSync('src/slugify.js') ? 1 : 0)"`;
+  const strict = setupFactory();
+  await verifiedSetup(strict.factory, strict.repo);
+  const d1 = structuredClone(strict.factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+  d1.repos[0].lintCommand = lint;
+  strict.factory.editDraft(d1 as never);
+  assert.equal(await strict.factory.verify(), true);
+  const w1 = await strict.factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await strict.factory.idle();
+  const r1 = strict.factory.projector.state.runs[strict.factory.projector.state.works[w1].runIds[0]];
+  assert.notEqual(r1.status, 'completed');
+  assert.ok(r1.stages.some((s) => s.role === 'developer' && s.gates.some((g) => g.gate === 'lint' && !g.passed)), JSON.stringify(r1.stages.map((s) => [s.role, s.gates.map((g) => `${g.gate}:${g.passed}`)])));
+
+  const lax = setupFactory();
+  await verifiedSetup(lax.factory, lax.repo);
+  const d2 = structuredClone(lax.factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+  d2.repos[0].lintCommand = 'node -e "process.exit(3)"';
+  lax.factory.editDraft(d2 as never);
+  assert.equal(await lax.factory.verify(), true, 'a failing baseline lint warns but does not block setup');
+  const manifest = lax.factory.projector.state.setup.manifest as { repos: { lintCommand?: string }[] };
+  assert.equal(manifest.repos[0].lintCommand, undefined);
+  const w2 = await lax.factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await lax.factory.idle();
+  assert.equal(lax.factory.projector.state.runs[lax.factory.projector.state.works[w2].runIds[0]].status, 'completed');
+});

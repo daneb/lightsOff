@@ -184,6 +184,12 @@ export function testsGreenGate(run: ExecResult): GateResult {
   return run.code === 0 ? pass('tests-green', `all tests pass (${run.durationMs}ms)`) : fail('tests-green', `tests failing (exit ${run.code})`, { tail: (run.stdout + run.stderr).slice(-1500) });
 }
 
+/** The repo's lint or typecheck command, when setup found it clean on the baseline. */
+export function lintGate(run: ExecResult, command: string): GateResult {
+  if (run.timedOut) return fail('lint', `\`${command}\` timed out`);
+  return run.code === 0 ? pass('lint', `\`${command}\` clean (${run.durationMs}ms)`) : fail('lint', `\`${command}\` failed (exit ${run.code})`, { tail: (run.stdout + run.stderr).slice(-1500) });
+}
+
 export function testsUnmodifiedGate(before: Record<string, string>, after: Record<string, string>, diff: WorkingDiff, testGlobs: string[]): GateResult {
   const changed = Object.keys(before).filter((k) => before[k] !== after[k]);
   const touched = diff.files.filter((f) => matchAny(f.path, testGlobs)).map((f) => f.path);
