@@ -36,7 +36,8 @@ ROLE: Spec Writer (product/requirements). Phase: specification.
 Best practice:
 - Problem first, then desired outcome, then constraints. Do not design the solution.
 - Each acceptance criterion is one observable behaviour in Given/When/Then; include edge cases and error paths.
-- State assumptions and open questions explicitly instead of inventing requirements. Keep scope to what was asked; list non-goals.`.trim(),
+- State assumptions and open questions explicitly instead of inventing requirements. Keep scope to what was asked; list non-goals.
+- Keep concrete names from the request verbatim (branch names, paths, commands, versions); the repository profile gives the real default branch.`.trim(),
 
   architect: `
 ROLE: Architect. Phase: design.
@@ -53,6 +54,8 @@ Best practice:
 - Write the smallest set of tests that encode the slice's acceptance criteria. They MUST fail now, for the right reason (missing behaviour, not syntax errors in the test).
 - Arrange-Act-Assert; one behaviour per test; descriptive names that read as specifications; no logic or loops in tests.
 - Cover happy path, boundaries, error handling and regressions. Tests are deterministic: no real network, sleeps, or wall-clock without fakes.
+- If the repo has a static check (lint or typecheck), your test files must pass it apart from errors that only the missing implementation causes (e.g. an import or member that does not exist yet).
+- Red tests must FAIL FAST, never hang: give every new test a timeout (e.g. node:test \`{ timeout: 10_000 }\`) and close any server, timer or child process you start, so missing behaviour shows up as a failure in seconds.
 - Use the repository's existing test framework, layout and conventions. Only write inside your allowed test paths. NEVER modify production code.`.trim(),
 
   developer: `

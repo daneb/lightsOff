@@ -1,15 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { newId } from '../core/canonical.ts';
-import { protectedPathsFor } from '../core/config.ts';
+import { protectedPathsFor, trackAtLeast } from '../core/config.ts';
+import { usageLimit, type UsageLimit } from './quota.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
-import { chainGate, diffBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
+import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { matchAny } from '../safety/tripwires.ts';
-import { exec, execShell } from '../sandbox/exec.ts';
+import { exec, execShell, reapProcessesUnder } from '../sandbox/exec.ts';
 import { repoTestEnv } from '../sandbox/env.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
@@ -34,10 +35,13 @@ interface RunCtx {
   plan: PlanProposal;
   request: string;
   sourcePrint: string;
+  /** Aborted when the operator cancels the run. */
+  signal: AbortSignal;
 }
 
+/** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
 function emit(ctx: RunCtx, type: string, payload: Record<string, unknown>, actor = 'factory') {
-  return ctx.deps.ledger.append({ stream: ctx.stream, type, actor, payload });
+  if (!ctx.signal.aborted) ctx.deps.ledger.append({ stream: ctx.stream, type, actor, payload });
 }
 
 function gateEvent(ctx: RunCtx, stageId: string, role: string, g: GateResult) {
@@ -59,10 +63,11 @@ async function stage<T>(
   ctx: RunCtx,
   role: Role,
   slice: Slice | undefined,
-  opts: { branch: string; baseRef: string; task: string; artifacts: Record<string, unknown>; hints?: Record<string, unknown>; readOnly?: boolean },
+  opts: { branch: string; baseRef: string; task: string; artifacts: Record<string, unknown>; hints?: Record<string, unknown>; readOnly?: boolean; deferrable?: (g: GateResult) => boolean },
   after?: (dir: string, out: AgentOutcome<T>, stageId: string) => Promise<GateResult[]>,
 ): Promise<{ out: AgentOutcome<T>; gates: GateResult[]; commit: string | null }> {
   const { deps } = ctx;
+  ctx.signal.throwIfAborted();
   const stageId = newId(`st_${role.replace('-', '')}`);
   const dir = join(deps.config.home, 'work', ctx.runId, stageId);
   emit(ctx, 'stage.started', { stageId, role, sliceId: slice?.id ?? null, branch: opts.branch });
@@ -81,7 +86,7 @@ async function stage<T>(
     out = await runAgent<T>(deps, {
       contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
-      protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [],
+      protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
     });
     await checkSource(ctx, stageId, role);
 
@@ -92,7 +97,8 @@ async function stage<T>(
       gates.push(gateEvent(ctx, stageId, role, { gate: 'scope', passed: false, detail: `read-only agent changed ${diff.files.length} file(s)` }));
     }
     if (out.ok && after) for (const g of await after(dir, out, stageId)) gates.push(gateEvent(ctx, stageId, role, g));
-    const passed = out.ok && gates.every((g) => g.passed);
+    // A deferrable failure (one a later stage repairs) still lets the stage commit; the caller handles it.
+    const passed = out.ok && gates.every((g) => g.passed || !!opts.deferrable?.(g));
     if (passed && !opts.readOnly && diff.files.length) {
       const seq = deps.ledger.head.seq;
       commit = await commitStage(dir, `${role}: ${slice?.title ?? 'stage'}`, {
@@ -115,12 +121,16 @@ async function stage<T>(
     }
     throw err;
   } finally {
+    const reaped = await reapProcessesUnder(dir).catch(() => []);
+    if (reaped.length) emit(ctx, 'stage.reaped', { stageId, role, pids: reaped.map((p) => p.pid) }, 'factory:tripwire');
     await removeWorktree(ctx.mirror, dir);
   }
 }
 
+const testRunTimeout = (config: FactoryDeps['config']) => Math.min(config.budgets.testRunTimeoutMs ?? config.budgets.stageTimeoutMs, config.budgets.stageTimeoutMs);
+
 async function runTests(ctx: RunCtx, dir: string) {
-  return execShell(ctx.repo.testCommand!, { cwd: dir, env: repoTestEnv(ctx.deps.config.home, ctx.repo), timeoutMs: ctx.deps.config.budgets.stageTimeoutMs });
+  return execShell(ctx.repo.testCommand!, { cwd: dir, env: repoTestEnv(ctx.deps.config.home, ctx.repo), timeoutMs: testRunTimeout(ctx.deps.config) });
 }
 
 /**
@@ -183,9 +193,17 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
 
 // ── The run ───────────────────────────────────────────────────────────────────────
 
+export interface RunOutcome {
+  status: 'completed' | 'halted' | 'failed';
+  /** Set when the driver hit a usage limit: the work wasn't at fault and should run again after the reset. */
+  usageLimit?: UsageLimit;
+}
+
 export interface RunHandle {
   runId: string;
-  done: Promise<void>;
+  done: Promise<RunOutcome>;
+  /** Aborts the run's agents and stops the pipeline; the caller records run.cancelled. */
+  cancel: () => void;
 }
 
 /** What a resumed run carries over from the run it replaces (all read from the old run's ledger stream). */
@@ -196,13 +214,24 @@ export interface ResumeFrom {
   slices?: Slice[];
   design?: Design;
   completed: { sliceId: string; branch: string; head: string }[];
+  /** True when the original run recorded a human approval of its design. */
+  designApproved?: boolean;
 }
+
+/** Human decisions a run waits on; each resolves to true (approved) or false (declined). */
+export interface Approvals {
+  awaitPr: (runId: string) => Promise<boolean>;
+  awaitDesign: (runId: string) => Promise<boolean>;
+}
+
+const THREAT_MODEL_TASK = ' Include a STRIDE threat model in `risks`: one entry per threat, each prefixed by its STRIDE category (for example `Tampering: ...`).';
 
 export function resumeFrom(deps: FactoryDeps, fromRunId: string, priorCostUsd: number): ResumeFrom {
   const r: ResumeFrom = { fromRunId, priorCostUsd, completed: [] };
   for (const e of deps.ledger.stream(runStream(fromRunId))) {
     const p = e.payload as any;
     if (e.type === 'run.spec') r.spec = p.spec;
+    else if (e.type === 'run.approved' && p.kind === 'design') r.designApproved = true;
     else if (e.type === 'run.slices') { r.slices = p.slices; r.design = p.design ?? undefined; }
     else if (e.type === 'slice.completed') r.completed.push(p);
   }
@@ -216,31 +245,35 @@ async function reusableSlices(mirror: string, resume: ResumeFrom | undefined) {
   return resume.completed.filter((_, i) => ok[i]);
 }
 
-export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom): RunHandle {
+export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: Approvals, resume?: ResumeFrom): RunHandle {
   const w = loadWork(deps, workId)!;
   const runId = newId('run');
   deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
-  const done = executeRun(deps, runId, workId, manifest, approvals, resume).catch((err) => {
+  const abort = new AbortController();
+  const done = executeRun(deps, runId, workId, manifest, approvals, abort.signal, resume).catch((err): RunOutcome => {
+    if (abort.signal.aborted) return { status: 'failed' };
     deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000) } });
     deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+    return { status: 'failed' };
   });
   void w;
-  return { runId, done };
+  return { runId, done, cancel: () => abort.abort() };
 }
 
-async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom) {
+async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: Approvals, signal: AbortSignal, resume?: ResumeFrom): Promise<RunOutcome> {
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
   const plan = w.plan!;
   const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
-  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location) };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal };
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
 
   let status: 'completed' | 'halted' | 'failed' = 'completed';
   let haltReason: string | undefined;
+  let limit: UsageLimit | null = null;
   try {
     const branchRoot = `${manifest.permissions.branchPrefix}${workId}`;
     const files = await treeFiles(mirror, baseRef);
@@ -251,7 +284,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       const s = await stage<Spec>(ctx, 'spec-writer', undefined, {
         branch: `${branchRoot}/spec`, baseRef, readOnly: true,
         task: 'Write a testable specification for this request. Do not design the solution.',
-        artifacts: { 'work-request': w.request, 'repo-map': repoMap(files) }, hints: { title: w.title },
+        artifacts: { 'work-request': w.request, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand } }, hints: { title: w.title },
       });
       if (!s.out.ok || !s.out.output) throw new Error(`spec stage failed: ${s.out.error}`);
       spec = s.out.output;
@@ -262,15 +295,17 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     let design: Design | undefined;
     let slices: Slice[];
     const grants = plan.grants ?? [];
+    const designGated = plan.stages.includes('architect') && trackAtLeast(plan.track, 'M') && trackAtLeast(plan.track, deps.config.pipeline.designApprovalFrom);
     if (resume?.slices) {
       slices = resume.slices;
       design = resume.design;
     } else if (plan.stages.includes('architect')) {
       const a = await stage<Design>(ctx, 'architect', undefined, {
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
-        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines.` +
-          (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : ''),
-        artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
+        task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines of implementation (its tests get a separate budget of ${plan.budgets.maxChangedLines} lines; estimatedLines is implementation only).` +
+          (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : '') +
+          (designGated ? THREAT_MODEL_TASK : ''),
+        artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
         hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs, grants },
       }, async (_dir, out) => {
         const d = out.output!;
@@ -282,9 +317,16 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       });
       if (!a.out.ok || !a.out.output || a.gates.some((g) => !g.passed)) throw new Error(`design stage failed: ${a.out.error ?? a.gates.find((g) => !g.passed)?.detail}`);
       design = a.out.output;
+      if (designGated && !design.risks.length) throw new Error('design stage failed: design has no threat model (risks is empty)');
       slices = design.slices;
     } else {
       slices = [{ id: 'S1', title: spec.title, acceptanceCriteria: spec.acceptanceCriteria.map((a) => a.id), sourcePaths: [...(repo.sourceGlobs ?? ['src/**']), ...grants], testPaths: repo.testGlobs ?? ['test/**'], estimatedLines: 0, dependsOn: [] }];
+    }
+    if (designGated && design && !resume?.designApproved) {
+      emit(ctx, 'run.awaiting-approval', { kind: 'design', design });
+      const approved = await approvals.awaitDesign(runId);
+      emit(ctx, approved ? 'run.approved' : 'run.declined', { kind: 'design' }, 'user');
+      if (!approved) throw new Error('design declined');
     }
     emit(ctx, 'run.slices', { slices, design: design ?? null });
 
@@ -323,18 +365,48 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     } else {
       status = 'failed';
       haltReason = String(err instanceof Error ? err.message : err);
-      emit(ctx, 'run.failed', { error: haltReason });
+      limit = usageLimit(haltReason);
+      emit(ctx, 'run.failed', { error: haltReason, usageLimit: limit });
     }
   }
+  if (signal.aborted) return { status: 'failed' };
 
-  // 5. Audit, always, including failed and halted runs.
-  try {
-    await runAudit(deps, ctx.stream, runId, trace);
-  } catch (err) {
-    emit(ctx, 'audit.failed', { error: String(err) });
+  // 5. Audit, always, including failed and halted runs; but not on a usage limit, when the auditor can't run either.
+  if (limit) {
+    emit(ctx, 'audit.skipped', { reason: 'driver usage limit', resetAt: limit.resetAt });
+  } else {
+    try {
+      await runAudit(deps, ctx.stream, runId, trace);
+    } catch (err) {
+      emit(ctx, 'audit.failed', { error: String(err) });
+    }
   }
   emit(ctx, 'run.completed', { status, reason: haltReason ?? null });
-  deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: status === 'completed' ? 'done' : status, runId } });
+  deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: limit ? 'waiting-quota' : status === 'completed' ? 'done' : status, runId } });
+  return limit ? { status, usageLimit: limit } : { status };
+}
+
+/**
+ * The implementation is green, but the repo's static check fails only in test files, which the developer may not edit.
+ * The test engineer fixes those errors without changing what the tests check; the tests must stay green.
+ */
+async function repairTests(ctx: RunCtx, slice: Slice, branch: string, head: string, testGlobs: string[], failure: GateResult): Promise<string> {
+  const { deps, plan } = ctx;
+  const command = ctx.repo.lintCommand!;
+  const details = failure.evidence as { files: string[]; tail: string };
+  emit(ctx, 'slice.test-repair', { sliceId: slice.id, files: details.files });
+  const r = await stage<TestReport>(ctx, 'test-engineer', slice, {
+    branch, baseRef: head,
+    task: `The implementation for slice ${slice.id} is done and its tests pass, but \`${command}\` fails in test files (${details.files.join(', ')}). Fix only those errors. Do not change what any test checks. Run \`${command}\` and \`${ctx.repo.testCommand}\` to confirm both pass. The shell runs only those commands; look at files with the Read, Grep and Glob tools.`,
+    artifacts: { slice: { id: slice.id, title: slice.title }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: ctx.repo.testCommand, lintCommand: command, testGlobs }, 'lint-errors': details.tail },
+  }, async (dir) => {
+    const diff = await workingDiff(dir);
+    const run = await runTests(ctx, dir);
+    const lint = await execShell(command, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: testRunTimeout(deps.config) });
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []), testsOnlyGate(diff, testGlobs), testsGreenGate(run), lintGate(lint, command), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff)];
+  });
+  if (!r.out.ok || r.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: test repair failed (${r.out.error ?? r.gates.find((g) => !g.passed)?.detail})`);
+  return r.commit ?? head;
 }
 
 async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | undefined, base: string, branch: string): Promise<string> {
@@ -350,8 +422,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   let testFiles: string[] = [];
   const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: base,
-    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail.`,
-    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { testCommand: ctx.repo.testCommand, testGlobs } },
+    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail.${ctx.repo.lintCommand ? ` Run \`${ctx.repo.lintCommand}\` too: your test files must pass it apart from errors that only the missing implementation causes.` : ''} The shell runs only that command (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: ctx.repo.testCommand, testGlobs } },
   }, async (dir, out) => {
     const diff = await workingDiff(dir);
     testFiles = diff.files.map((f) => f.path);
@@ -366,35 +438,50 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   });
   if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
   let head = t.commit;
-  const testHashes = await (async () => {
-    const dir = join(deps.config.home, 'work', ctx.runId, `hash-${slice.id}`);
-    await createWorktree(ctx.mirror, dir, null, head);
+  // The tests passed their own diff budget at the test stage; the developer's budget covers the implementation only.
+  const testCommit = t.commit;
+  const hashTests = async (ref: string) => {
+    const dir = join(deps.config.home, 'work', ctx.runId, `hash-${slice.id}-${ref.slice(0, 8)}`);
+    await createWorktree(ctx.mirror, dir, null, ref);
     try { return await hashFiles(dir, testFiles); } finally { await removeWorktree(ctx.mirror, dir); }
-  })();
+  };
+  let testHashes = await hashTests(head);
+  // Static-check errors only in test files are the test engineer's to fix, once per slice.
+  let testRepairUsed = false;
+  const testLintFailure = (g: GateResult) => g.gate === 'lint' && !g.passed && (g.evidence as { testFilesOnly?: boolean } | undefined)?.testFilesOnly === true;
 
   // b/c. Implement (green) ⇄ review, bounded loops
   let feedback: Review['findings'] | undefined;
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
     const d = await stage<ChangeReport>(ctx, 'developer', slice, {
       branch, baseRef: head,
-      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${ctx.repo.testCommand}\`.`,
+      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${ctx.repo.testCommand}\`. The shell runs only that command (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
       artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
+      deferrable: testRepairUsed ? undefined : testLintFailure,
     }, async (dir) => {
       const diff = await workingDiff(dir);
       const after = await hashFiles(dir, testFiles);
       const run = await runTests(ctx, dir);
-      const total = await rangeDiff(dir, base, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
+      const lint = ctx.repo.lintCommand ? await execShell(ctx.repo.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: testRunTimeout(deps.config) }) : null;
+      const total = await rangeDiff(dir, testCommit, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
         protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []),
         testsUnmodifiedGate(testHashes, after, diff, testGlobs),
         testsGreenGate(run),
+        ...(lint ? [lintGate(lint, ctx.repo.lintCommand!, { tracked: await trackedFiles(dir), testGlobs })] : []),
         diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),
         secretScanGate(diff),
       ];
     });
-    if (!d.out.ok || d.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
+    const deferred = !testRepairUsed && d.out.ok ? d.gates.filter(testLintFailure) : [];
+    if (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g))) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
     head = d.commit ?? head;
+    if (deferred.length) {
+      testRepairUsed = true;
+      head = await repairTests(ctx, slice, branch, head, testGlobs, deferred[0]);
+      testHashes = await hashTests(head);
+    }
 
     const r = await stage<Review>(ctx, 'reviewer', slice, {
       branch, baseRef: head, readOnly: true,
@@ -421,8 +508,9 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   }, async (_dir, out) => [securityGate(out.output!, det)]);
   if (!s.out.ok || s.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: security gate failed (${s.out.error ?? s.gates.find((g) => !g.passed)?.detail})`);
 
-  // e. Final PR-size gate on the whole slice branch
-  const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', diffBudgetGate(prDiff, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
+  // e. Final PR-size gate on the whole slice branch: tests and implementation each get the line budget
+  // (as at their own stages); files are counted for the PR as a whole.
+  const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', prBudgetGate(prDiff, testGlobs, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
   if (!budget.passed) throw new Error(`slice ${slice.id}: PR over budget`);
   emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines });
   return head;
@@ -432,20 +520,47 @@ async function diffFor(ctx: RunCtx, base: string, head: string) {
   return rangeDiff(ctx.mirror, base, head);
 }
 
+/**
+ * Which PRs to open, in what order, against which base. Dependencies come first. A dependent slice is cut from its
+ * last dependency's head, so its PR targets that branch (when pushed) and shows only its own change.
+ */
+export function prPlan(slices: Pick<Slice, 'id' | 'dependsOn'>[], branches: string[], pushed: Set<string>, defaultBranch: string): { index: number; base: string; dep?: string; depBranch?: string }[] {
+  const order: number[] = [];
+  const visit = (i: number, seen: Set<number>) => {
+    if (order.includes(i) || seen.has(i)) return;
+    seen.add(i);
+    for (const d of slices[i].dependsOn) { const j = slices.findIndex((x) => x.id === d); if (j >= 0) visit(j, seen); }
+    order.push(i);
+  };
+  slices.forEach((_, i) => visit(i, new Set()));
+  return order.filter((i) => pushed.has(branches[i])).map((i) => {
+    const dep = slices[i].dependsOn.at(-1);
+    const depBranch = dep ? branches[slices.findIndex((x) => x.id === dep)] : undefined;
+    return { index: i, base: depBranch && pushed.has(depBranch) ? depBranch : defaultBranch, dep, depBranch };
+  });
+}
+
 async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Slice[]): Promise<string[]> {
-  const urls: string[] = [];
   const { manifest } = ctx;
-  for (const [i, branch] of branches.entries()) {
+  const pushed = new Set<string>();
+  for (const branch of branches) {
     const push = await pushBranch(ctx.mirror, branch);
     emit(ctx, 'integration.push', { branch, ok: push.code === 0, detail: (push.stderr || push.stdout).slice(-400) });
-    if (push.code !== 0 || manifest.permissions.openPr === 'none') continue;
-    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.`;
-    const args = ['pr', 'create', '--head', branch, '--base', ctx.repo.defaultBranch ?? 'main', '--title', `${spec.title} (${slices[i].id})`, '--body', body];
+    if (push.code === 0) pushed.add(branch);
+  }
+  if (manifest.permissions.openPr === 'none') return [];
+
+  const urlByBranch = new Map<string, string>();
+  for (const { index: i, base, dep, depBranch } of prPlan(slices, branches, pushed, ctx.repo.defaultBranch ?? 'main')) {
+    const branch = branches[i];
+    const stacked = base === depBranch ? `\n\n**Stacked on slice ${dep}** (\`${depBranch}\`${urlByBranch.has(depBranch) ? `, ${urlByBranch.get(depBranch)}` : ''}): merge that first.` : '';
+    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.`;
+    const args = ['pr', 'create', '--head', branch, '--base', base, '--title', `${spec.title} (${slices[i].id})`, '--body', body];
     if (manifest.permissions.openPr === 'draft') args.push('--draft');
     const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
     const url = pr.stdout.trim().split('\n').pop() ?? '';
-    emit(ctx, 'integration.pr', { branch, ok: pr.code === 0, url: pr.code === 0 ? url : null, detail: pr.code === 0 ? '' : pr.stderr.slice(-400) });
-    if (pr.code === 0) urls.push(url);
+    emit(ctx, 'integration.pr', { branch, base, ok: pr.code === 0, url: pr.code === 0 ? url : null, detail: pr.code === 0 ? '' : pr.stderr.slice(-400) });
+    if (pr.code === 0) urlByBranch.set(branch, url);
   }
-  return urls;
+  return branches.flatMap((b) => (urlByBranch.has(b) ? [urlByBranch.get(b)!] : []));
 }

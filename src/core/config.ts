@@ -15,7 +15,8 @@ export interface FactoryConfig {
     claudeCode: { bin: string; model?: string; maxUsdPerStage: number };
     copilot: { bin: string; model?: string; maxCreditsPerStage: number };
   };
-  budgets: { maxChangedLines: number; maxFiles: number; stageTimeoutMs: number; maxOutputBytes: number };
+  /** testRunTimeoutMs caps each run of the repo's test or lint command by the factory (red, control, green, lint). */
+  budgets: { maxChangedLines: number; maxFiles: number; stageTimeoutMs: number; testRunTimeoutMs: number; maxOutputBytes: number };
   pipeline: {
     maxParallelSlices: number;
     maxReviewLoops: number;
@@ -23,9 +24,13 @@ export interface FactoryConfig {
     planApprovalFrom: Track;
     /** Always ask a human before anything leaves the machine (push / PR). */
     prApproval: boolean;
+    /** Tracks at or above this (and at least M, where the architect runs) need a human to approve the design. */
+    designApprovalFrom: Track;
   };
   integration: { push: boolean; openPr: 'none' | 'draft' | 'ready'; branchPrefix: string };
   protectedPaths: string[];
+  /** Per-repo globs whose changes raise sizing and always need plan approval. Not enforced at runtime. */
+  criticalPaths: Record<string, string[]>;
   telemetry: { otlpEndpoint?: string; serviceName: string };
   sandbox: { mode: 'worktree' | 'docker'; dockerImage?: string };
 }
@@ -39,8 +44,8 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     claudeCode: { bin: 'claude', maxUsdPerStage: 2 },
     copilot: { bin: 'copilot', maxCreditsPerStage: 20 },
   },
-  budgets: { maxChangedLines: 200, maxFiles: 8, stageTimeoutMs: 15 * 60_000, maxOutputBytes: 2_000_000 },
-  pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true },
+  budgets: { maxChangedLines: 200, maxFiles: 8, stageTimeoutMs: 15 * 60_000, testRunTimeoutMs: 5 * 60_000, maxOutputBytes: 2_000_000 },
+  pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true, designApprovalFrom: 'L' },
   integration: { push: false, openPr: 'draft', branchPrefix: 'factory/' },
   protectedPaths: [
     '.git/**',
@@ -54,6 +59,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     '.npmrc',
     '.factory-decoy/**',
   ],
+  criticalPaths: {},
   telemetry: { serviceName: 'lightsoff' },
   sandbox: { mode: 'worktree' },
 };
@@ -81,6 +87,12 @@ export function loadConfig(root = process.cwd(), overrides: Partial<FactoryConfi
 /** Paths no agent may change in a repo: the factory-wide list plus the repo's own (from setup). */
 export function protectedPathsFor(config: Pick<FactoryConfig, 'protectedPaths'>, repo?: { protectedPaths?: string[] }): string[] {
   return [...new Set([...config.protectedPaths, ...(repo?.protectedPaths ?? [])])];
+}
+
+/** Critical path globs configured for a repo, or [] if none. */
+export function criticalPathsFor(config: Pick<FactoryConfig, 'criticalPaths'>, repoId: string): string[] {
+  const paths = config.criticalPaths ?? {};
+  return Object.hasOwn(paths, repoId) ? paths[repoId] : [];
 }
 
 export const TRACK_ORDER: Track[] = ['XS', 'S', 'M', 'L', 'XL'];

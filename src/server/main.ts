@@ -44,7 +44,7 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
 
   const r = new Router();
   r.on('GET', '/api/session', () => ({ token, readOnly: factory.readOnly }));
-  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths } }));
+  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, quotaHold: factory.quotaHold, interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths } }));
   r.on('GET', '/api/ledger', (req) => {
     const url = new URL(req.url!, 'http://x');
     const after = Number(url.searchParams.get('after') ?? 0);
@@ -77,6 +77,10 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
   r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { background('accept spec', () => factory.acceptSpec(p.id), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/approve', (_q, _s, p) => { factory.approvePlan(p.id); return { ok: true }; });
   r.on('POST', '/api/runs/:id/approve-pr', (_q, _s, p, b) => { factory.approvePr(p.id, b.ok !== false); return { ok: true }; });
+  r.on('POST', '/api/runs/:id/cancel', (_q, _s, p, b) => factory.cancelRun(p.id, b?.reason));
+  r.on('POST', '/api/runs/:id/approve-design', (_q, _s, p, b) => { factory.approveDesign(p.id, b.ok !== false); return { ok: true }; });
+  r.on('POST', '/api/runs/:id/resume', (_q, _s, p) => factory.resumeRun(p.id));
+  r.on('POST', '/api/quota/release', () => ({ released: factory.releaseQuotaHold() }));
   r.on('POST', '/api/runs/:id/acknowledge', (_q, _s, p, b) => { factory.acknowledge(p.id, String(b.note ?? 'acknowledged')); return { ok: true }; });
 
   const allowedHosts = new Set([`127.0.0.1:${config.server.port}`, `localhost:${config.server.port}`]);

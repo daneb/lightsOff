@@ -2,24 +2,26 @@ import { sanitizeGrants } from '../src/agents/supervisor.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
 import { createDeps } from '../src/agents/deps.ts';
 import { Factory } from '../src/agents/orchestrator.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
+import type { Driver, DriverRequest } from '../src/drivers/types.ts';
 import { runStream } from '../src/agents/pipeline.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 
-function setupFactory() {
+function setupFactory(tweak: (c: FactoryConfig) => void = () => {}, driver: Driver = new MockDriver(0)) {
   const base = mkdtempSync(join(tmpdir(), 'lightsoff-e2e-'));
   const repo = join(base, 'textkit');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
   const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home: join(base, '.factory') });
+  tweak(config);
   config.drivers.default = 'manifest';
-  const factory = new Factory(createDeps(config, { mock: new MockDriver(0) }));
+  const factory = new Factory(createDeps(config, { mock: driver }));
   factory.boot();
   return { factory, repo, base };
 }
@@ -175,6 +177,33 @@ test('a human grant lets one work item change a protected path, after plan appro
   assert.ok(['completed', 'awaiting-pr-approval'].includes(run.status), `${run.status} ${run.haltReason ?? ''}`);
 });
 
+test('the developer diff budget covers the implementation; the tests were budgeted at the test stage', { timeout: 120_000 }, async () => {
+  // Mock tests are ~20 lines and the implementation ~15: each fits 25, together they don't.
+  const { factory, repo } = setupFactory((c) => { c.budgets.maxChangedLines = 25; });
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  const budgets = run.stages.flatMap((s) => s.gates.filter((g) => g.gate === 'diff-budget').map((g) => `${s.role} ${g.passed} ${g.detail}`));
+  assert.equal(run.status, 'completed', `${run.haltReason ?? ''} ${JSON.stringify(budgets)}`);
+});
+
+test('the spec writer, architect and test engineer see the repo default branch (agents assumed "main" on a master repo)', { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const runId = factory.projector.state.works[workId].runIds[0];
+  const provided = factory.deps.ledger.stream(`run:${runId}`).filter((e) => e.type === 'context.provided').map((e) => e.payload as { role: string; provided: string[] });
+  for (const role of ['spec-writer', 'test-engineer']) {
+    assert.ok(provided.some((p) => p.role === role && p.provided.includes('repo-profile')), `${role}: ${JSON.stringify(provided.filter((p) => p.role === role))}`);
+  }
+  const manifest = factory.projector.state.setup.manifest as { repos: { defaultBranch?: string }[] };
+  assert.ok(manifest.repos[0].defaultBranch, 'setup records the default branch the agents are given');
+});
+
 // ── Resume a run abandoned by a factory restart ──
 const RESTART = 'factory restarted during run';
 type Resumable = Factory & { resumeRun(runId: string): Promise<{ runId: string }> };
@@ -302,4 +331,169 @@ test('resumeRun is blocked by the read-only guard', { timeout: 120_000 }, async 
   factory.readOnly = true;
   await assert.rejects(async () => factory.resumeRun(old), /read-only mode/);
   assert.ok(!types(factory, old).includes('run.superseded'));
+});
+
+test('the lint gate blocks a change that breaks the repo static check; a check that fails on the baseline is not used', { timeout: 180_000 }, async () => {
+  // "Lint" here fails once src/slugify.js exists: clean on the baseline, broken by the developer's change.
+  const lint = `node -e "process.exit(require('fs').existsSync('src/slugify.js') ? 1 : 0)"`;
+  const strict = setupFactory();
+  await verifiedSetup(strict.factory, strict.repo);
+  const d1 = structuredClone(strict.factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+  d1.repos[0].lintCommand = lint;
+  strict.factory.editDraft(d1 as never);
+  assert.equal(await strict.factory.verify(), true);
+  const w1 = await strict.factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await strict.factory.idle();
+  const r1 = strict.factory.projector.state.runs[strict.factory.projector.state.works[w1].runIds[0]];
+  assert.notEqual(r1.status, 'completed');
+  assert.ok(r1.stages.some((s) => s.role === 'developer' && s.gates.some((g) => g.gate === 'lint' && !g.passed)), JSON.stringify(r1.stages.map((s) => [s.role, s.gates.map((g) => `${g.gate}:${g.passed}`)])));
+
+  const lax = setupFactory();
+  await verifiedSetup(lax.factory, lax.repo);
+  const d2 = structuredClone(lax.factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+  d2.repos[0].lintCommand = 'node -e "process.exit(3)"';
+  lax.factory.editDraft(d2 as never);
+  assert.equal(await lax.factory.verify(), true, 'a failing baseline lint warns but does not block setup');
+  const manifest = lax.factory.projector.state.setup.manifest as { repos: { lintCommand?: string }[] };
+  assert.equal(manifest.repos[0].lintCommand, undefined);
+  const w2 = await lax.factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await lax.factory.idle();
+  assert.equal(lax.factory.projector.state.runs[lax.factory.projector.state.works[w2].runIds[0]].status, 'completed');
+});
+
+test('a driver usage limit holds the queue and re-runs the work after release, instead of failing it', { timeout: 120_000 }, async () => {
+  const mock = new MockDriver(0);
+  let limited = 0;
+  // Hits the subscription limit once, on the first spec-writer call, the way Claude Code reported it live.
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      if (req.contract.role === 'spec-writer' && limited++ === 0) {
+        return { ok: false, rawText: '', error: "You've hit your 5-hour limit · resets 3am (Africa/Johannesburg)", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 } };
+      }
+      return mock.run(req);
+    },
+  };
+  const { factory, repo } = setupFactory(undefined, driver);
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  const until = Date.now() + 20_000;
+  while (!factory.quotaHold && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(factory.quotaHold, 'the factory is paused');
+  const w = factory.projector.state.works[workId];
+  assert.equal(w.status, 'waiting-quota');
+  assert.equal(w.runIds.length, 1, 'nothing more is dispatched while the limit holds');
+  const first = factory.deps.ledger.stream(runStream(w.runIds[0])).map((e) => e.type);
+  assert.ok(first.includes('audit.skipped') && !first.includes('audit.report'), 'no audit spend while limited');
+  assert.equal(factory.deps.ledger.stream('factory').filter((e) => e.type === 'factory.quota.held').length, 1);
+
+  assert.equal(factory.releaseQuotaHold(), true);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const again = factory.projector.state.works[workId];
+  assert.equal(again.runIds.length, 2, 'the same work ran again');
+  assert.equal(factory.projector.state.runs[again.runIds[1]].status, 'completed');
+  assert.equal(again.status, 'done');
+});
+
+test('work held for a usage limit resumes from the interrupted run: the accepted spec is not written again', { timeout: 120_000 }, async () => {
+  const mock = new MockDriver(0);
+  const calls: string[] = [];
+  let limited = 0;
+  // The limit hits at the developer stage, after the spec (and the tests) were paid for.
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      calls.push(req.contract.role);
+      if (req.contract.role === 'developer' && limited++ === 0) {
+        return { ok: false, rawText: '', error: "You've hit your 5-hour limit · resets 3am (Africa/Johannesburg)", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 } };
+      }
+      return mock.run(req);
+    },
+  };
+  const { factory, repo } = setupFactory(undefined, driver);
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  const until = Date.now() + 30_000;
+  while (!factory.quotaHold && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(factory.quotaHold, 'the factory is paused');
+  assert.equal(factory.releaseQuotaHold(), true);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const w = factory.projector.state.works[workId];
+  assert.equal(w.status, 'done');
+  const [first, second] = w.runIds;
+  assert.equal(calls.filter((r) => r === 'spec-writer').length, 1, `spec written once: ${calls.join(',')}`);
+  const resumed = factory.deps.ledger.stream(runStream(second)).find((e) => e.type === 'run.resumed');
+  assert.equal((resumed?.payload as { fromRunId?: string } | undefined)?.fromRunId, first);
+  const superseded = factory.deps.ledger.stream(runStream(first)).find((e) => e.type === 'run.superseded');
+  assert.equal((superseded?.payload as { byRunId?: string } | undefined)?.byRunId, second);
+});
+
+test('a red test that hangs is cut off at the test-run cap, not the stage budget', { timeout: 120_000 }, async () => {
+  const mock = new MockDriver(0);
+  // The test engineer writes the usual tests plus one that never settles (an open interval keeps it alive).
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      const out = await mock.run(req);
+      if (req.contract.role === 'test-engineer') {
+        // Its own file: the slugify test file fails at import (no implementation yet) before any test in it runs.
+        writeFileSync(join(req.cwd, 'test/cancel.test.js'), "import { test } from 'node:test';\ntest('waits for cancel', () => new Promise(() => { setInterval(() => {}, 1000); }));\n");
+        const report = out.output as { testsAdded: { file: string; name: string; coversAc: string }[] };
+        report.testsAdded.push({ file: 'test/cancel.test.js', name: 'waits for cancel', coversAc: 'AC1' });
+      }
+      return out;
+    },
+  };
+  const { factory, repo } = setupFactory((c) => { c.budgets.testRunTimeoutMs = 3_000; }, driver);
+  await verifiedSetup(factory, repo);
+  const started = Date.now();
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  const red = run.stages.flatMap((s) => s.gates).find((g) => g.gate === 'tests-red');
+  assert.ok(red && !red.passed && /fail fast/.test(red.detail), JSON.stringify(red));
+  assert.ok(Date.now() - started < 60_000, 'cut off in seconds');
+});
+
+test('a static-check error only in test files goes back to the test engineer once, instead of failing the developer', { timeout: 180_000 }, async () => {
+  const mock = new MockDriver(0);
+  const repairs: string[] = [];
+  // The test engineer leaves a "lint" error in its test file; the repair call removes it.
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      const repair = req.contract.role === 'test-engineer' && /Fix only those errors/.test(req.prompt);
+      const out = await mock.run(req);
+      if (req.contract.role === 'test-engineer') {
+        const file = join(req.cwd, 'test/slugify.test.js');
+        if (repair) { repairs.push(req.prompt); writeFileSync(file, readFileSync(file, 'utf8').replace('// LINT-BAD\n', '')); }
+        else writeFileSync(file, readFileSync(file, 'utf8') + '// LINT-BAD\n');
+      }
+      return out;
+    },
+  };
+  const { factory, repo } = setupFactory(() => {}, driver);
+  await verifiedSetup(factory, repo);
+  const draft = structuredClone(factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+  draft.repos[0].lintCommand = `node -e "const f='test/slugify.test.js',fs=require('fs');if(fs.existsSync(f)&&fs.readFileSync(f,'utf8').includes('LINT-BAD')){console.log(f+'(9,1): error TS2783: duplicate');process.exit(2)}"`;
+  factory.editDraft(draft as never);
+  assert.equal(await factory.verify(), true);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  assert.equal(run.status, 'completed', JSON.stringify(run.stages.map((s) => [s.role, s.status, s.gates.filter((g) => !g.passed).map((g) => g.detail)])));
+  assert.equal(repairs.length, 1);
+  assert.match(repairs[0], /test\/slugify\.test\.js/);
+  assert.deepEqual(run.stages.map((s) => s.role).slice(0, 5), ['spec-writer', 'test-engineer', 'developer', 'test-engineer', 'reviewer']);
 });

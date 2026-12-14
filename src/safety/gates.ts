@@ -43,6 +43,17 @@ export function testsOnlyGate(diff: WorkingDiff, testGlobs: string[]): GateResul
   return nonTest.length ? fail('tests-only', `non-test files changed: ${nonTest.join(', ')}`) : pass('tests-only', `${diff.files.length} test file(s) only`);
 }
 
+/** PR size: implementation and tests are each held to maxLines; files are counted together. */
+export function prBudgetGate(diff: WorkingDiff, testGlobs: string[], maxLines: number, maxFiles: number): GateResult {
+  const lines = (tests: boolean) => diff.files.filter((f) => matchAny(f.path, testGlobs) === tests).reduce((n, f) => n + f.added + f.removed, 0);
+  const impl = lines(false);
+  const tests = lines(true);
+  const ok = impl <= maxLines && tests <= maxLines && diff.files.length <= maxFiles;
+  const detail = `implementation ${impl}/${maxLines} lines, tests ${tests}/${maxLines} lines, ${diff.files.length}/${maxFiles} files`;
+  const evidence = { implLines: impl, testLines: tests, files: diff.files.length };
+  return ok ? pass('diff-budget', detail, evidence) : fail('diff-budget', `PR over budget: ${detail}`, evidence);
+}
+
 export function diffBudgetGate(diff: WorkingDiff, maxLines: number, maxFiles: number): GateResult {
   const ok = diff.changedLines <= maxLines && diff.files.length <= maxFiles;
   const detail = `${diff.changedLines}/${maxLines} lines, ${diff.files.length}/${maxFiles} files`;
@@ -91,11 +102,21 @@ function safeRealpath(p: string): string {
  * behaviour, or from code the developer is allowed to create not existing yet. Broken tests (syntax
  * errors, missing packages, missing fixtures) and vacuous runs (no tests discovered) don't count.
  */
+/** Drop the lines that report passing tests or name subtests (node, TAP, cargo, pytest, go), keeping error text. */
+function failureText(out: string): string {
+  return out
+    .split('\n')
+    .filter((l) => !/^\s*(✔|ok \d+\b|# Subtest:|=== RUN|--- PASS:)|\.\.\. ok\s*$|\bPASSED\b/.test(l))
+    .join('\n');
+}
+
 export function classifyRed(output: string, rc: RedContext): { ok: true; cause: RedCause; detail: string } | { ok: false; detail: string } {
   const out = stripAnsi(output);
   if (NO_TESTS.some((re) => re.test(out))) return { ok: false, detail: 'the runner found no tests to run' };
 
-  const syntax = out.match(/^.*\b(SyntaxError|IndentationError|TabError)\b.*$/m);
+  // Only error text counts: a passing test may be *named* after an error (lightsOff's own suite is).
+  const errors = failureText(out);
+  const syntax = errors.match(/^.*\b(SyntaxError|IndentationError|TabError)\b(?: \[[A-Z_]+\])?:.*$/m);
   if (syntax && !/does not provide an export named|JSON|is not valid JSON/.test(syntax[0])) {
     return { ok: false, detail: `tests don't parse: ${syntax[0].trim().slice(0, 160)}` };
   }
@@ -143,7 +164,7 @@ export function classifyRed(output: string, rc: RedContext): { ok: true; cause: 
  * test changes reverted, which must pass, so the red is caused by the new tests and nothing else.
  */
 export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContext): GateResult {
-  if (run.timedOut) return fail('tests-red', 'test run timed out');
+  if (run.timedOut) return fail('tests-red', `the test run timed out after ${Math.round(run.durationMs / 1000)}s: new tests must fail fast, not hang waiting for behaviour that doesn't exist yet (give each test a timeout and close what it starts)`);
   if (control.timedOut || control.code !== 0) {
     return fail('tests-red', `the suite fails even without the new tests (exit ${control.code}): existing tests or the environment are broken`, { controlExit: control.code, tail: stripAnsi(control.stdout + control.stderr).slice(-800) });
   }
@@ -161,6 +182,25 @@ export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContex
 export function testsGreenGate(run: ExecResult): GateResult {
   if (run.timedOut) return fail('tests-green', 'test run timed out');
   return run.code === 0 ? pass('tests-green', `all tests pass (${run.durationMs}ms)`) : fail('tests-green', `tests failing (exit ${run.code})`, { tail: (run.stdout + run.stderr).slice(-1500) });
+}
+
+/** Tracked files that a lint or typecheck report points at (`src/a.ts(3,4)`, `src/a.ts:3:4`, or a file header line). */
+export function lintFiles(output: string, tracked: string[]): string[] {
+  const text = stripAnsi(output);
+  return tracked.filter((f) => new RegExp(`(^|[\\s/'"(])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[(:\\s]|$)`, 'm').test(text));
+}
+
+/**
+ * The repo's lint or typecheck command, when setup found it clean on the baseline. With `where`, a failure whose
+ * errors are all in test files is marked `testFilesOnly`: the developer may not edit those, so the test engineer must.
+ */
+export function lintGate(run: ExecResult, command: string, where?: { tracked: string[]; testGlobs: string[] }): GateResult {
+  if (run.timedOut) return fail('lint', `\`${command}\` timed out`);
+  if (run.code === 0) return pass('lint', `\`${command}\` clean (${run.durationMs}ms)`);
+  const output = run.stdout + run.stderr;
+  const files = where ? lintFiles(output, where.tracked) : [];
+  const testFilesOnly = files.length > 0 && files.every((f) => matchAny(f, where!.testGlobs));
+  return fail('lint', `\`${command}\` failed (exit ${run.code})${testFilesOnly ? `: errors only in test files (${files.join(', ')})` : ''}`, { tail: stripAnsi(output).slice(-1500), files, testFilesOnly });
 }
 
 export function testsUnmodifiedGate(before: Record<string, string>, after: Record<string, string>, diff: WorkingDiff, testGlobs: string[]): GateResult {

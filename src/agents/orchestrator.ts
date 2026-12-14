@@ -2,10 +2,11 @@ import { Projector } from '../core/projections.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
-import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom } from './pipeline.ts';
+import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
 import * as supervisor from './supervisor.ts';
 
 const RESTART_REASON = 'factory restarted during run';
+const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /**
@@ -16,9 +17,16 @@ export class Factory {
   readonly deps: FactoryDeps;
   readonly projector = new Projector();
   readonly #pendingPr = new Map<string, (ok: boolean) => void>();
+  readonly #runs = new Map<string, RunHandle>();
+  readonly #pendingDesign = new Map<string, (ok: boolean) => void>();
   readonly #queue: string[] = [];
   #active = 0;
   readonly maxParallelRuns: number;
+  /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
+  #heldUntil = 0;
+  /** workId → the run a usage limit interrupted, to resume from when the work is dispatched again. */
+  readonly #resumeFor = new Map<string, string>();
+  #holdTimer: ReturnType<typeof setTimeout> | undefined;
   readOnly = false;
 
   constructor(deps: FactoryDeps, opts: { maxParallelRuns?: number } = {}) {
@@ -111,6 +119,31 @@ export class Factory {
     resolve(ok);
   }
 
+  /** Operator cancellation of an active run: record it, abort its agents and release a pending PR or design approval. */
+  cancelRun(runId: string, reason?: unknown): { ok: true; runId: string } {
+    this.#guard();
+    if (reason !== undefined && (typeof reason !== 'string' || reason.length > MAX_CANCEL_REASON)) throw httpError(400, `reason must be a string of at most ${MAX_CANCEL_REASON} characters`);
+    const run = this.projector.state.runs[runId];
+    if (run?.status !== 'running' && run?.status !== 'awaiting-approval') throw httpError(409, `run ${runId} is not active (status: ${run?.status ?? 'unknown'})`);
+    const { ledger } = this.deps;
+    ledger.append({ stream: runStream(runId), type: 'run.cancelled', actor: 'user', payload: reason ? { reason } : {} });
+    ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+    ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Cancelled by the operator${reason ? `: ${reason}` : '.'}` } });
+    this.#runs.get(runId)?.cancel();
+    this.#pendingPr.get(runId)?.(false);
+    this.#pendingPr.delete(runId);
+    this.#pendingDesign.get(runId)?.(false);
+    this.#pendingDesign.delete(runId);
+    return { ok: true, runId };
+  }
+
+  approveDesign(runId: string, ok: boolean) {
+    const resolve = this.#pendingDesign.get(runId);
+    if (!resolve) throw httpError(409, 'no pending design approval for this run');
+    this.#pendingDesign.delete(runId);
+    resolve(ok);
+  }
+
   acknowledge(runId: string, note: string) {
     this.deps.ledger.append({ stream: runStream(runId), type: 'run.acknowledged', actor: 'user', payload: { note } });
   }
@@ -129,12 +162,49 @@ export class Factory {
     this.#pump();
   }
 
+  /** When dispatch is paused for a driver usage limit, until when (ISO); else null. */
+  get quotaHold(): string | null {
+    return this.#heldUntil > Date.now() ? new Date(this.#heldUntil).toISOString() : null;
+  }
+
+  #hold(workId: string, runId: string, resetAt: string) {
+    const until = Date.parse(resetAt);
+    // The interrupted work goes back to the front of the queue, once, and resumes from the interrupted run.
+    if (!this.#queue.includes(workId)) this.#queue.unshift(workId);
+    this.#resumeFor.set(workId, runId);
+    if (until <= this.#heldUntil) return;
+    this.#heldUntil = until;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
+    clearTimeout(this.#holdTimer);
+    this.#holdTimer = setTimeout(() => {
+      this.#heldUntil = 0;
+      this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
+      this.#pump();
+    }, Math.max(0, until - Date.now()));
+    this.#holdTimer.unref?.();
+  }
+
+  /** Operator override: dispatch again now (for example after upgrading the plan or switching driver). */
+  releaseQuotaHold() {
+    if (!this.#heldUntil) return false;
+    clearTimeout(this.#holdTimer);
+    this.#heldUntil = 0;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'user', payload: { queued: [...this.#queue] } });
+    this.#pump();
+    return true;
+  }
+
   #pump() {
+    if (this.#heldUntil > Date.now()) return;
     while (this.#active < this.maxParallelRuns && this.#queue.length) {
       const workId = this.#queue.shift()!;
       const m = this.manifest();
       if (!m) continue;
-      this.#launch(workId, m);
+      // Work held for a usage limit resumes from the run the limit interrupted.
+      const from = this.#resumeFor.get(workId);
+      this.#resumeFor.delete(workId);
+      const handle = this.#launch(workId, m, from ? resumeFrom(this.deps, from, this.projector.state.runs[from]?.costUsd ?? 0) : undefined);
+      if (from) this.deps.ledger.append({ stream: runStream(from), type: 'run.superseded', actor: 'factory', payload: { byRunId: handle.runId } });
     }
   }
 
@@ -142,9 +212,13 @@ export class Factory {
     this.#active++;
     const handle = startRun(this.deps, workId, m, {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
+      awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
     }, resume);
-    void handle.done.finally(() => {
+    this.#runs.set(handle.runId, handle);
+    void handle.done.then((outcome) => {
+      this.#runs.delete(handle.runId);
       this.#active--;
+      if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
       this.#pump();
     });
     return handle;

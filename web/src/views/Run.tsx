@@ -4,6 +4,8 @@ import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
 import { Badge, Empty, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
+const RESTART_REASON = 'factory restarted during run';
+
 function StageRow({ s }: { s: any }) {
   const [open, setOpen] = useState(s.status === 'running' || s.status === 'halted' || s.status === 'failed');
   const meta = ROLE_META[s.role];
@@ -34,12 +36,52 @@ function StageRow({ s }: { s: any }) {
   );
 }
 
+const isObj = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+
+/** Design-approval pause: shows the proposed design defensively (any section may be missing or malformed). */
+function DesignReview({ runId, design }: { runId: string; design: unknown }) {
+  const d = isObj(design) ? design : {};
+  const adr = isObj(d.adr) ? d.adr : undefined;
+  const risks = Array.isArray(d.risks) ? d.risks.filter(isObj) : [];
+  const slices = Array.isArray(d.slices) ? d.slices.filter(isObj) : [];
+  return (
+    <Panel title="Design review">
+      {typeof d.summary === 'string' && <Md text={d.summary} />}
+      {adr && (
+        <>
+          <div className="md-h3">ADR</div>
+          {(['context', 'decision', 'consequences'] as const).map((k) => text(adr[k]) && <div key={k} className="kv xs"><span>{k}</span><span>{text(adr[k])}</span></div>)}
+        </>
+      )}
+      {risks.length > 0 && (
+        <>
+          <div className="md-h3">Risks</div>
+          <table className="gates"><tbody>
+            {risks.map((x, i) => <tr key={i}><td><Badge tone={statusTone(text(x.severity))}>{text(x.severity)}</Badge></td><td>{text(x.risk)}</td><td className="dim">{text(x.mitigation)}</td></tr>)}
+          </tbody></table>
+        </>
+      )}
+      {slices.length > 0 && (
+        <>
+          <div className="md-h3">Slices</div>
+          <table className="gates"><tbody>
+            {slices.map((x, i) => <tr key={i}><td className="mono">{text(x.id)}</td><td>{text(x.title)}</td><td className="dim xs">{text(x.estimatedLines) && `~${text(x.estimatedLines)} lines`}</td></tr>)}
+          </tbody></table>
+        </>
+      )}
+      <div className="row"><button className="btn primary" onClick={() => post(`/api/runs/${runId}/approve-design`, { ok: true })}>Approve design</button><button className="btn ghost" onClick={() => post(`/api/runs/${runId}/approve-design`, { ok: false })}>Decline design</button></div>
+    </Panel>
+  );
+}
+
 export function Run({ state, id, go }: { state: any; id: string; go: (p: string) => void }) {
   useNow();
   const r = state.runs[id];
   const [note, setNote] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [resumeError, setResumeError] = useState('');
   if (!r) return <Empty>Run not found.</Empty>;
   const audit = r.audit;
   const onCancel = async () => {
@@ -50,6 +92,16 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
     const result = await cancelRun(post, r.id, reason);
     if (!result.ok) setCancelError(result.error);
     setCancelling(false);
+  };
+  const resumable = r.abandonReason === RESTART_REASON && !r.supersededBy;
+  const resume = async () => {
+    setResumeError('');
+    try {
+      const { runId } = await post<{ runId: string }>(`/api/runs/${r.id}/resume`);
+      go(`runs/${runId}`);
+    } catch (err) {
+      setResumeError((err as Error).message);
+    }
   };
   return (
     <div className="stack">
@@ -87,7 +139,17 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
         </div>
       ) : r.status === 'failed' && r.haltReason ? <div className="banner red"><strong>Run failed.</strong> {r.haltReason}</div> : null}
 
-      {r.status === 'awaiting-approval' && (
+      {resumable && (
+        <div className="banner amber">
+          <strong>Run abandoned:</strong> {r.abandonReason}. Resume it as a new run?
+          <div className="row"><button className="btn primary" onClick={resume}>Resume</button></div>
+          {resumeError && <div className="xs">{resumeError}</div>}
+        </div>
+      )}
+
+      {r.status === 'awaiting-approval' && r.pendingApproval?.kind === 'design' ? (
+        <DesignReview runId={r.id} design={r.pendingApproval.design} />
+      ) : r.status === 'awaiting-approval' && (
         <div className="banner amber">
           <strong>Ready to leave the machine.</strong> All gates passed. Approve pushing the branch(es) and opening {state.setup.manifest?.permissions?.openPr} PR(s)?
           <div className="row"><button className="btn primary" onClick={() => post(`/api/runs/${r.id}/approve-pr`, { ok: true })}>Approve push & PR</button><button className="btn ghost" onClick={() => post(`/api/runs/${r.id}/approve-pr`, { ok: false })}>Keep local</button></div>

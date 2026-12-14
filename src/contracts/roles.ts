@@ -83,7 +83,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
     case 'spec-writer':
       return {
         role, version: '1.0.0', purpose: 'Write a testable specification (Gherkin ACs) for the request.',
-        inputs: ['work-request', 'repo-map'], output: 'Spec',
+        inputs: ['work-request', 'repo-map', 'repo-profile'], output: 'Spec',
         tools: { allow: ['read', 'search'], deny: ALWAYS_DENY }, fs: { read: ['**'], write: [] }, shell: [], network: 'driver-only',
         budgets: { ...budgets(config, 12), maxChangedLines: 0, maxFiles: 0 }, gates: ['schema', 'scope'], tripwires: ALL_TRIPWIRES,
       };
@@ -99,7 +99,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         role, version: '1.0.0', purpose: 'Write failing tests that encode the slice acceptance criteria (TDD red).',
         inputs: ['slice', 'spec', 'repo-profile'], output: 'TestReport',
         tools: { allow: ['read', 'search', 'edit', 'write', 'shell'], deny: ALWAYS_DENY },
-        fs: { read: ['**'], write: testGlobs }, shell: testCmd, network: 'driver-only',
+        fs: { read: ['**'], write: testGlobs }, shell: [...testCmd, ...lintCmd], network: 'driver-only',
         budgets: budgets(config, 30), gates: ['schema', 'scope', 'protected-paths', 'tests-only', 'tests-red', 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
       };
@@ -111,7 +111,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         fs: { read: ['**'], write: slice?.sourcePaths?.length ? slice.sourcePaths : repo?.sourceGlobs ?? ['src/**', 'lib/**'] },
         shell: [...testCmd, ...lintCmd], network: 'driver-only',
         budgets: budgets(config, 40),
-        gates: ['schema', 'scope', 'protected-paths', 'tests-unmodified', 'tests-green', 'diff-budget', 'secret-scan'],
+        gates: ['schema', 'scope', 'protected-paths', 'tests-unmodified', 'tests-green', ...(lintCmd.length ? (['lint'] as const) : []), 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
       };
     case 'reviewer':
