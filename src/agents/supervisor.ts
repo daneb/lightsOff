@@ -70,9 +70,20 @@ const RISK_DOMAINS: Array<[string, RegExp, number]> = [
   ['data migration / schema', /\b(migration|schema|database|ddl|backfill)\b/i, 2],
   ['concurrency', /\b(concurren|race condition|thread|lock|queue|async worker)\b/i, 1],
   ['public API / breaking change', /\b(public api|breaking|endpoint|deprecat|versioning)\b/i, 1],
-  ['new dependency', /\b(new dependenc|add (a )?(library|package)|install)\b/i, 1],
-  ['permissions / access control', /\b(permission|rbac|role-based|access control|admin)\b/i, 2],
+  ['new dependency', /\b(new dependenc\w*|add (?:a |an |the )?(?:new )?(?:[\w@./-]+ )?(?:library|package|dependency)|install (?:a |the )?(?:[\w@./-]+ )?(?:library|package)|(?:npm|pnpm|yarn|bun) (?:install|i|add) (?!-)[\w@][\w@./-]*)\b/i, 1],
+  ['permissions / access control', /\b(permissions?(?!\s+denied)|rbac|role-based|access control|admin)\b/i, 2],
 ];
+
+/**
+ * Blank out quoted material (closed fenced blocks, inline backtick spans, same-line double-quoted spans)
+ * so risk keywords that are only quoted, e.g. pasted logs or commands, don't count. Unclosed delimiters are left alone.
+ */
+export function stripQuotedMaterial(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/"[^"\n]*"/g, ' ');
+}
 
 /** What the supervisor knows about the target repo when it sizes a change. */
 export interface RepoFacts {
@@ -114,8 +125,9 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   const acs = spec?.acceptanceCriteria.length ?? text.split('\n').filter((l) => /\b(given|then|should|must)\b/i.test(l)).length;
   if (acs > 6) factors.push({ name: 'many acceptance criteria', weight: 2, evidence: `${acs} ACs` });
   else if (acs > 3) factors.push({ name: 'several acceptance criteria', weight: 1, evidence: `${acs} ACs` });
+  const riskText = stripQuotedMaterial(text);
   for (const [name, re, weight] of RISK_DOMAINS) {
-    const m = re.exec(text);
+    const m = re.exec(riskText);
     if (m) factors.push({ name, weight, evidence: `mentions "${m[0]}"` });
   }
 
