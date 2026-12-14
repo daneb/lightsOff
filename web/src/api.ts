@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatDuration } from './components/ui';
 
 export interface LedgerEvent {
   seq: number;
@@ -85,7 +86,8 @@ export function useNow(intervalMs = 1000) {
 export const short = (h?: string, n = 10) => (h ? h.slice(0, n) : '—');
 export const elapsed = (from: string, to?: string | number) => {
   const ms = (typeof to === 'number' ? to : to ? Date.parse(to) : Date.now()) - Date.parse(from);
-  const s = Math.max(0, Math.round(ms / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+  return formatDuration(ms);
 };
+/** Final durationMs once the run has ended, otherwise the live elapsed time since startedAt. */
+export const runDuration = (r: { startedAt: string; durationMs?: number }) => (r.durationMs !== undefined ? formatDuration(r.durationMs) : elapsed(r.startedAt));
 export const timeOf = (ts: string) => new Date(ts).toLocaleTimeString([], { hour12: false });

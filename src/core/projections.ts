@@ -43,6 +43,19 @@ export interface RunView {
   acknowledged: boolean;
   spec?: unknown;
   costUsd: number;
+  /** run.completed ts minus run.started ts; undefined while the run has not ended. */
+  durationMs?: number;
+  /** Sum of diff lines of the latest completed developer stage per slice. */
+  changedLines: number;
+}
+
+/** Only the latest passed developer stage per slice counts, so review-loop reruns are not double-counted. */
+function developerChangedLines(stages: StageView[]): number {
+  const latest = new Map<string | null, number>();
+  for (const st of stages) if (st.role === 'developer' && st.status === 'passed' && st.diff) latest.set(st.sliceId, st.diff.lines);
+  let total = 0;
+  for (const lines of latest.values()) total += lines;
+  return total;
 }
 
 export interface WorkView {
@@ -143,7 +156,7 @@ export class Projector {
     if (e.stream.startsWith('run:')) {
       const id = e.stream.slice(4);
       if (e.type === 'run.started') {
-        s.runs[id] = { id, workId: p.workId, title: p.title ?? '', repoId: p.repoId, track: p.track, status: 'running', startedAt: e.ts, traceId: p.traceId, plannedStages: p.stages, stages: [], slices: [], trips: [], acknowledged: false, costUsd: 0 };
+        s.runs[id] = { id, workId: p.workId, title: p.title ?? '', repoId: p.repoId, track: p.track, status: 'running', startedAt: e.ts, traceId: p.traceId, plannedStages: p.stages, stages: [], slices: [], trips: [], acknowledged: false, costUsd: 0, changedLines: 0 };
         s.kpis.runs++;
         return;
       }
@@ -199,6 +212,7 @@ export class Projector {
             st.status = e.type === 'stage.completed' ? 'passed' : p.halted ? 'halted' : 'failed';
             st.endedAt = e.ts; st.error = p.error; st.diff = p.diff;
           }
+          r.changedLines = developerChangedLines(r.stages);
           break;
         }
         case 'run.spec': r.spec = p.spec; break;
@@ -223,6 +237,7 @@ export class Projector {
         case 'run.abandoned':
           r.status = e.type === 'run.abandoned' ? 'failed' : p.status;
           r.endedAt = e.ts;
+          if (e.type === 'run.completed') r.durationMs = Date.parse(e.ts) - Date.parse(r.startedAt);
           for (const st of r.stages) if (st.status === 'running') { st.status = 'failed'; st.endedAt = e.ts; }
           for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';
           if (r.status === 'completed') s.kpis.completed++;

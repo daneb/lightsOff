@@ -13,6 +13,19 @@ export const ROLE_META: Record<string, { label: string; glyph: string; color: st
   auditor: { label: 'Audit', glyph: '☰', color: 'var(--violet)' },
 };
 
+/** "45s", "12m 05s", "1h 02m 05s". Rounds to whole seconds first, so it never prints "60s". */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000)) || 0;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (h) return `${h}h ${pad(m)}m ${pad(s)}s`;
+  return m ? `${m}m ${pad(s)}s` : `${s}s`;
+}
+
+export const formatUsd = (usd: number, digits = 2) => `$${usd.toFixed(digits)}`;
+
 export function Panel({ title, right, children, className = '' }: { title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={`panel ${className}`}>
