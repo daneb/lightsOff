@@ -43,6 +43,17 @@ export function testsOnlyGate(diff: WorkingDiff, testGlobs: string[]): GateResul
   return nonTest.length ? fail('tests-only', `non-test files changed: ${nonTest.join(', ')}`) : pass('tests-only', `${diff.files.length} test file(s) only`);
 }
 
+/** PR size: implementation and tests are each held to maxLines; files are counted together. */
+export function prBudgetGate(diff: WorkingDiff, testGlobs: string[], maxLines: number, maxFiles: number): GateResult {
+  const lines = (tests: boolean) => diff.files.filter((f) => matchAny(f.path, testGlobs) === tests).reduce((n, f) => n + f.added + f.removed, 0);
+  const impl = lines(false);
+  const tests = lines(true);
+  const ok = impl <= maxLines && tests <= maxLines && diff.files.length <= maxFiles;
+  const detail = `implementation ${impl}/${maxLines} lines, tests ${tests}/${maxLines} lines, ${diff.files.length}/${maxFiles} files`;
+  const evidence = { implLines: impl, testLines: tests, files: diff.files.length };
+  return ok ? pass('diff-budget', detail, evidence) : fail('diff-budget', `PR over budget: ${detail}`, evidence);
+}
+
 export function diffBudgetGate(diff: WorkingDiff, maxLines: number, maxFiles: number): GateResult {
   const ok = diff.changedLines <= maxLines && diff.files.length <= maxFiles;
   const detail = `${diff.changedLines}/${maxLines} lines, ${diff.files.length}/${maxFiles} files`;
@@ -91,11 +102,21 @@ function safeRealpath(p: string): string {
  * behaviour, or from code the developer is allowed to create not existing yet. Broken tests (syntax
  * errors, missing packages, missing fixtures) and vacuous runs (no tests discovered) don't count.
  */
+/** Drop the lines that report passing tests or name subtests (node, TAP, cargo, pytest, go), keeping error text. */
+function failureText(out: string): string {
+  return out
+    .split('\n')
+    .filter((l) => !/^\s*(✔|ok \d+\b|# Subtest:|=== RUN|--- PASS:)|\.\.\. ok\s*$|\bPASSED\b/.test(l))
+    .join('\n');
+}
+
 export function classifyRed(output: string, rc: RedContext): { ok: true; cause: RedCause; detail: string } | { ok: false; detail: string } {
   const out = stripAnsi(output);
   if (NO_TESTS.some((re) => re.test(out))) return { ok: false, detail: 'the runner found no tests to run' };
 
-  const syntax = out.match(/^.*\b(SyntaxError|IndentationError|TabError)\b.*$/m);
+  // Only error text counts: a passing test may be *named* after an error (lightsOff's own suite is).
+  const errors = failureText(out);
+  const syntax = errors.match(/^.*\b(SyntaxError|IndentationError|TabError)\b(?: \[[A-Z_]+\])?:.*$/m);
   if (syntax && !/does not provide an export named|JSON|is not valid JSON/.test(syntax[0])) {
     return { ok: false, detail: `tests don't parse: ${syntax[0].trim().slice(0, 160)}` };
   }
