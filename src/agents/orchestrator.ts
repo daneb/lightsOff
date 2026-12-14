@@ -16,6 +16,7 @@ export class Factory {
   readonly deps: FactoryDeps;
   readonly projector = new Projector();
   readonly #pendingPr = new Map<string, (ok: boolean) => void>();
+  readonly #pendingDesign = new Map<string, (ok: boolean) => void>();
   readonly #queue: string[] = [];
   #active = 0;
   readonly maxParallelRuns: number;
@@ -116,6 +117,13 @@ export class Factory {
     resolve(ok);
   }
 
+  approveDesign(runId: string, ok: boolean) {
+    const resolve = this.#pendingDesign.get(runId);
+    if (!resolve) throw httpError(409, 'no pending design approval for this run');
+    this.#pendingDesign.delete(runId);
+    resolve(ok);
+  }
+
   acknowledge(runId: string, note: string) {
     this.deps.ledger.append({ stream: runStream(runId), type: 'run.acknowledged', actor: 'user', payload: { note } });
   }
@@ -184,6 +192,7 @@ export class Factory {
     this.#active++;
     const handle = startRun(this.deps, workId, m, {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
+      awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
     }, resume);
     void handle.done.then((outcome) => {
       this.#active--;

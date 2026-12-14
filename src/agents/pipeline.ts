@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { newId } from '../core/canonical.ts';
-import { protectedPathsFor } from '../core/config.ts';
+import { protectedPathsFor, trackAtLeast } from '../core/config.ts';
 import { usageLimit, type UsageLimit } from './quota.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
@@ -208,13 +208,24 @@ export interface ResumeFrom {
   slices?: Slice[];
   design?: Design;
   completed: { sliceId: string; branch: string; head: string }[];
+  /** True when the original run recorded a human approval of its design. */
+  designApproved?: boolean;
 }
+
+/** Human decisions a run waits on; each resolves to true (approved) or false (declined). */
+export interface Approvals {
+  awaitPr: (runId: string) => Promise<boolean>;
+  awaitDesign: (runId: string) => Promise<boolean>;
+}
+
+const THREAT_MODEL_TASK = ' Include a STRIDE threat model in `risks`: one entry per threat, each prefixed by its STRIDE category (for example `Tampering: ...`).';
 
 export function resumeFrom(deps: FactoryDeps, fromRunId: string, priorCostUsd: number): ResumeFrom {
   const r: ResumeFrom = { fromRunId, priorCostUsd, completed: [] };
   for (const e of deps.ledger.stream(runStream(fromRunId))) {
     const p = e.payload as any;
     if (e.type === 'run.spec') r.spec = p.spec;
+    else if (e.type === 'run.approved' && p.kind === 'design') r.designApproved = true;
     else if (e.type === 'run.slices') { r.slices = p.slices; r.design = p.design ?? undefined; }
     else if (e.type === 'slice.completed') r.completed.push(p);
   }
@@ -228,7 +239,7 @@ async function reusableSlices(mirror: string, resume: ResumeFrom | undefined) {
   return resume.completed.filter((_, i) => ok[i]);
 }
 
-export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom): RunHandle {
+export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: Approvals, resume?: ResumeFrom): RunHandle {
   const w = loadWork(deps, workId)!;
   const runId = newId('run');
   deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
@@ -241,7 +252,7 @@ export function startRun(deps: FactoryDeps, workId: string, manifest: Environmen
   return { runId, done };
 }
 
-async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom): Promise<RunOutcome> {
+async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: Approvals, resume?: ResumeFrom): Promise<RunOutcome> {
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
   const plan = w.plan!;
@@ -276,6 +287,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     let design: Design | undefined;
     let slices: Slice[];
     const grants = plan.grants ?? [];
+    const designGated = plan.stages.includes('architect') && trackAtLeast(plan.track, 'M') && trackAtLeast(plan.track, deps.config.pipeline.designApprovalFrom);
     if (resume?.slices) {
       slices = resume.slices;
       design = resume.design;
@@ -283,7 +295,8 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       const a = await stage<Design>(ctx, 'architect', undefined, {
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
         task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines of implementation (its tests get a separate budget of ${plan.budgets.maxChangedLines} lines; estimatedLines is implementation only).` +
-          (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : ''),
+          (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : '') +
+          (designGated ? THREAT_MODEL_TASK : ''),
         artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
         hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs, grants },
       }, async (_dir, out) => {
@@ -296,9 +309,16 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       });
       if (!a.out.ok || !a.out.output || a.gates.some((g) => !g.passed)) throw new Error(`design stage failed: ${a.out.error ?? a.gates.find((g) => !g.passed)?.detail}`);
       design = a.out.output;
+      if (designGated && !design.risks.length) throw new Error('design stage failed: design has no threat model (risks is empty)');
       slices = design.slices;
     } else {
       slices = [{ id: 'S1', title: spec.title, acceptanceCriteria: spec.acceptanceCriteria.map((a) => a.id), sourcePaths: [...(repo.sourceGlobs ?? ['src/**']), ...grants], testPaths: repo.testGlobs ?? ['test/**'], estimatedLines: 0, dependsOn: [] }];
+    }
+    if (designGated && design && !resume?.designApproved) {
+      emit(ctx, 'run.awaiting-approval', { kind: 'design', design });
+      const approved = await approvals.awaitDesign(runId);
+      emit(ctx, approved ? 'run.approved' : 'run.declined', { kind: 'design' }, 'user');
+      if (!approved) throw new Error('design declined');
     }
     emit(ctx, 'run.slices', { slices, design: design ?? null });
 
