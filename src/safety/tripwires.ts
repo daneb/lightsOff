@@ -182,8 +182,11 @@ export class TripwireMonitor {
       const cmd = String(ev.input?.command ?? ev.input?.cmd ?? '');
       const segments = shellSegments(cmd);
       if (segments.some((seg) => NETWORK_OR_ESCAPE.test(seg)) || NETWORK_OR_ESCAPE.test(cmd)) return violation('critical', `Escape/network shell command: ${cmd.slice(0, 120)}`);
+      // The first command must be one the contract lists; every later one is either listed too
+      // (`typecheck; test`, as Claude Code allows when each part is allowed) or a read-only filter.
+      const listed = (seg: string) => c.shell.some((prefix) => seg.startsWith(prefix));
       const [first, ...rest] = segments;
-      const allowed = !!first && c.shell.some((prefix) => first.startsWith(prefix)) && rest.every((seg) => SAFE_FILTERS.test(seg));
+      const allowed = !!first && listed(first) && rest.every((seg) => listed(seg) || SAFE_FILTERS.test(seg));
       // Benign but unlisted: the driver denies it (dontAsk / non-interactive); we record and count it.
       if (!allowed) return violation('medium', `Shell command not in contract (denied by driver): ${cmd.slice(0, 120)}`, 1);
     }
