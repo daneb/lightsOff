@@ -9,7 +9,7 @@ import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, Secur
 import { chainGate, diffBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { matchAny } from '../safety/tripwires.ts';
-import { exec, execShell } from '../sandbox/exec.ts';
+import { exec, execShell, reapProcessesUnder } from '../sandbox/exec.ts';
 import { repoTestEnv } from '../sandbox/env.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
@@ -115,6 +115,8 @@ async function stage<T>(
     }
     throw err;
   } finally {
+    const reaped = await reapProcessesUnder(dir).catch(() => []);
+    if (reaped.length) emit(ctx, 'stage.reaped', { stageId, role, pids: reaped.map((p) => p.pid) }, 'factory:tripwire');
     await removeWorktree(ctx.mirror, dir);
   }
 }
