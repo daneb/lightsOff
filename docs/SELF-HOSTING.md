@@ -71,7 +71,7 @@ were in protected code, which agents may not touch.
     to the repo's typecheck script, enabled only when it is clean on the baseline.
 14. **The lint gate blamed the developer for the test-engineer's type errors.** Resume part B failed
     at the developer stage on `TS2783` in `test/resume.test.ts`, a file the developer may not edit,
-    so the slice could never pass. Fix in progress on `fix/lint-test-repair`: when every lint error
+    so the slice could never pass. Fixed directly in #17: when every lint error
     is in a test file, the test-engineer gets one repair stage. The test-engineer may now run the
     lint command, and must keep test files lint-clean apart from missing-implementation errors.
 15. **Orphaned background test runs.** A timed-out test-engineer's background `pnpm test` (started
@@ -79,8 +79,8 @@ were in protected code, which agents may not touch.
     process-group kill. Killed by hand. Noted in #16, not fixed.
 16. **The usage-limit hold works, but re-queued work starts over.** Resume part B hit the 5-hour
     limit in its security stage. The work waited and re-queued itself when the limit reset (#8
-    working as designed). The new run then repaid for the spec and tests. To be folded into #8:
-    build a resume carry from the limited run (`resumeFrom`, #13).
+    working as designed). The new run then repaid for the spec and tests. Fixed in #8: a held work
+    item now resumes from the interrupted run (`resumeFrom`, #13), so the spec is written once.
 
 ## Lessons
 
