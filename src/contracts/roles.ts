@@ -99,7 +99,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         role, version: '1.0.0', purpose: 'Write failing tests that encode the slice acceptance criteria (TDD red).',
         inputs: ['slice', 'spec', 'repo-profile'], output: 'TestReport',
         tools: { allow: ['read', 'search', 'edit', 'write', 'shell'], deny: ALWAYS_DENY },
-        fs: { read: ['**'], write: testGlobs }, shell: testCmd, network: 'driver-only',
+        fs: { read: ['**'], write: testGlobs }, shell: [...testCmd, ...lintCmd], network: 'driver-only',
         budgets: budgets(config, 30), gates: ['schema', 'scope', 'protected-paths', 'tests-only', 'tests-red', 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
       };
