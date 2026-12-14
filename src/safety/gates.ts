@@ -164,7 +164,7 @@ export function classifyRed(output: string, rc: RedContext): { ok: true; cause: 
  * test changes reverted, which must pass, so the red is caused by the new tests and nothing else.
  */
 export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContext): GateResult {
-  if (run.timedOut) return fail('tests-red', 'test run timed out');
+  if (run.timedOut) return fail('tests-red', `the test run timed out after ${Math.round(run.durationMs / 1000)}s: new tests must fail fast, not hang waiting for behaviour that doesn't exist yet (give each test a timeout and close what it starts)`);
   if (control.timedOut || control.code !== 0) {
     return fail('tests-red', `the suite fails even without the new tests (exit ${control.code}): existing tests or the environment are broken`, { controlExit: control.code, tail: stripAnsi(control.stdout + control.stderr).slice(-800) });
   }
@@ -182,6 +182,25 @@ export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContex
 export function testsGreenGate(run: ExecResult): GateResult {
   if (run.timedOut) return fail('tests-green', 'test run timed out');
   return run.code === 0 ? pass('tests-green', `all tests pass (${run.durationMs}ms)`) : fail('tests-green', `tests failing (exit ${run.code})`, { tail: (run.stdout + run.stderr).slice(-1500) });
+}
+
+/** Tracked files that a lint or typecheck report points at (`src/a.ts(3,4)`, `src/a.ts:3:4`, or a file header line). */
+export function lintFiles(output: string, tracked: string[]): string[] {
+  const text = stripAnsi(output);
+  return tracked.filter((f) => new RegExp(`(^|[\\s/'"(])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[(:\\s]|$)`, 'm').test(text));
+}
+
+/**
+ * The repo's lint or typecheck command, when setup found it clean on the baseline. With `where`, a failure whose
+ * errors are all in test files is marked `testFilesOnly`: the developer may not edit those, so the test engineer must.
+ */
+export function lintGate(run: ExecResult, command: string, where?: { tracked: string[]; testGlobs: string[] }): GateResult {
+  if (run.timedOut) return fail('lint', `\`${command}\` timed out`);
+  if (run.code === 0) return pass('lint', `\`${command}\` clean (${run.durationMs}ms)`);
+  const output = run.stdout + run.stderr;
+  const files = where ? lintFiles(output, where.tracked) : [];
+  const testFilesOnly = files.length > 0 && files.every((f) => matchAny(f, where!.testGlobs));
+  return fail('lint', `\`${command}\` failed (exit ${run.code})${testFilesOnly ? `: errors only in test files (${files.join(', ')})` : ''}`, { tail: stripAnsi(output).slice(-1500), files, testFilesOnly });
 }
 
 export function testsUnmodifiedGate(before: Record<string, string>, after: Record<string, string>, diff: WorkingDiff, testGlobs: string[]): GateResult {

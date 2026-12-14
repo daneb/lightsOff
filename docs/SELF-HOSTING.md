@@ -23,7 +23,10 @@ Code driver. Factory branches start from `master` in the factory's mirror, and P
 | Supervisor: ignore quoted risk keywords | M | completed, audit 85, $0.86 | #6 |
 | Critical paths in sizing and plan approval | XS (under-sized) | completed, audit 80, $1.50 | #12 |
 | P1 #4: resume, part A (core) | XS (split by hand) | completed, audit 80, $1.57 | #13 |
+| P1 #4: resume, part B (route and button) | S | completed, audit 84, $1.29; 2 earlier attempts hit findings 14 and 16 | #19 |
 | P1 #4: resume, single item | S (under-sized) | failed: review fixes pushed it to 162/150 lines | none |
+| P1 #5: L-track design approval, part A (server) | L | completed, audit 70, $4.13, 2 slices, 3 medium trips (finding 17) | #22, #23 |
+| P1 #5: L-track design approval, part B (Run page) | XS | completed, audit 80, $0.84, 1 medium trip (finding 17) | #24 |
 
 The probe-hints run was the first end-to-end run on a real driver (P0 #3).
 
@@ -35,8 +38,8 @@ were in protected code, which agents may not touch.
 1. **Over-sizing from quoted text.** Risk keywords matched words that were only quoted or appeared
    in error messages ("install Claude Code", "permission denied", "SSO"). A hint feature was sized L.
    Fixed through the factory: #6.
-2. **A restart loses in-flight runs.** There was no resume. Factory fix in progress: #13 (core), with
-   part B (route and UI) to follow.
+2. **A restart loses in-flight runs.** There was no resume. Fixed through the factory: #13 (core) and
+   #19 (`POST /api/runs/:id/resume` and a Resume button on abandoned runs).
 3. **The red gate scanned passing test lines.** lightsOff's own test names contain
    "(ESM SyntaxError)", so the gate reported "tests don't parse". Fixed directly in #3.
 4. **Pipes inside quotes.** `pnpm test 2>&1 | grep -E "a|b"` was split on the quoted `|` and
@@ -60,6 +63,36 @@ were in protected code, which agents may not touch.
 11. **Resuming over a half-built slice.** If the abandoned run had a slice partly built, its branch
     already exists in the mirror, and the resumed run may fail to create its worktree. Not covered by
     #13's tests. Open.
+12. **Red tests that hang.** The run-cancel test-engineer wrote e2e tests that awaited a cancel route
+    that didn't exist yet. They hung instead of failing, the agent's own `pnpm test` hung for 10
+    minutes, and the stage died at its 15-minute budget. Fixed directly in #16:
+    the test-engineer playbook requires a timeout on every new test and closing anything a test
+    starts. The factory's test and lint runs get their own `budgets.testRunTimeoutMs` (5 min). A
+    timed-out red run reports "new tests must fail fast".
+13. **The repo's lint command was never enforced.** lightsOff's typecheck wasn't a gate, so a
+    developer change could pass with type errors. Fixed directly in #11: a lint gate that falls back
+    to the repo's typecheck script, enabled only when it is clean on the baseline.
+14. **The lint gate blamed the developer for the test-engineer's type errors.** Resume part B failed
+    at the developer stage on `TS2783` in `test/resume.test.ts`, a file the developer may not edit,
+    so the slice could never pass. Fixed directly in #17: when every lint error
+    is in a test file, the test-engineer gets one repair stage. The test-engineer may now run the
+    lint command, and must keep test files lint-clean apart from missing-implementation errors.
+15. **Orphaned background test runs.** A timed-out test-engineer's background `pnpm test` (started
+    through Claude Code's background shell) outlived the stage by 30 minutes, past the driver's
+    process-group kill. Killed by hand. Fixed directly in #18: after a stage, processes whose cwd
+    is inside the stage worktree are reaped and recorded as `stage.reaped`.
+16. **The usage-limit hold works, but re-queued work starts over.** Resume part B hit the 5-hour
+    limit in its security stage. The work waited and re-queued itself when the limit reset (#8
+    working as designed). The new run then repaid for the spec and tests. Fixed in #8: a held work
+    item now resumes from the interrupted run (`resumeFrom`, #13), so the spec is written once.
+17. **Chains of allowed commands got strikes.** Agents run `pnpm run typecheck …; pnpm test …` as
+    one line. Claude Code ran it (each part is allowed; the developer's report quotes the results),
+    but the tripwire only accepted read-only filters after the first command. So it logged a
+    `tool-violation` strike labelled "denied by driver" in resume part B and design-approval parts
+    A and B, and in part A the retries ran the test-engineer stage out of turns. Fixed directly in
+    #25 (`src/safety` is protected): every command in the line must be listed or a read-only filter.
+    The part A test engineer's typecheck was a genuine denial: its contract lacked the lint command,
+    which #17 adds.
 
 ## Lessons
 

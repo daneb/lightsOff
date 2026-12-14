@@ -103,3 +103,35 @@ export function exec(cmd: string, args: string[], opts: ExecOptions): Promise<Ex
 export function execShell(command: string, opts: ExecOptions): Promise<ExecResult> {
   return exec('/bin/sh', ['-c', command], opts);
 }
+
+/**
+ * This user's processes whose working directory is `dir` or inside it. An agent CLI's background shell can
+ * outlive the agent (it leaves the process group), so a stage reaps what is still running in its worktree.
+ */
+export async function processesUnder(dir: string): Promise<{ pid: number; cwd: string }[]> {
+  const { readdirSync, readlinkSync, realpathSync } = await import('node:fs');
+  const root = realpathSync(dir);
+  const inside = (cwd: string) => cwd === root || cwd.startsWith(root + '/');
+  const found: { pid: number; cwd: string }[] = [];
+  if (process.platform === 'linux') {
+    for (const name of readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue;
+      try { const cwd = readlinkSync(`/proc/${name}/cwd`); if (inside(cwd)) found.push({ pid: Number(name), cwd }); } catch { /* gone, or not ours */ }
+    }
+  } else {
+    const r = await exec('lsof', ['-a', '-d', 'cwd', '-u', String(process.getuid?.() ?? ''), '-Fpn'], { cwd: '/', timeoutMs: 15_000 });
+    let pid = 0;
+    for (const line of r.stdout.split('\n')) {
+      if (line.startsWith('p')) pid = Number(line.slice(1));
+      else if (line.startsWith('n') && pid && inside(line.slice(1))) found.push({ pid, cwd: line.slice(1) });
+    }
+  }
+  return found.filter((p) => p.pid !== process.pid);
+}
+
+/** Kill whatever is still running inside `dir`; returns what was killed. */
+export async function reapProcessesUnder(dir: string): Promise<{ pid: number; cwd: string }[]> {
+  const found = await processesUnder(dir);
+  for (const p of found) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* already gone */ } }
+  return found;
+}

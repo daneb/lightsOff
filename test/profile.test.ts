@@ -49,3 +49,10 @@ test('profile: workspace monorepos scope source to member src folders', () => {
   assert.deepEqual(sourceGlobsFor(['apps/server/src/index.ts', 'packages/gateway/src/a.ts', 'scripts/x.ts', '.github/actions/src/a.js']), ['apps/*/src/**', 'packages/*/src/**']);
   assert.deepEqual(sourceGlobsFor(['main.py', 'README.md']), ['**']);
 });
+
+test('the static check is the lint script, else the typecheck script', () => {
+  const lint = repo({ 'package.json': pkg({ scripts: { test: 'x', lint: 'eslint .', typecheck: 'tsc' } }) });
+  assert.equal(detectProfile(lint.dir, lint.files).lintCommand, 'npm run lint');
+  const tc = repo({ 'package.json': pkg({ scripts: { test: 'x', typecheck: 'tsc --noEmit' } }), 'pnpm-lock.yaml': '' });
+  assert.equal(detectProfile(tc.dir, tc.files).lintCommand, 'pnpm run typecheck');
+});

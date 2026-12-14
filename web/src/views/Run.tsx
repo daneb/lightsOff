@@ -3,6 +3,8 @@ import { elapsed, post, timeOf, useNow } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { Badge, Empty, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
+const RESTART_REASON = 'factory restarted during run';
+
 function StageRow({ s }: { s: any }) {
   const [open, setOpen] = useState(s.status === 'running' || s.status === 'halted' || s.status === 'failed');
   const meta = ROLE_META[s.role];
@@ -76,8 +78,19 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
   useNow();
   const r = state.runs[id];
   const [note, setNote] = useState('');
+  const [resumeError, setResumeError] = useState('');
   if (!r) return <Empty>Run not found.</Empty>;
   const audit = r.audit;
+  const resumable = r.abandonReason === RESTART_REASON && !r.supersededBy;
+  const resume = async () => {
+    setResumeError('');
+    try {
+      const { runId } = await post<{ runId: string }>(`/api/runs/${r.id}/resume`);
+      go(`runs/${runId}`);
+    } catch (err) {
+      setResumeError((err as Error).message);
+    }
+  };
   return (
     <div className="stack">
       <Panel title={<>{r.title} <Badge tone={statusTone(r.status)}>{r.status}</Badge> <Badge tone="violet">track {r.track}</Badge></>} right={<span className="mono xs dim">{r.id} · trace {r.traceId.slice(0, 12)} · {elapsed(r.startedAt, r.endedAt)} · ${r.costUsd.toFixed(3)}</span>}>
@@ -106,6 +119,14 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           {r.acknowledged && <div className="xs">Acknowledged.</div>}
         </div>
       ) : r.status === 'failed' && r.haltReason ? <div className="banner red"><strong>Run failed.</strong> {r.haltReason}</div> : null}
+
+      {resumable && (
+        <div className="banner amber">
+          <strong>Run abandoned:</strong> {r.abandonReason}. Resume it as a new run?
+          <div className="row"><button className="btn primary" onClick={resume}>Resume</button></div>
+          {resumeError && <div className="xs">{resumeError}</div>}
+        </div>
+      )}
 
       {r.status === 'awaiting-approval' && r.pendingApproval?.kind === 'design' ? (
         <DesignReview runId={r.id} design={r.pendingApproval.design} />
