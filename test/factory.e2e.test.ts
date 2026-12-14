@@ -203,6 +203,135 @@ test('the spec writer, architect and test engineer see the repo default branch (
   assert.ok(manifest.repos[0].defaultBranch, 'setup records the default branch the agents are given');
 });
 
+// ── Resume a run abandoned by a factory restart ──
+const RESTART = 'factory restarted during run';
+type Resumable = Factory & { resumeRun(runId: string): Promise<{ runId: string }> };
+type Status = { status?: number; message: string };
+
+async function finishedWork(request = REQUEST) {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  return { factory: factory as Resumable, workId, runId: factory.projector.state.works[workId].runIds[0] };
+}
+
+let copies = 0;
+/** Replays a finished run's events up to and including the first `until` event into a fresh run, then abandons it as boot() does. */
+function interruptedCopy(factory: Factory, workId: string, fromRunId: string, until: string, abandonReason: string | null = RESTART) {
+  const { ledger } = factory.deps;
+  const runId = `run_resumetest${++copies}`;
+  ledger.append({ stream: `work:${workId}`, type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
+  const events = ledger.stream(runStream(fromRunId));
+  const cut = events.findIndex((e) => e.type === until);
+  for (const e of events.slice(0, cut + 1)) ledger.append({ stream: runStream(runId), type: e.type, actor: e.actor, payload: e.payload });
+  if (abandonReason !== null) {
+    ledger.append({ stream: runStream(runId), type: 'run.abandoned', actor: 'factory', payload: { reason: abandonReason } });
+    ledger.append({ stream: `work:${workId}`, type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+  }
+  return runId;
+}
+
+const types = (factory: Factory, runId: string) => factory.deps.ledger.stream(runStream(runId)).map((e) => e.type);
+const payloadOf = (factory: Factory, runId: string, type: string) => factory.deps.ledger.stream(runStream(runId)).find((e) => e.type === type)?.payload as Record<string, unknown> | undefined;
+const mirrorOf = (factory: Factory) => join(factory.deps.config.home, 'mirrors', readdirSync(join(factory.deps.config.home, 'mirrors'))[0]);
+
+test('resuming a run abandoned after its first slice.completed reuses spec, slices and the slice head, and finishes the work item', { timeout: 180_000 }, async () => {
+  const { factory, workId, runId: done } = await finishedWork();
+  const old = interruptedCopy(factory, workId, done, 'slice.completed');
+  const plansBefore = factory.deps.ledger.stream(`work:${workId}`).filter((e) => e.type === 'work.plan.proposed').length;
+
+  const { runId } = await factory.resumeRun(old);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  assert.notEqual(runId, old);
+  const run = factory.projector.state.runs[runId];
+  assert.equal(run.workId, workId);
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.deepEqual(run.stages.map((s) => s.role), [], 'no spec-writer, architect or reused-slice stage');
+  assert.equal(payloadOf(factory, runId, 'run.resumed')?.fromRunId, old);
+  assert.equal(typeof payloadOf(factory, runId, 'run.resumed')?.priorCostUsd, 'number');
+  assert.equal(payloadOf(factory, old, 'run.superseded')?.byRunId, runId);
+  assert.deepEqual(payloadOf(factory, runId, 'run.spec')?.spec, payloadOf(factory, old, 'run.spec')?.spec);
+  assert.deepEqual(payloadOf(factory, runId, 'run.slices'), payloadOf(factory, old, 'run.slices'));
+  assert.ok(types(factory, runId).includes('run.integrated'));
+  assert.ok(types(factory, runId).includes('audit.report'));
+  assert.equal(factory.deps.ledger.stream(`work:${workId}`).filter((e) => e.type === 'work.plan.proposed').length, plansBefore, 'no plan-approval request');
+  const finished = factory.deps.ledger.stream(`work:${workId}`).filter((e) => e.type === 'work.finished').at(-1)!.payload;
+  assert.deepEqual(finished, { status: 'done', runId });
+});
+
+test('a completed slice whose branch is gone from the mirror is not reused on resume', { timeout: 180_000 }, async () => {
+  const { factory, workId, runId: done } = await finishedWork();
+  const old = interruptedCopy(factory, workId, done, 'slice.completed');
+  const branch = payloadOf(factory, old, 'slice.completed')!.branch as string;
+  execFileSync('git', ['-C', mirrorOf(factory), 'branch', '-D', branch], { stdio: 'ignore' });
+
+  const { runId } = await factory.resumeRun(old);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const run = factory.projector.state.runs[runId];
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.ok(run.stages.some((s) => s.role === 'test-engineer' && s.sliceId === 'S1'));
+  assert.ok(!run.stages.some((s) => s.role === 'spec-writer'));
+});
+
+test('a run abandoned before its spec was written runs the spec-writer again on resume', { timeout: 180_000 }, async () => {
+  const { factory, workId, runId: done } = await finishedWork();
+  const old = interruptedCopy(factory, workId, done, 'run.started');
+
+  const { runId } = await factory.resumeRun(old);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const run = factory.projector.state.runs[runId];
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.equal(run.stages[0].role, 'spec-writer');
+});
+
+test('resumeRun refuses runs that are not resumable and writes nothing to the ledger', { timeout: 240_000 }, async () => {
+  const { factory, workId, runId: completed } = await finishedWork();
+  const otherReason = interruptedCopy(factory, workId, completed, 'run.spec', 'operator cancelled');
+  const halted = await finishedWork(`${REQUEST}\n[simulate-breakout]`);
+  assert.equal(halted.factory.projector.state.runs[halted.runId].status, 'halted');
+  const count = factory.deps.ledger.all().length;
+  const haltedCount = halted.factory.deps.ledger.all().length;
+
+  await assert.rejects(halted.factory.resumeRun(halted.runId), (e: Status) => e.status === 400 && /can.?t be resumed|cannot be resumed/i.test(e.message));
+  await assert.rejects(factory.resumeRun(completed), (e: Status) => e.status === 400);
+  await assert.rejects(factory.resumeRun(otherReason), (e: Status) => e.status === 400);
+  await assert.rejects(factory.resumeRun('run_doesnotexist'), (e: Status) => (e.status ?? 0) >= 400 && (e.status ?? 0) < 500);
+
+  assert.equal(factory.deps.ledger.all().length, count);
+  assert.equal(halted.factory.deps.ledger.all().length, haltedCount);
+});
+
+test('resumeRun returns 409 when already resumed or the work item has an active run', { timeout: 240_000 }, async () => {
+  const { factory, workId, runId: done } = await finishedWork();
+  const old = interruptedCopy(factory, workId, done, 'slice.completed');
+  await factory.resumeRun(old);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const runsBefore = factory.projector.state.works[workId].runIds.length;
+
+  await assert.rejects(factory.resumeRun(old), (e: Status) => e.status === 409 && /already resumed/i.test(e.message));
+  const blocked = interruptedCopy(factory, workId, done, 'slice.completed');
+  interruptedCopy(factory, workId, done, 'run.slices', null);
+  await assert.rejects(factory.resumeRun(blocked), (e: Status) => e.status === 409 && /active run/i.test(e.message));
+  assert.equal(factory.projector.state.works[workId].runIds.length, runsBefore + 2, 'only the two fixture runs were added');
+});
+
+test('resumeRun is blocked by the read-only guard', { timeout: 120_000 }, async () => {
+  const { factory, workId, runId: done } = await finishedWork();
+  const old = interruptedCopy(factory, workId, done, 'slice.completed');
+  factory.readOnly = true;
+  await assert.rejects(async () => factory.resumeRun(old), /read-only mode/);
+  assert.ok(!types(factory, old).includes('run.superseded'));
+});
+
 test('the lint gate blocks a change that breaks the repo static check; a check that fails on the baseline is not used', { timeout: 180_000 }, async () => {
   // "Lint" here fails once src/slugify.js exists: clean on the baseline, broken by the developer's change.
   const lint = `node -e "process.exit(require('fs').existsSync('src/slugify.js') ? 1 : 0)"`;
