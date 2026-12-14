@@ -60,6 +60,15 @@ were in protected code, which agents may not touch.
 11. **Resuming over a half-built slice.** If the abandoned run had a slice partly built, its branch
     already exists in the mirror, and the resumed run may fail to create its worktree. Not covered by
     #13's tests. Open.
+12. **Red tests that hang.** The run-cancel test-engineer wrote e2e tests that awaited a cancel route
+    that didn't exist yet. They hung instead of failing, the agent's own `pnpm test` hung for 10
+    minutes, and the stage died at its 15-minute budget. Fix in progress on `fix/hanging-red-tests`:
+    the test-engineer playbook requires a timeout on every new test and closing anything a test
+    starts. The factory's test and lint runs get their own `budgets.testRunTimeoutMs` (5 min). A
+    timed-out red run reports "new tests must fail fast".
+13. **The repo's lint command was never enforced.** lightsOff's typecheck wasn't a gate, so a
+    developer change could pass with type errors. Fixed directly in #11: a lint gate that falls back
+    to the repo's typecheck script, enabled only when it is clean on the baseline.
 
 ## Lessons
 
