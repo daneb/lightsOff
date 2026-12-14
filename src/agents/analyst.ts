@@ -10,6 +10,7 @@ import { redactSecrets } from '../safety/scanners.ts';
 import { createWorktree, defaultBranch, detectProfile, ensureMirror, isRemote, removeWorktree, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
+import { probeHint } from './probe-hints.ts';
 
 /**
  * The Analyst runs factory setup: a short structured interview, then probes that verify
@@ -204,6 +205,8 @@ interface Probe {
   /** The last lines of command output, for failures. */
   output?: string;
   data?: Record<string, unknown>;
+  /** A short remediation step for a failed probe, when one is known. */
+  hint?: string;
 }
 
 /** The last few whole lines of a command's output, without colour codes or blank tail. */
@@ -214,8 +217,10 @@ export function outputTail(text: string, maxLines = 15): string {
 }
 
 function recordProbe(deps: FactoryDeps, p: Probe): Probe {
-  deps.ledger.append({ stream: STREAM, type: 'env.probe.result', actor: 'factory:probe', payload: { ...p } });
-  return p;
+  const hint = probeHint(p);
+  const rec = hint ? { ...p, hint } : p;
+  deps.ledger.append({ stream: STREAM, type: 'env.probe.result', actor: 'factory:probe', payload: { ...rec } });
+  return rec;
 }
 
 /** Deterministic verification of every manifest claim. */
@@ -294,7 +299,7 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
     return true;
   }
   deps.ledger.append({ stream: STREAM, type: 'env.manifest.blocked', actor: 'agent:analyst', payload: { failed: failed.map((f) => ({ id: f.id, target: f.target, detail: f.detail })) } });
-  say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}${f.output ? `\n\`\`\`\n${f.output}\n\`\`\`` : ''}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
+  say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}${f.hint ? ` — ${f.hint}` : ''}${f.output ? `\n\`\`\`\n${f.output}\n\`\`\`` : ''}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
   return false;
 }
 

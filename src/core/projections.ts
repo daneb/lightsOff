@@ -68,7 +68,7 @@ export interface FactoryState {
     messages: { from: string; text: string; ts: string }[];
     draft?: unknown;
     manifest?: unknown;
-    probes: { id: string; target: string; ok: boolean; required: boolean; detail: string; output?: string; ts: string }[];
+    probes: { id: string; target: string; ok: boolean; required: boolean; detail: string; output?: string; hint?: string; ts: string }[];
   };
   works: Record<string, WorkView>;
   runs: Record<string, RunView>;
@@ -108,7 +108,7 @@ export class Projector {
         case 'env.message': st.messages.push({ from: p.from, text: p.text, ts: e.ts }); break;
         case 'env.manifest.drafted': st.draft = p.draft; break;
         case 'env.probe.started': st.status = 'probing'; st.probes = []; break;
-        case 'env.probe.result': st.probes.push({ id: p.id, target: p.target, ok: p.ok, required: p.required, detail: p.detail, output: p.output, ts: e.ts }); break;
+        case 'env.probe.result': st.probes.push({ id: p.id, target: p.target, ok: p.ok, required: p.required, detail: p.detail, output: p.output, hint: p.hint, ts: e.ts }); break;
         case 'env.manifest.verified': st.status = 'verified'; st.manifest = p.manifest; break;
         case 'env.manifest.blocked': st.status = 'blocked'; break;
       }
