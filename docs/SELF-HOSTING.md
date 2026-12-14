@@ -23,6 +23,7 @@ Code driver. Factory branches start from `master` in the factory's mirror, and P
 | Supervisor: ignore quoted risk keywords | M | completed, audit 85, $0.86 | #6 |
 | Critical paths in sizing and plan approval | XS (under-sized) | completed, audit 80, $1.50 | #12 |
 | P1 #4: resume, part A (core) | XS (split by hand) | completed, audit 80, $1.57 | #13 |
+| P1 #4: resume, part B (route and button) | S | completed, audit 84, $1.29; 2 earlier attempts hit findings 14 and 16 | #19 |
 | P1 #4: resume, single item | S (under-sized) | failed: review fixes pushed it to 162/150 lines | none |
 
 The probe-hints run was the first end-to-end run on a real driver (P0 #3).
@@ -35,8 +36,8 @@ were in protected code, which agents may not touch.
 1. **Over-sizing from quoted text.** Risk keywords matched words that were only quoted or appeared
    in error messages ("install Claude Code", "permission denied", "SSO"). A hint feature was sized L.
    Fixed through the factory: #6.
-2. **A restart loses in-flight runs.** There was no resume. Factory fix in progress: #13 (core), with
-   part B (route and UI) to follow.
+2. **A restart loses in-flight runs.** There was no resume. Fixed through the factory: #13 (core) and
+   #19 (`POST /api/runs/:id/resume` and a Resume button on abandoned runs).
 3. **The red gate scanned passing test lines.** lightsOff's own test names contain
    "(ESM SyntaxError)", so the gate reported "tests don't parse". Fixed directly in #3.
 4. **Pipes inside quotes.** `pnpm test 2>&1 | grep -E "a|b"` was split on the quoted `|` and
