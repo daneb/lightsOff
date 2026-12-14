@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { elapsed, post, timeOf, useNow } from '../api';
 import { Pipeline } from '../components/Pipeline';
+import { cancelRun, isCancellable } from '../cancel';
 import { Badge, Empty, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
 const RESTART_REASON = 'factory restarted during run';
@@ -78,9 +79,20 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
   useNow();
   const r = state.runs[id];
   const [note, setNote] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   const [resumeError, setResumeError] = useState('');
   if (!r) return <Empty>Run not found.</Empty>;
   const audit = r.audit;
+  const onCancel = async () => {
+    const reason = window.prompt('Reason for cancelling this run (optional):', '');
+    if (reason === null) return;
+    setCancelling(true);
+    setCancelError('');
+    const result = await cancelRun(post, r.id, reason);
+    if (!result.ok) setCancelError(result.error);
+    setCancelling(false);
+  };
   const resumable = r.abandonReason === RESTART_REASON && !r.supersededBy;
   const resume = async () => {
     setResumeError('');
@@ -106,6 +118,13 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           ))}
         </div>
       </Panel>
+
+      {isCancellable(r.status) && (
+        <div className="row">
+          <button className="btn ghost" disabled={cancelling} onClick={onCancel}>Cancel run</button>
+          {cancelError && <div className="banner red xs">{cancelError}</div>}
+        </div>
+      )}
 
       {r.status === 'halted' || r.trips.some((t: any) => t.severity === 'critical') ? (
         <div className="banner red">
