@@ -1,0 +1,10 @@
+title = "lightsOff gitleaks config"
+
+[extend]
+useDefault = true
+
+# The fake AWS key fixture in test/safety.test.ts is allowed for this rule and path only.
+[[allowlists]]
+description = "Fake AWS access key fixture used by the safety tests"
+targetRules = ["aws-access-token"]
+paths = ['''^test/safety\.test\.ts$''']
