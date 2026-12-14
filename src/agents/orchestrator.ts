@@ -16,6 +16,9 @@ export class Factory {
   readonly #queue: string[] = [];
   #active = 0;
   readonly maxParallelRuns: number;
+  /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
+  #heldUntil = 0;
+  #holdTimer: ReturnType<typeof setTimeout> | undefined;
   readOnly = false;
 
   constructor(deps: FactoryDeps, opts: { maxParallelRuns?: number } = {}) {
@@ -126,7 +129,39 @@ export class Factory {
     this.#pump();
   }
 
+  /** When dispatch is paused for a driver usage limit, until when (ISO); else null. */
+  get quotaHold(): string | null {
+    return this.#heldUntil > Date.now() ? new Date(this.#heldUntil).toISOString() : null;
+  }
+
+  #hold(workId: string, runId: string, resetAt: string) {
+    const until = Date.parse(resetAt);
+    // The interrupted work goes back to the front of the queue, once.
+    if (!this.#queue.includes(workId)) this.#queue.unshift(workId);
+    if (until <= this.#heldUntil) return;
+    this.#heldUntil = until;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
+    clearTimeout(this.#holdTimer);
+    this.#holdTimer = setTimeout(() => {
+      this.#heldUntil = 0;
+      this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
+      this.#pump();
+    }, Math.max(0, until - Date.now()));
+    this.#holdTimer.unref?.();
+  }
+
+  /** Operator override: dispatch again now (for example after upgrading the plan or switching driver). */
+  releaseQuotaHold() {
+    if (!this.#heldUntil) return false;
+    clearTimeout(this.#holdTimer);
+    this.#heldUntil = 0;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'user', payload: { queued: [...this.#queue] } });
+    this.#pump();
+    return true;
+  }
+
   #pump() {
+    if (this.#heldUntil > Date.now()) return;
     while (this.#active < this.maxParallelRuns && this.#queue.length) {
       const workId = this.#queue.shift()!;
       const m = this.manifest();
@@ -135,8 +170,9 @@ export class Factory {
       const handle = startRun(this.deps, workId, m, {
         awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
       });
-      void handle.done.finally(() => {
+      void handle.done.then((outcome) => {
         this.#active--;
+        if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
         this.#pump();
       });
     }
