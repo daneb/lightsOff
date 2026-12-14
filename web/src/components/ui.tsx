@@ -31,8 +31,7 @@ export function Badge({ tone = 'muted', children }: { tone?: string; children: R
   return <span className={`badge ${tone}`}>{children}</span>;
 }
 
-export const statusTone = (s?: string) =>
-  ({ running: 'cyan', passed: 'green', completed: 'green', done: 'green', verified: 'green', failed: 'red', halted: 'red', blocked: 'red', rejected: 'red', 'awaiting-approval': 'amber', 'needs-info': 'amber', 'spec-review': 'amber', queued: 'sky', scoping: 'sky', probing: 'cyan', interviewing: 'violet' } as Record<string, string>)[s ?? ''] ?? 'muted';
+export { statusTone } from '../cancel';
 
 export function Stat({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
   return (
