@@ -190,11 +190,39 @@ export interface RunHandle {
   done: Promise<void>;
 }
 
-export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }): RunHandle {
+/** What a resumed run carries over from the run it replaces (all read from the old run's ledger stream). */
+export interface ResumeFrom {
+  fromRunId: string;
+  priorCostUsd: number;
+  spec?: Spec;
+  slices?: Slice[];
+  design?: Design;
+  completed: { sliceId: string; branch: string; head: string }[];
+}
+
+export function resumeFrom(deps: FactoryDeps, fromRunId: string, priorCostUsd: number): ResumeFrom {
+  const r: ResumeFrom = { fromRunId, priorCostUsd, completed: [] };
+  for (const e of deps.ledger.stream(runStream(fromRunId))) {
+    const p = e.payload as any;
+    if (e.type === 'run.spec') r.spec = p.spec;
+    else if (e.type === 'run.slices') { r.slices = p.slices; r.design = p.design ?? undefined; }
+    else if (e.type === 'slice.completed') r.completed.push(p);
+  }
+  return r;
+}
+
+/** Completed slices from the old run whose branch still points at the recorded head in the mirror. */
+async function reusableSlices(mirror: string, resume: ResumeFrom | undefined) {
+  if (!resume?.slices) return [];
+  const ok = await Promise.all(resume.completed.map((c) => resolveRef(mirror, c.branch).then((at) => at === c.head, () => false)));
+  return resume.completed.filter((_, i) => ok[i]);
+}
+
+export function startRun(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom): RunHandle {
   const w = loadWork(deps, workId)!;
   const runId = newId('run');
   deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
-  const done = executeRun(deps, runId, workId, manifest, approvals).catch((err) => {
+  const done = executeRun(deps, runId, workId, manifest, approvals, resume).catch((err) => {
     deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000) } });
     deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
   });
@@ -202,7 +230,7 @@ export function startRun(deps: FactoryDeps, workId: string, manifest: Environmen
   return { runId, done };
 }
 
-async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }) {
+async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom) {
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
   const plan = w.plan!;
@@ -211,6 +239,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
   const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location) };
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
+  if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
 
   let status: 'completed' | 'halted' | 'failed' = 'completed';
   let haltReason: string | undefined;
@@ -219,7 +248,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     const files = await treeFiles(mirror, baseRef);
 
     // 1. Spec (unless the user accepted one already)
-    let spec = w.specAccepted ? w.spec : undefined;
+    let spec = resume?.spec ?? (w.specAccepted ? w.spec : undefined);
     if (!spec) {
       const s = await stage<Spec>(ctx, 'spec-writer', undefined, {
         branch: `${branchRoot}/spec`, baseRef, readOnly: true,
@@ -235,7 +264,10 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     let design: Design | undefined;
     let slices: Slice[];
     const grants = plan.grants ?? [];
-    if (plan.stages.includes('architect')) {
+    if (resume?.slices) {
+      slices = resume.slices;
+      design = resume.design;
+    } else if (plan.stages.includes('architect')) {
       const a = await stage<Design>(ctx, 'architect', undefined, {
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
         task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines of implementation (its tests get a separate budget of ${plan.budgets.maxChangedLines} lines; estimatedLines is implementation only).` +
@@ -260,7 +292,11 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
 
     // 3. Slices in dependency waves, bounded parallelism
     const heads = new Map<string, string>();
-    const remaining = [...slices];
+    for (const c of await reusableSlices(mirror, resume)) {
+      heads.set(c.sliceId, c.head);
+      emit(ctx, 'slice.completed', { ...c, reused: true });
+    }
+    const remaining = slices.filter((s) => !heads.has(s.id));
     while (remaining.length) {
       const wave = remaining.filter((s) => s.dependsOn.every((d) => heads.has(d))).slice(0, deps.config.pipeline.maxParallelSlices);
       if (!wave.length) throw new Error('slice dependency cycle');

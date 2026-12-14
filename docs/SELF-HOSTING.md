@@ -1,0 +1,73 @@
+# Self-hosting: lightsOff building lightsOff
+
+lightsOff is registered as a repo in its own factory (repo id `daneb-lightsoff`, location the GitHub
+URL, default branch `master`). Roadmap items are submitted as work items and run on the real Claude
+Code driver. Factory branches start from `master` in the factory's mirror, and PRs open as drafts.
+
+## Set-up
+
+* Protected paths for this repo: `src/safety/**`, `src/contracts/**`, `src/sandbox/**`,
+  `src/drivers/**`, `src/core/ledger.ts`, `src/core/lock.ts`, `src/core/canonical.ts`, `scripts/**`.
+  Agents can't change the code that constrains them. Fixes there are made by a human (or by Claude
+  outside the factory) and go through their own PR.
+* `permissions.push = true`, `openPr = draft`, and `pipeline.prApproval = true`. Nothing reaches
+  GitHub until the operator has read the slice diff and approved the PR.
+* Only one session restarts the factory server, and never while a run is active. A restart abandons
+  in-flight runs; resume is in progress (#13).
+
+## First results (2026-12-13/14)
+
+| Work item | Track | Outcome | PRs |
+|---|---|---|---|
+| P2 #9: hints for failed setup probes | L (over-sized) | completed, audit 80, $1.91, 2 slices | #4, #5 |
+| Supervisor: ignore quoted risk keywords | M | completed, audit 85, $0.86 | #6 |
+| Critical paths in sizing and plan approval | XS (under-sized) | completed, audit 80, $1.50 | #12 |
+| P1 #4: resume, part A (core) | XS (split by hand) | completed, audit 80, $1.57 | #13 |
+| P1 #4: resume, single item | S (under-sized) | failed: review fixes pushed it to 162/150 lines | none |
+
+The probe-hints run was the first end-to-end run on a real driver (P0 #3).
+
+## Factory faults found by running on itself
+
+Each fault was found by a real run and fixed either through the factory or directly. Direct fixes
+were in protected code, which agents may not touch.
+
+1. **Over-sizing from quoted text.** Risk keywords matched words that were only quoted or appeared
+   in error messages ("install Claude Code", "permission denied", "SSO"). A hint feature was sized L.
+   Fixed through the factory: #6.
+2. **A restart loses in-flight runs.** There was no resume. Factory fix in progress: #13 (core), with
+   part B (route and UI) to follow.
+3. **The red gate scanned passing test lines.** lightsOff's own test names contain
+   "(ESM SyntaxError)", so the gate reported "tests don't parse". Fixed directly in #3.
+4. **Pipes inside quotes.** `pnpm test 2>&1 | grep -E "a|b"` was split on the quoted `|` and
+   earned false tool-violation strikes. Fixed directly in #3.
+5. **The developer's diff budget counted the tests.** 125 test lines plus 52 implementation lines
+   failed a 150-line budget. Implementation and tests now have separate budgets. Fixed in #3.
+6. **Agents probe the shell.** They tried `cat`, `ls` and `head`, were denied, and collected strikes.
+   Stage tasks now say the shell is only for the test command. Fixed in #3.
+7. **Dependent slices opened PRs against `master`.** S2's PR repeated all of S1. PRs are now stacked
+   on their dependency's branch. Fixed in #3.
+8. **A usage limit failed the run.** "You've hit your 5-hour limit" failed runs at the first stage.
+   The queue now holds until the reset. Fixed directly in #8.
+9. **Under-sizing of core changes.** Resume (orchestrator, pipeline, server route, UI) scored 3/10,
+   so it got no architect, one slice and no plan approval. Fixed through the factory: #12. Each repo
+   can list `criticalPaths`, which add weight and always require plan approval, and the risk keywords
+   now include route, restart and resume. Once #12 is merged, set
+   `criticalPaths["daneb-lightsoff"]` (for example `src/agents/pipeline.ts`,
+   `src/agents/orchestrator.ts`, `src/server/**`).
+10. **A review loop can only fail when it grows the diff past budget.** Proposed fix: the factory
+    re-slices, or asks the operator to raise the budget for that work item. Open.
+11. **Resuming over a half-built slice.** If the abandoned run had a slice partly built, its branch
+    already exists in the mirror, and the resumed run may fail to create its worktree. Not covered by
+    #13's tests. Open.
+
+## Lessons
+
+* The factory's heuristics (sizing, gate classifiers, shell parsing) fail on the factory's own
+  source, because that source is full of the words and patterns the heuristics look for. That makes
+  self-hosting a good adversarial test.
+* Sizing errors went both ways within a few hours. Keyword sizing needs a structural signal
+  (critical paths) as well as the words in the request.
+* A human reading each slice diff before PR approval was cheap and caught nothing alarming. The
+  gates did the heavy lifting. Keep the approval step anyway: it is the last check on code that
+  edits the factory.
