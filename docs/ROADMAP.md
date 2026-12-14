@@ -66,7 +66,7 @@ Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
    run can be resumed from its Run page; it reuses the spec, design and completed slices.
 5. **The L-track design-approval and threat-model step is documented but not implemented.**
    **In progress**, built by the factory: part A, the server side (pause after the architect,
-   approve-design route, STRIDE risks required), is in #22 and #23; part B, the Run page, follows.
+   approve-design route, STRIDE risks required), is in #22 and #23; part B, the Run page's design review panel, is in #24.
 6. **Copilot driver unverified.** Run one stage for real and fix the flag mapping.
 7. **Per-stage reinstall is slow.** Every worktree runs the install command again (see 3.10).
 8. **SECURITY.md refers to a "Docker profile" that doesn't exist yet** (see 4.1).
