@@ -2,7 +2,7 @@ import { sanitizeGrants } from '../src/agents/supervisor.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
@@ -261,4 +261,38 @@ test('a red test that hangs is cut off at the test-run cap, not the stage budget
   const red = run.stages.flatMap((s) => s.gates).find((g) => g.gate === 'tests-red');
   assert.ok(red && !red.passed && /fail fast/.test(red.detail), JSON.stringify(red));
   assert.ok(Date.now() - started < 60_000, 'cut off in seconds');
+});
+
+test('a static-check error only in test files goes back to the test engineer once, instead of failing the developer', { timeout: 180_000 }, async () => {
+  const mock = new MockDriver(0);
+  const repairs: string[] = [];
+  // The test engineer leaves a "lint" error in its test file; the repair call removes it.
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      const repair = req.contract.role === 'test-engineer' && /Fix only those errors/.test(req.prompt);
+      const out = await mock.run(req);
+      if (req.contract.role === 'test-engineer') {
+        const file = join(req.cwd, 'test/slugify.test.js');
+        if (repair) { repairs.push(req.prompt); writeFileSync(file, readFileSync(file, 'utf8').replace('// LINT-BAD\n', '')); }
+        else writeFileSync(file, readFileSync(file, 'utf8') + '// LINT-BAD\n');
+      }
+      return out;
+    },
+  };
+  const { factory, repo } = setupFactory(() => {}, driver);
+  await verifiedSetup(factory, repo);
+  const draft = structuredClone(factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+  draft.repos[0].lintCommand = `node -e "const f='test/slugify.test.js',fs=require('fs');if(fs.existsSync(f)&&fs.readFileSync(f,'utf8').includes('LINT-BAD')){console.log(f+'(9,1): error TS2783: duplicate');process.exit(2)}"`;
+  factory.editDraft(draft as never);
+  assert.equal(await factory.verify(), true);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
+  assert.equal(run.status, 'completed', JSON.stringify(run.stages.map((s) => [s.role, s.status, s.gates.filter((g) => !g.passed).map((g) => g.detail)])));
+  assert.equal(repairs.length, 1);
+  assert.match(repairs[0], /test\/slugify\.test\.js/);
+  assert.deepEqual(run.stages.map((s) => s.role).slice(0, 5), ['spec-writer', 'test-engineer', 'developer', 'test-engineer', 'reviewer']);
 });
