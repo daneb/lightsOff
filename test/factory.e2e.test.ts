@@ -9,18 +9,19 @@ import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
 import { createDeps } from '../src/agents/deps.ts';
 import { Factory } from '../src/agents/orchestrator.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
+import type { Driver, DriverRequest } from '../src/drivers/types.ts';
 import { runStream } from '../src/agents/pipeline.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 
-function setupFactory(tweak: (c: FactoryConfig) => void = () => {}) {
+function setupFactory(tweak: (c: FactoryConfig) => void = () => {}, driver: Driver = new MockDriver(0)) {
   const base = mkdtempSync(join(tmpdir(), 'lightsoff-e2e-'));
   const repo = join(base, 'textkit');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
   const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home: join(base, '.factory') });
   tweak(config);
   config.drivers.default = 'manifest';
-  const factory = new Factory(createDeps(config, { mock: new MockDriver(0) }));
+  const factory = new Factory(createDeps(config, { mock: driver }));
   factory.boot();
   return { factory, repo, base };
 }
@@ -330,4 +331,76 @@ test('resumeRun is blocked by the read-only guard', { timeout: 120_000 }, async 
   factory.readOnly = true;
   await assert.rejects(async () => factory.resumeRun(old), /read-only mode/);
   assert.ok(!types(factory, old).includes('run.superseded'));
+});
+
+test('a driver usage limit holds the queue and re-runs the work after release, instead of failing it', { timeout: 120_000 }, async () => {
+  const mock = new MockDriver(0);
+  let limited = 0;
+  // Hits the subscription limit once, on the first spec-writer call, the way Claude Code reported it live.
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      if (req.contract.role === 'spec-writer' && limited++ === 0) {
+        return { ok: false, rawText: '', error: "You've hit your 5-hour limit · resets 3am (Africa/Johannesburg)", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 } };
+      }
+      return mock.run(req);
+    },
+  };
+  const { factory, repo } = setupFactory(undefined, driver);
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  const until = Date.now() + 20_000;
+  while (!factory.quotaHold && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(factory.quotaHold, 'the factory is paused');
+  const w = factory.projector.state.works[workId];
+  assert.equal(w.status, 'waiting-quota');
+  assert.equal(w.runIds.length, 1, 'nothing more is dispatched while the limit holds');
+  const first = factory.deps.ledger.stream(runStream(w.runIds[0])).map((e) => e.type);
+  assert.ok(first.includes('audit.skipped') && !first.includes('audit.report'), 'no audit spend while limited');
+  assert.equal(factory.deps.ledger.stream('factory').filter((e) => e.type === 'factory.quota.held').length, 1);
+
+  assert.equal(factory.releaseQuotaHold(), true);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+  const again = factory.projector.state.works[workId];
+  assert.equal(again.runIds.length, 2, 'the same work ran again');
+  assert.equal(factory.projector.state.runs[again.runIds[1]].status, 'completed');
+  assert.equal(again.status, 'done');
+});
+
+test('work held for a usage limit resumes from the interrupted run: the accepted spec is not written again', { timeout: 120_000 }, async () => {
+  const mock = new MockDriver(0);
+  const calls: string[] = [];
+  let limited = 0;
+  // The limit hits at the developer stage, after the spec (and the tests) were paid for.
+  const driver: Driver = {
+    name: 'mock',
+    probe: () => mock.probe(),
+    run: async (req: DriverRequest) => {
+      calls.push(req.contract.role);
+      if (req.contract.role === 'developer' && limited++ === 0) {
+        return { ok: false, rawText: '', error: "You've hit your 5-hour limit · resets 3am (Africa/Johannesburg)", usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 } };
+      }
+      return mock.run(req);
+    },
+  };
+  const { factory, repo } = setupFactory(undefined, driver);
+  await verifiedSetup(factory, repo);
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  const until = Date.now() + 30_000;
+  while (!factory.quotaHold && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(factory.quotaHold, 'the factory is paused');
+  assert.equal(factory.releaseQuotaHold(), true);
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const w = factory.projector.state.works[workId];
+  assert.equal(w.status, 'done');
+  const [first, second] = w.runIds;
+  assert.equal(calls.filter((r) => r === 'spec-writer').length, 1, `spec written once: ${calls.join(',')}`);
+  const resumed = factory.deps.ledger.stream(runStream(second)).find((e) => e.type === 'run.resumed');
+  assert.equal((resumed?.payload as { fromRunId?: string } | undefined)?.fromRunId, first);
+  const superseded = factory.deps.ledger.stream(runStream(first)).find((e) => e.type === 'run.superseded');
+  assert.equal((superseded?.payload as { byRunId?: string } | undefined)?.byRunId, second);
 });
