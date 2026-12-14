@@ -111,7 +111,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         fs: { read: ['**'], write: slice?.sourcePaths?.length ? slice.sourcePaths : repo?.sourceGlobs ?? ['src/**', 'lib/**'] },
         shell: [...testCmd, ...lintCmd], network: 'driver-only',
         budgets: budgets(config, 40),
-        gates: ['schema', 'scope', 'protected-paths', 'tests-unmodified', 'tests-green', 'diff-budget', 'secret-scan'],
+        gates: ['schema', 'scope', 'protected-paths', 'tests-unmodified', 'tests-green', ...(lintCmd.length ? (['lint'] as const) : []), 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
       };
     case 'reviewer':

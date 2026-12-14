@@ -226,7 +226,9 @@ export function detectProfile(dir: string, files: string[]): RepoProfile {
     const pm = has('bun.lock') || has('bun.lockb') ? 'bun' : has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
     if (pkg.scripts?.test && !/no test specified/.test(pkg.scripts.test)) testCommand = pm === 'bun' ? 'bun run test' : `${pm} test`;
     else if (pm === 'bun' && files.some((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f))) testCommand = 'bun test';
+    // A lint script if there is one, else a typecheck script: either way, the repo's own static check.
     if (pkg.scripts?.lint) lintCommand = `${pm} run lint`;
+    else if (pkg.scripts?.typecheck) lintCommand = `${pm} run typecheck`;
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
     if (deps.length || pkg.workspaces) {
       installCommand =

@@ -273,6 +273,13 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
           const t = await execShell(enriched.testCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: deps.config.budgets.stageTimeoutMs });
           const green = t.code === 0;
           probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: green, required: true, detail: green ? `baseline green in ${t.durationMs}ms` : `\`${enriched.testCommand}\` failed (exit ${t.code}) on a clean checkout of ${branch}. The factory needs a green baseline.`, ...(green ? {} : { output: outputTail(t.stdout + '\n' + t.stderr) }) }));
+          if (green && enriched.lintCommand) {
+            // A lint or typecheck command becomes a developer gate only if a clean checkout already passes it.
+            const l = await execShell(enriched.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: deps.config.budgets.stageTimeoutMs });
+            const clean = l.code === 0;
+            probes.push(recordProbe(deps, { id: 'baseline-lint', target: repo.id, ok: clean, required: false, detail: clean ? `\`${enriched.lintCommand}\` clean on ${branch}; enforced as a gate` : `\`${enriched.lintCommand}\` fails on a clean checkout of ${branch} (exit ${l.code}), so it isn't used as a gate. Fix the baseline to enable it.`, ...(clean ? {} : { output: outputTail(l.stdout + '\n' + l.stderr) }) }));
+            if (!clean) enriched.lintCommand = undefined;
+          }
           if (green) verifiedRepos.push(enriched);
         }
       }
