@@ -83,7 +83,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
     case 'spec-writer':
       return {
         role, version: '1.0.0', purpose: 'Write a testable specification (Gherkin ACs) for the request.',
-        inputs: ['work-request', 'repo-map'], output: 'Spec',
+        inputs: ['work-request', 'repo-map', 'repo-profile'], output: 'Spec',
         tools: { allow: ['read', 'search'], deny: ALWAYS_DENY }, fs: { read: ['**'], write: [] }, shell: [], network: 'driver-only',
         budgets: { ...budgets(config, 12), maxChangedLines: 0, maxFiles: 0 }, gates: ['schema', 'scope'], tripwires: ALL_TRIPWIRES,
       };

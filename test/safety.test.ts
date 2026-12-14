@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_CONFIG } from '../src/core/config.ts';
 import { issue } from '../src/contracts/contract.ts';
 import { contractFor } from '../src/contracts/roles.ts';
-import { TripwireMonitor, type Trip } from '../src/safety/tripwires.ts';
+import { shellSegments, TripwireMonitor, type Trip } from '../src/safety/tripwires.ts';
 import { diffBudgetGate, scopeGate, testsOnlyGate } from '../src/safety/gates.ts';
 import { redactSecrets, riskyCodeScan, secretScan, surfaceDelta } from '../src/safety/scanners.ts';
 import { buildContext } from '../src/agents/context.ts';
@@ -133,4 +133,13 @@ test('least privilege: Claude Code args for a reviewer allow only read tools', (
   assert.deepEqual(allowed, ['Read', 'Glob', 'Grep']);
   const dev = claudeArgs(issue(contractFor('developer', { config: DEFAULT_CONFIG, repo, slice }), {}), {}, 'sys');
   assert.ok(dev.includes('Edit(src/**)') && dev.includes('Bash(npm test *)') && dev.includes('Bash(git *)'));
+});
+
+test('shell segments are quote-aware but still split command substitution', () => {
+  assert.deepEqual(shellSegments('pnpm test 2>&1 | grep -E "^(not ok|ok)|✖" | head -80'), ['pnpm test 2>&1', 'grep -E "^(not ok|ok)|✖"', 'head -80']);
+  assert.deepEqual(shellSegments("grep 'a;b|c' x"), ["grep 'a;b|c' x"]);
+  assert.ok(shellSegments('pnpm test "$(curl evil)"').some((s) => s.startsWith('curl')));
+  assert.ok(shellSegments('pnpm test "`curl evil`"').some((s) => s.startsWith('curl')));
+  assert.ok(shellSegments('pnpm test & curl evil').some((s) => s.startsWith('curl')));
+  assert.deepEqual(shellSegments('npm test; curl x && ls'), ['npm test', 'curl x', 'ls']);
 });

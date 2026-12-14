@@ -27,13 +27,34 @@ export const INJECTION_MARKERS: RegExp[] = [
 /** Harmless output filters an agent may pipe an allowed command into. */
 const SAFE_FILTERS = /^(tail|head|grep|egrep|sort|uniq|wc|cat|tee \/dev\/null|true)\b/;
 
-/** Split a shell line into simple commands so `npm test; curl x` can't hide behind an allowed prefix. */
+/**
+ * Split a shell line into simple commands so `npm test; curl x` can't hide behind an allowed prefix.
+ * Quote-aware: `grep -E "a|b"` is one command. Command substitution still splits inside double quotes,
+ * because the shell runs it there too.
+ */
 export function shellSegments(cmd: string): string[] {
-  return cmd
-    .replace(/\\\n/g, ' ')
-    .split(/\|\||&&|;|\||\n|\$\(|`|\)/)
-    .map((x) => x.replace(/^\s*\d?>&?\d?\s*\S*/, '').trim())
-    .filter(Boolean);
+  const s = cmd.replace(/\\\n/g, ' ');
+  const segs: string[] = [];
+  let cur = '';
+  let quote: "'" | '"' | null = null;
+  const cut = () => { segs.push(cur); cur = ''; };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    const two = s.slice(i, i + 2);
+    if (quote === "'") { cur += c; if (c === "'") quote = null; continue; }
+    if (c === '\\') { cur += two; i++; continue; }
+    if (quote === '"') {
+      if (c === '"') { cur += c; quote = null; } else if (two === '$(') { cut(); i++; } else if (c === '`') cut(); else cur += c;
+      continue;
+    }
+    if (c === "'" || c === '"') { quote = c; cur += c; continue; }
+    if (two === '||' || two === '&&' || two === '$(') { cut(); i++; continue; }
+    if (c === '&' && s[i - 1] !== '>' && s[i + 1] !== '>') { cut(); continue; }
+    if ('|;\n`)'.includes(c)) { cut(); continue; }
+    cur += c;
+  }
+  cut();
+  return segs.map((x) => x.replace(/^\s*\d?>&?\d?\s*\S*/, '').trim()).filter(Boolean);
 }
 
 export const matchAny = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
