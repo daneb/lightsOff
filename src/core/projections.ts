@@ -40,6 +40,8 @@ export interface RunView {
   audit?: unknown;
   integration?: Record<string, unknown>;
   haltReason?: string;
+  abandonReason?: string;
+  supersededBy?: string;
   acknowledged: boolean;
   spec?: unknown;
   costUsd: number;
@@ -223,12 +225,14 @@ export class Projector {
         case 'run.halted': r.haltReason = p.reason; break;
         case 'run.failed': r.haltReason = p.error; break;
         case 'run.acknowledged': r.acknowledged = true; break;
+        case 'run.superseded': r.supersededBy = p.byRunId; break;
         case 'audit.report': r.audit = p.report; break;
         case 'run.completed':
         case 'run.abandoned':
         case 'run.cancelled':
           r.status = e.type === 'run.abandoned' ? 'failed' : e.type === 'run.cancelled' ? 'cancelled' : p.status;
           r.endedAt = e.ts;
+          if (e.type === 'run.abandoned') r.abandonReason = p.reason;
           r.pendingApproval = undefined;
           for (const st of r.stages) if (st.status === 'running') { st.status = 'failed'; st.endedAt = e.ts; }
           for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';

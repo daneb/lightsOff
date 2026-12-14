@@ -18,6 +18,7 @@ export class Factory {
   readonly projector = new Projector();
   readonly #pendingPr = new Map<string, (ok: boolean) => void>();
   readonly #runs = new Map<string, RunHandle>();
+  readonly #pendingDesign = new Map<string, (ok: boolean) => void>();
   readonly #queue: string[] = [];
   #active = 0;
   readonly maxParallelRuns: number;
@@ -118,7 +119,7 @@ export class Factory {
     resolve(ok);
   }
 
-  /** Operator cancellation of an active run: record it, abort its agents and release a pending PR approval. */
+  /** Operator cancellation of an active run: record it, abort its agents and release a pending PR or design approval. */
   cancelRun(runId: string, reason?: unknown): { ok: true; runId: string } {
     this.#guard();
     if (reason !== undefined && (typeof reason !== 'string' || reason.length > MAX_CANCEL_REASON)) throw httpError(400, `reason must be a string of at most ${MAX_CANCEL_REASON} characters`);
@@ -131,7 +132,16 @@ export class Factory {
     this.#runs.get(runId)?.cancel();
     this.#pendingPr.get(runId)?.(false);
     this.#pendingPr.delete(runId);
+    this.#pendingDesign.get(runId)?.(false);
+    this.#pendingDesign.delete(runId);
     return { ok: true, runId };
+  }
+
+  approveDesign(runId: string, ok: boolean) {
+    const resolve = this.#pendingDesign.get(runId);
+    if (!resolve) throw httpError(409, 'no pending design approval for this run');
+    this.#pendingDesign.delete(runId);
+    resolve(ok);
   }
 
   acknowledge(runId: string, note: string) {
@@ -202,6 +212,7 @@ export class Factory {
     this.#active++;
     const handle = startRun(this.deps, workId, m, {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
+      awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
     }, resume);
     this.#runs.set(handle.runId, handle);
     void handle.done.then((outcome) => {

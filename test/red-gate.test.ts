@@ -108,3 +108,9 @@ test('red: a real TypeScript syntax error is still rejected', () => {
   const run = res(1, tail('SyntaxError [ERR_INVALID_TYPESCRIPT_SYNTAX]: x  Expected a semicolon'));
   assert.equal(testsRedGate(run, GREEN, rc).passed, false);
 });
+
+test('red: a test run that times out says the new tests must fail fast', () => {
+  const g = testsRedGate(res(null, '', { timedOut: true, durationMs: 300_000 }), GREEN, rc);
+  assert.equal(g.passed, false);
+  assert.match(g.detail, /timed out after 300s: new tests must fail fast/);
+});
