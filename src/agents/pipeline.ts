@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { newId } from '../core/canonical.ts';
 import { protectedPathsFor } from '../core/config.ts';
+import { usageLimit, type UsageLimit } from './quota.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
@@ -183,9 +184,15 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
 
 // ── The run ───────────────────────────────────────────────────────────────────────
 
+export interface RunOutcome {
+  status: 'completed' | 'halted' | 'failed';
+  /** Set when the driver hit a usage limit: the work wasn't at fault and should run again after the reset. */
+  usageLimit?: UsageLimit;
+}
+
 export interface RunHandle {
   runId: string;
-  done: Promise<void>;
+  done: Promise<RunOutcome>;
 }
 
 /** What a resumed run carries over from the run it replaces (all read from the old run's ledger stream). */
@@ -220,15 +227,16 @@ export function startRun(deps: FactoryDeps, workId: string, manifest: Environmen
   const w = loadWork(deps, workId)!;
   const runId = newId('run');
   deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
-  const done = executeRun(deps, runId, workId, manifest, approvals, resume).catch((err) => {
+  const done = executeRun(deps, runId, workId, manifest, approvals, resume).catch((err): RunOutcome => {
     deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000) } });
     deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
+    return { status: 'failed' };
   });
   void w;
   return { runId, done };
 }
 
-async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom) {
+async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: { awaitPr: (runId: string) => Promise<boolean> }, resume?: ResumeFrom): Promise<RunOutcome> {
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
   const plan = w.plan!;
@@ -241,6 +249,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
 
   let status: 'completed' | 'halted' | 'failed' = 'completed';
   let haltReason: string | undefined;
+  let limit: UsageLimit | null = null;
   try {
     const branchRoot = `${manifest.permissions.branchPrefix}${workId}`;
     const files = await treeFiles(mirror, baseRef);
@@ -323,18 +332,24 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     } else {
       status = 'failed';
       haltReason = String(err instanceof Error ? err.message : err);
-      emit(ctx, 'run.failed', { error: haltReason });
+      limit = usageLimit(haltReason);
+      emit(ctx, 'run.failed', { error: haltReason, usageLimit: limit });
     }
   }
 
-  // 5. Audit, always, including failed and halted runs.
-  try {
-    await runAudit(deps, ctx.stream, runId, trace);
-  } catch (err) {
-    emit(ctx, 'audit.failed', { error: String(err) });
+  // 5. Audit, always, including failed and halted runs; but not on a usage limit, when the auditor can't run either.
+  if (limit) {
+    emit(ctx, 'audit.skipped', { reason: 'driver usage limit', resetAt: limit.resetAt });
+  } else {
+    try {
+      await runAudit(deps, ctx.stream, runId, trace);
+    } catch (err) {
+      emit(ctx, 'audit.failed', { error: String(err) });
+    }
   }
   emit(ctx, 'run.completed', { status, reason: haltReason ?? null });
-  deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: status === 'completed' ? 'done' : status, runId } });
+  deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: limit ? 'waiting-quota' : status === 'completed' ? 'done' : status, runId } });
+  return limit ? { status, usageLimit: limit } : { status };
 }
 
 async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | undefined, base: string, branch: string): Promise<string> {
