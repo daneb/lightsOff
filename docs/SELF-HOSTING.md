@@ -92,7 +92,20 @@ were in protected code, which agents may not touch.
     A and B, and in part A the retries ran the test-engineer stage out of turns. Fixed directly in
     #25 (`src/safety` is protected): every command in the line must be listed or a read-only filter.
     The part A test engineer's typecheck was a genuine denial: its contract lacked the lint command,
-    which #17 adds.
+    which #17 adds. Follow-up in #26: a listed command matches on whole words, so `npm test` no
+    longer also allows `npm testfoo`.
+18. **A documentation-only request has no clean path.** The roadmap update was first submitted
+    without a path grant. The developer's contract allows only `src/**` and `web/src/**`, so it
+    correctly refused to edit `docs/ROADMAP.md` and reported why. The run failed at tests-green, and
+    the operator's fix was to grant the file. With the grant, the run passed (#27), but the
+    red-test gate still forced the test engineer to write a test of the roadmap's wording, which
+    pins the document's state and has no lasting value. Proposed fix: a docs track for requests that
+    only change `*.md` files. It would skip the test engineer and the red/green gates, keep review,
+    security and the human PR approval, and let the developer write only the granted docs.
+19. **Sizing counted words quoted in the request.** The roadmap update scored "public API" for
+    the word "route" and "recovery / restart" for "Resume". Both appeared only as names of shipped
+    PRs. Track S was still right, but the factors were noise. This is the same class of problem as
+    the earlier quoted-error-text fix: keyword sizing needs to ignore text that names past work.
 
 ## Lessons
 
