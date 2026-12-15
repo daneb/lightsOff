@@ -64,9 +64,9 @@ Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
 
 4. ~~**No resume after a restart.**~~ **Done** (#13, #19), built by the factory itself. An abandoned
    run can be resumed from its Run page; it reuses the spec, design and completed slices.
-5. **The L-track design-approval and threat-model step is documented but not implemented.**
-   **In progress**, built by the factory: part A, the server side (pause after the architect,
-   approve-design route, STRIDE risks required), is in #22 and #23; part B, the Run page's design review panel, is in #24.
+5. ~~**The L-track design-approval and threat-model step is documented but not implemented.**~~
+   **Done** (#22, #23, #24), built by the factory itself. An L-track run pauses after the architect
+   until a human approves the design, and the design must list STRIDE risks.
 6. **Copilot driver unverified.** Run one stage for real and fix the flag mapping.
 7. **Per-stage reinstall is slow.** Every worktree runs the install command again (see 3.10).
 8. **SECURITY.md refers to a "Docker profile" that doesn't exist yet** (see 4.1).
@@ -75,7 +75,10 @@ Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
 
 9. ~~A clearer error in the UI when a driver probe fails or SSO has expired.~~ **Done** (#4, #5),
    built by the factory itself.
-10. Cost and time per run shown alongside the audit score.
+10. ~~Cost and time per run shown alongside the audit score.~~ **Done** (#10), built by the factory
+    itself.
+11. ~~**Cancel a run.** A running run can be cancelled from the API (`POST /api/runs/:id/cancel`)
+    and from the Run page (**Cancel run** button).~~ **Done** (#20, #21), built by the factory itself.
 
 ## 4. Roadmap
 
@@ -92,7 +95,7 @@ Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
    `--ignore-scripts`, in each worktree.
 3. **Pluggable scanners** when installed: gitleaks (MIT), osv-scanner (Apache-2.0), Trivy (Apache-2.0).
 4. **Signed ledger checkpoints** (Sigstore-style) to anchor the chain head outside the machine.
-5. **Resume** runs from the last completed stage.
+5. ~~**Resume** runs from the last completed stage.~~ **Done**; see P1 item 4 (#13, #19).
 
 ### Later: scale
 
