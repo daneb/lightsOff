@@ -156,6 +156,24 @@ were in protected code, which agents may not touch.
     branch, then called `gh pr create`, which fails with "none of the git remotes … point to a
     known GitHub host" and is recorded as `integration.pr ok:false`. It should skip PR creation when
     the origin isn't a GitHub remote (`githubRepo()` from #30 can tell).
+29. **A second resume loses the cost of earlier attempts.** A usage limit stopped the backlog run
+    twice. The first resume recorded `priorCostUsd: 1.31`, the second recorded `0`, so the run's cost
+    went from $1.31 to $0 in the dashboard and the audit. A resume should carry its predecessor's
+    total cost, prior cost included.
+30. **A resumed run asks for design approval again, even with the same design.** After the usage-limit
+    resume, the backlog run stopped at the design gate with a design whose hash matched the one
+    already approved. A resume could carry the approval when the design is unchanged and ask again
+    only when it differs.
+31. **A mitigation the design promised was not built, and no gate noticed.** The backlog design's
+    STRIDE table said the triage route refuses calls while the factory is read-only. The code had
+    no such check, and it passed review and security. A human found it when reading the diff before
+    PR approval, and it was fixed on the PR. The reviewer and security agents could be given the
+    design's risk table and asked to check each mitigation against the diff.
+32. **A test can pass in the factory and fail on CI.** The repo-location run added a test that only
+    passed with a GitHub login, because verify also checks `gh auth status` when PR opening is on.
+    The factory's test gate runs with the operator's HOME, which has a gh login, so it passed there.
+    CI has no login, so it failed after the PR opened. The test gate could run with an empty HOME,
+    or the gh-auth probe could be stubbed in tests.
 
 ## Lessons
 
@@ -164,6 +182,6 @@ were in protected code, which agents may not touch.
   self-hosting a good adversarial test.
 * Sizing errors went both ways within a few hours. Keyword sizing needs a structural signal
   (critical paths) as well as the words in the request.
-* A human reading each slice diff before PR approval was cheap and caught nothing alarming. The
-  gates did the heavy lifting. Keep the approval step anyway: it is the last check on code that
-  edits the factory.
+* A human reading each slice diff before PR approval is cheap. The gates do the heavy lifting, but
+  the read caught a promised mitigation that was never built (finding 31). Keep the approval step:
+  it is the last check on code that edits the factory.
