@@ -10,7 +10,8 @@ export type Role =
   | 'developer'
   | 'reviewer'
   | 'security'
-  | 'auditor';
+  | 'auditor'
+  | 'triager';
 
 /** The kinds of context an agent may be given. The context builder refuses anything else. */
 export type ArtifactKind =
@@ -27,7 +28,8 @@ export type ArtifactKind =
   | 'surface-delta'
   | 'scanner-findings'
   | 'ledger-extract'
-  | 'review-feedback';
+  | 'review-feedback'
+  | 'issue';
 
 export type GateId =
   | 'schema'

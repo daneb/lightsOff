@@ -40,6 +40,10 @@ export class MockDriver implements Driver {
         case 'supervisor':
           output = h.rubric;
           break;
+        case 'triager':
+          // The caller passes its deterministic triage as the hint; the mock echoes it.
+          output = h.triage;
+          break;
         case 'spec-writer':
           output = specFrom(String(h.request ?? ''), String(h.title ?? 'Feature'));
           break;

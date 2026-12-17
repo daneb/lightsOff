@@ -80,6 +80,13 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         tools: { allow: [], deny: ALWAYS_DENY }, fs: { read: [], write: [] }, shell: [], network: 'driver-only',
         budgets: noWrite, gates: ['schema'], tripwires: ['canary-leak', 'tool-violation', 'injection-marker', 'budget-exceeded'],
       };
+    case 'triager':
+      return {
+        role, version: '1.0.0', purpose: 'Classify one tracker issue by type, priority and likely size.',
+        inputs: ['issue', 'repo-profile'], output: 'TriageAssessment',
+        tools: { allow: [], deny: ALWAYS_DENY }, fs: { read: [], write: [] }, shell: [], network: 'driver-only',
+        budgets: noWrite, gates: ['schema'], tripwires: ['canary-leak', 'tool-violation', 'injection-marker', 'budget-exceeded'],
+      };
     case 'spec-writer':
       return {
         role, version: '1.0.0', purpose: 'Write a testable specification (Gherkin ACs) for the request.',

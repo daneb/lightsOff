@@ -76,6 +76,15 @@ export const ComplexityAssessment = z.object({
 });
 export type ComplexityAssessment = z.infer<typeof ComplexityAssessment>;
 
+/** The Triager's reading of one tracker issue, written back as labels (type:, priority:, size:). */
+export const TriageAssessment = z.object({
+  type: z.enum(['bug', 'feature', 'chore', 'question']),
+  priority: z.enum(['P0', 'P1', 'P2', 'P3']).describe('P0: broken or unsafe now; P1: important, soon; P2: normal; P3: nice to have'),
+  size: z.enum(['XS', 'S', 'M', 'L', 'XL']).describe('the factory track the work would likely need'),
+  rationale: z.string().describe('one or two sentences a maintainer can check'),
+});
+export type TriageAssessment = z.infer<typeof TriageAssessment>;
+
 export const AcceptanceCriterion = z.object({
   id: z.string(),
   scenario: z.string(),
@@ -192,6 +201,7 @@ export const OUTPUT_SCHEMAS = {
   EnvironmentManifest,
   ScopeAssessment,
   ComplexityAssessment,
+  TriageAssessment,
   Spec,
   Design,
   TestReport,
