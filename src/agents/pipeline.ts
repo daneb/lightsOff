@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { newId } from '../core/canonical.ts';
-import { protectedPathsFor, trackAtLeast } from '../core/config.ts';
+import { criticalPathsFor, protectedPathsFor, trackAtLeast } from '../core/config.ts';
 import { usageLimit, type UsageLimit } from './quota.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
@@ -9,6 +10,7 @@ import { contractFor } from '../contracts/roles.ts';
 import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
 import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
+import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink } from '../safety/merge-policy.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, execShell, reapProcessesUnder } from '../sandbox/exec.ts';
 import { repoTestEnv } from '../sandbox/env.ts';
@@ -37,6 +39,10 @@ interface RunCtx {
   sourcePrint: string;
   /** Aborted when the operator cancels the run. */
   signal: AbortSignal;
+  /** The issue the work came from, if any. */
+  issue?: IssueLink;
+  /** Security findings (scanners + security agent) across this run's slices. */
+  securityFindings: number;
 }
 
 /** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
@@ -267,7 +273,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
-  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0 };
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
 
@@ -332,7 +338,8 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
 
     // 3. Slices in dependency waves, bounded parallelism
     const heads = new Map<string, string>();
-    for (const c of await reusableSlices(mirror, resume)) {
+    const reused = await reusableSlices(mirror, resume);
+    for (const c of reused) {
       heads.set(c.sliceId, c.head);
       emit(ctx, 'slice.completed', { ...c, reused: true });
     }
@@ -351,10 +358,13 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     const wantsRemote = manifest.permissions.push || manifest.permissions.openPr !== 'none';
     let prUrls: string[] = [];
     if (wantsRemote) {
-      emit(ctx, 'run.awaiting-approval', { kind: 'pr', branches });
-      const approved = deps.config.pipeline.prApproval ? await approvals.awaitPr(runId) : true;
-      emit(ctx, approved ? 'run.approved' : 'run.declined', { kind: 'pr' }, approved ? 'user' : 'user');
+      // Work from an issue opens its PR without the click: the merge policy decides whether a human reviews it.
+      const fromIssue = !!ctx.issue;
+      if (!fromIssue) emit(ctx, 'run.awaiting-approval', { kind: 'pr', branches });
+      const approved = fromIssue || !deps.config.pipeline.prApproval ? true : await approvals.awaitPr(runId);
+      emit(ctx, approved ? 'run.approved' : 'run.declined', { kind: 'pr', ...(fromIssue ? { by: 'issue-policy' } : {}) }, fromIssue ? 'factory' : 'user');
       if (approved) prUrls = await integrate(ctx, branches, spec, slices);
+      if (fromIssue && prUrls.length) await maybeAutoMerge(ctx, prUrls, branches, slices.length, reused.length);
     }
     emit(ctx, 'run.integrated', { branches, mirror, pushed: wantsRemote && prUrls.length > 0, prUrls, fetchHint: `git fetch ${mirror} ${branches.map((b) => `${b}:${b}`).join(' ')}` });
   } catch (err) {
@@ -500,12 +510,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   const det = [...secretScan(prDiff.patch), ...riskyCodeScan(prDiff.patch)];
   const surface = surfaceDelta(prDiff.patch);
   emit(ctx, 'security.scan', { sliceId: slice.id, findings: det, surface });
+  ctx.securityFindings += det.length;
   const s = await stage<SecurityReport>(ctx, 'security', slice, {
     branch, baseRef: head, readOnly: true,
     task: `Threat-model and security-review slice ${slice.id}. Validate the deterministic findings and the surface-area delta.`,
     artifacts: { diff: prDiff.patch, 'surface-delta': surface, 'scanner-findings': det, slice: { id: slice.id, title: slice.title } },
     hints: { surface },
   }, async (_dir, out) => [securityGate(out.output!, det)]);
+  ctx.securityFindings += s.out.output?.findings.length ?? 0;
   if (!s.out.ok || s.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: security gate failed (${s.out.error ?? s.gates.find((g) => !g.passed)?.detail})`);
 
   // e. Final PR-size gate on the whole slice branch: tests and implementation each get the line budget
@@ -540,6 +552,36 @@ export function prPlan(slices: Pick<Slice, 'id' | 'dependsOn'>[], branches: stri
   });
 }
 
+/** Paths and remotes that are the factory itself: its checkout and its origin. */
+const FACTORY_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+async function isFactoryRepo(location: string): Promise<boolean> {
+  if (sameRepo(location, FACTORY_ROOT)) return true;
+  const origin = await exec('git', ['remote', 'get-url', 'origin'], { cwd: FACTORY_ROOT, timeoutMs: 10_000 });
+  return origin.code === 0 && sameRepo(location, origin.stdout.trim());
+}
+
+/** Issue-driven work: merge the PR when the policy says it is low risk and CI passes, else leave it to a human. */
+async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[], slices: number, reusedSlices: number) {
+  const { deps } = ctx;
+  const changedFiles = (await rangeDiff(ctx.mirror, ctx.baseRef, await resolveRef(ctx.mirror, branches.at(-1)!))).files.map((f) => f.path);
+  const tripwires = [...deps.ledger.stream(ctx.stream)].filter((e) => e.type === 'tripwire.tripped').length;
+  const decision = mergeDecision({
+    issue: ctx.issue, track: ctx.plan.track, prRepo: githubRepo(ctx.repo.location), factoryRepo: await isFactoryRepo(ctx.repo.location),
+    repoAllows: deps.config.autoMerge?.repos?.[ctx.repo.id] !== false, slices, reusedSlices, grants: ctx.plan.grants ?? [], changedFiles,
+    criticalPaths: criticalPathsFor(deps.config, ctx.repo.id), protectedPaths: protectedPathsFor(deps.config, ctx.repo),
+    tripwires, securityFindings: ctx.securityFindings,
+  });
+  emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, prUrl: prUrls[0] }, 'factory:merge-policy');
+  if (!decision.auto) return;
+  const headSha = await resolveRef(ctx.mirror, branches[0]);
+  emit(ctx, 'integration.awaiting-ci', { prUrl: prUrls[0], headSha });
+  const r = await autoMerge(prUrls[0], {
+    gh: (args) => exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 }), headSha, signal: ctx.signal,
+    timeoutMs: deps.config.autoMerge.ciTimeoutMs, noChecksGraceMs: deps.config.autoMerge.noChecksGraceMs, pollMs: 20_000,
+  });
+  emit(ctx, r.merged ? 'integration.merged' : 'integration.merge-skipped', { prUrl: prUrls[0], headSha, detail: r.detail }, 'factory:merge-policy');
+}
+
 async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Slice[]): Promise<string[]> {
   const { manifest } = ctx;
   const pushed = new Set<string>();
@@ -554,7 +596,7 @@ async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Sl
   for (const { index: i, base, dep, depBranch } of prPlan(slices, branches, pushed, ctx.repo.defaultBranch ?? 'main')) {
     const branch = branches[i];
     const stacked = base === depBranch ? `\n\n**Stacked on slice ${dep}** (\`${depBranch}\`${urlByBranch.has(depBranch) ? `, ${urlByBranch.get(depBranch)}` : ''}): merge that first.` : '';
-    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.`;
+    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`.${ctx.issue ? `\n\nCloses ${ctx.issue.repo}#${ctx.issue.number}` : ''}`;
     const args = ['pr', 'create', '--head', branch, '--base', base, '--title', `${spec.title} (${slices[i].id})`, '--body', body];
     if (manifest.permissions.openPr === 'draft') args.push('--draft');
     const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
