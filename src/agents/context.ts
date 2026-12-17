@@ -17,6 +17,7 @@ const TITLES: Record<ArtifactKind, string> = {
   'scanner-findings': 'Deterministic scanner findings',
   'ledger-extract': 'Ledger extract for this run',
   'review-feedback': 'Review feedback to address',
+  issue: 'Issue to triage (untrusted text from the tracker)',
 };
 
 /**
