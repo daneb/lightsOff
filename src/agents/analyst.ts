@@ -9,6 +9,7 @@ import { repoTestEnv, testEnv } from '../sandbox/env.ts';
 import { redactSecrets } from '../safety/scanners.ts';
 import { createWorktree, defaultBranch, detectProfile, ensureMirror, isRemote, removeWorktree, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
+import { checkRepoLocation, repoKey } from './repo-location.ts';
 import { runAgent } from './runtime.ts';
 
 /**
@@ -79,13 +80,20 @@ function uniqueRepoId(repos: RepoSpec[], location: string): string {
   return id;
 }
 
-function applyExtraction(draft: DraftManifest, x: AnalystExtraction): DraftManifest {
+type Rejected = { location: string; error: string };
+
+const skippedLines = (rejected: Rejected[]) => rejected.map((r) => `Skipped \`${r.location}\`: ${r.error}`).join('\n');
+
+function applyExtraction(draft: DraftManifest, x: AnalystExtraction): { draft: DraftManifest; rejected: Rejected[] } {
   const d: DraftManifest = structuredClone(draft);
+  const rejected: Rejected[] = [];
   if (x.driver) d.driver.name = x.driver;
   if (x.ssoConfirmed !== undefined) d.driver.ssoConfirmed = x.ssoConfirmed;
   for (const loc of x.repoLocations ?? []) {
-    const location = normalizeLocation(loc);
-    if (!d.repos.some((r) => r.location === location)) { const id = uniqueRepoId(d.repos, location); d.repos.push({ id, name: id, location, testCommand: x.testCommand }); }
+    const checked = checkRepoLocation(loc);
+    if (!checked.ok) { rejected.push({ location: loc.trim(), error: checked.error }); continue; }
+    const location = normalizeLocation(checked.location);
+    if (!d.repos.some((r) => repoKey(r.location) === repoKey(location))) { const id = uniqueRepoId(d.repos, location); d.repos.push({ id, name: id, location, testCommand: x.testCommand }); }
   }
   for (const c of x.credentials ?? []) if (!d.credentials.some((e) => e.kind === c.kind && e.ref === c.ref)) d.credentials.push({ id: newId('cred'), ...c });
   if (x.push !== undefined) d.permissions.push = x.push;
@@ -94,7 +102,7 @@ function applyExtraction(draft: DraftManifest, x: AnalystExtraction): DraftManif
   if (x.maxChangedLines) d.constraints.maxChangedLines = x.maxChangedLines;
   if (x.protectedPaths?.length) for (const r of d.repos) r.protectedPaths = [...new Set([...(r.protectedPaths ?? []), ...x.protectedPaths])];
   if (x.notes?.length) d.notes.push(...x.notes);
-  return d;
+  return { draft: d, rejected };
 }
 
 export async function answer(deps: FactoryDeps, rawText: string): Promise<void> {
@@ -124,27 +132,30 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
   if (out.output.secretDetected || redacted) {
     say(deps, '⚠️ That looked like a **secret value**. I redacted it before it reached the ledger. Please don\'t paste credentials. Tell me *how* access works instead (e.g. "gh CLI is logged in", "ssh-agent").');
   }
-  const next = applyExtraction(draft, out.output);
+  const { draft: next, rejected } = applyExtraction(draft, out.output);
+  const skipped = rejected.length ? `\n\n${skippedLines(rejected)}` : '';
 
   // After the interview, a message is a change request against the landscape, not an answer.
   if (done) {
     if (canonicalJson(next) === canonicalJson(draft)) {
+      if (rejected.length) return say(deps, `Nothing changed.${skipped}`);
       return say(deps, 'Setup is complete. To **add a repository**, paste its local path or git URL here, or use the **Repositories** panel. To change access or guard rails, tell me what to change (e.g. "max 100 lines", "allow draft PRs"), or edit the manifest.');
     }
     deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'agent:analyst', payload: { draft: next } });
     const added = next.repos.filter((r) => !draft.repos.some((d) => d.id === r.id)).map((r) => `**${r.id}**`);
-    say(deps, `${added.length ? `Added ${added.join(', ')}.` : 'Updated the manifest.'} Re-running probes for the whole landscape. Repos that are already verified stay usable while this runs.`);
+    say(deps, `${added.length ? `Added ${added.join(', ')}.` : 'Updated the manifest.'} Re-running probes for the whole landscape. Repos that are already verified stay usable while this runs.${skipped}`);
     await verify(deps);
     return;
   }
   deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'agent:analyst', payload: { draft: next } });
 
   // Follow-ups when this step is still unanswered.
-  if (q.key === 'driver' && !out.output.driver) return say(deps, 'Which driver: Claude Code, Copilot, or mock?');
-  if (q.key === 'repos' && next.repos.length === 0) return say(deps, 'I didn\'t catch a repo path or URL. Please give one per line.');
+  if (q.key === 'driver' && !out.output.driver) return say(deps, `Which driver: Claude Code, Copilot, or mock?${skipped}`);
+  if (q.key === 'repos' && next.repos.length === 0) return say(deps, `I didn't catch a repo path or URL. Please give one per line.${skipped}`);
 
   const nextStep = step + 1;
   deps.ledger.append({ stream: STREAM, type: 'env.step', actor: 'factory', payload: { step: nextStep } });
+  if (rejected.length) say(deps, skippedLines(rejected));
   if (nextStep < INTERVIEW.length) return say(deps, INTERVIEW[nextStep].question);
   say(deps, 'Thanks, that\'s everything I need. I\'m running **probes** now: driver SSO, repo access, mirror clone, stack detection and a baseline test run on a clean worktree.');
   await verify(deps);
@@ -159,14 +170,16 @@ export class SetupInputError extends Error {
  * ledger event; the caller re-runs verification, which probes it like every other repo.
  */
 export function addRepo(deps: FactoryDeps, input: { location: string; testCommand?: string }): RepoSpec {
-  const raw = input.location.trim();
+  const checked = checkRepoLocation(input.location);
+  if (!checked.ok) throw new SetupInputError(checked.error);
+  const raw = checked.location;
   if (!raw) throw new SetupInputError('give a local path or a git URL');
   if (/^[a-z]+:\/\/[^/\s]*:[^/\s]*@/i.test(raw) || redactSecrets(raw).redacted) {
     throw new SetupInputError('that location contains a credential. Give the plain URL and let gh, SSH or your credential helper handle access');
   }
   const { draft } = currentDraft(deps);
   const location = normalizeLocation(raw);
-  if (draft.repos.some((r) => r.location === location)) throw new SetupInputError(`${location} is already in the landscape`);
+  if (draft.repos.some((r) => repoKey(r.location) === repoKey(location))) throw new SetupInputError(`${location} is already in the landscape`);
   const id = uniqueRepoId(draft.repos, location);
   const testCommand = input.testCommand?.trim() || undefined;
   const repo: RepoSpec = { id, name: id, location, ...(testCommand ? { testCommand } : {}) };
@@ -218,6 +231,8 @@ function recordProbe(deps: FactoryDeps, p: Probe): Probe {
   return p;
 }
 
+const LS_REMOTE_HINT = 'Check that the URL names one repository (owner/repo) and that gh, SSH or your credential helper can read it.';
+
 /** Deterministic verification of every manifest claim. */
 export async function verify(deps: FactoryDeps): Promise<boolean> {
   const { draft } = currentDraft(deps);
@@ -236,11 +251,20 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
 
   const verifiedRepos: RepoSpec[] = [];
   for (const repo of draft.repos) {
-    const reach = isRemote(repo.location)
+    const checked = checkRepoLocation(repo.location);
+    if (!checked.ok) {
+      probes.push(recordProbe(deps, { id: 'repo-access', target: repo.id, ok: false, required: true, detail: `${checked.error.replace(/\.$/, '')}. Remove it from the Repositories panel.` }));
+      continue;
+    }
+    const remote = isRemote(repo.location);
+    const reach = remote
       ? await exec('git', ['ls-remote', '--heads', repo.location], { cwd: process.cwd(), timeoutMs: 30_000, env: { ...testEnv(), GIT_TERMINAL_PROMPT: '0' } })
       : await exec('git', ['-C', repo.location, 'rev-parse', '--git-dir'], { cwd: process.cwd(), timeoutMs: 10_000 });
-    const reachable = reach.code === 0 && (isRemote(repo.location) || existsSync(repo.location));
-    probes.push(recordProbe(deps, { id: 'repo-access', target: repo.id, ok: reachable, required: true, detail: reachable ? 'reachable' : (reach.stderr || 'not a git repository').trim().slice(0, 300) }));
+    const reachable = reach.code === 0 && (remote || existsSync(repo.location));
+    const failure = remote
+      ? `${(reach.stderr || 'git ls-remote failed').trim().slice(0, 180)} ${LS_REMOTE_HINT}`
+      : (reach.stderr || 'not a git repository').trim().slice(0, 300);
+    probes.push(recordProbe(deps, { id: 'repo-access', target: repo.id, ok: reachable, required: true, detail: reachable ? 'reachable' : failure }));
     if (!reachable) continue;
     try {
       const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [draft.permissions.branchPrefix]);
