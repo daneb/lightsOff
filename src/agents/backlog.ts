@@ -3,8 +3,14 @@
  * Issue text is untrusted data: it never ends up in gh arguments.
  */
 import { githubRepo } from '../safety/merge-policy.ts';
-import { TriageAssessment } from '../contracts/schemas.ts';
+import { TriageAssessment, type RepoSpec } from '../contracts/schemas.ts';
+import { INJECTION_MARKERS } from '../safety/tripwires.ts';
+import { contractFor } from '../contracts/roles.ts';
+import { newId } from '../core/canonical.ts';
+import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import type { Gh } from './issues.ts';
+import type { FactoryDeps } from './deps.ts';
+import { runAgent } from './runtime.ts';
 import { complexityScore } from './supervisor.ts';
 
 type Type = TriageAssessment['type'];
@@ -118,18 +124,91 @@ async function runGh(gh: Gh, args: string[]): Promise<string> {
 export async function applyTriageLabels(
   gh: Gh, slug: string, issue: { number: number; labels: string[] }, a: Pick<TriageAssessment, 'type' | 'priority' | 'size'>,
 ): Promise<string[]> {
-  const labels = missingLabels(issue.labels, a);
+  return addLabels(gh, slug, issue.number, missingLabels(issue.labels, a));
+}
+
+async function addLabels(gh: Gh, slug: string, number: number, labels: string[]): Promise<string[]> {
   if (labels.length === 0) return [];
-  const listed = await runGh(gh, ['label', 'list', '--repo', slug, '--json', 'name', '--limit', '200']);
-  let repoLabels: Set<string>;
-  try {
-    repoLabels = new Set((JSON.parse(listed) as { name: string }[]).map((l) => l.name));
-  } catch {
-    throw new BacklogError(502, 'gh returned invalid JSON');
-  }
+  const repoLabels = new Set((await ghJson<{ name: string }[]>(gh, ['label', 'list', '--repo', slug, '--json', 'name', '--limit', '200'])).map((l) => l.name));
   for (const name of labels.filter((l) => !repoLabels.has(l))) {
     await runGh(gh, ['label', 'create', name, '--repo', slug]);
   }
-  await runGh(gh, ['issue', 'edit', String(issue.number), '--repo', slug, '--add-label', labels.join(',')]);
+  await runGh(gh, ['issue', 'edit', String(number), '--repo', slug, '--add-label', labels.join(',')]);
   return labels;
+}
+
+async function ghJson<T>(gh: Gh, args: string[]): Promise<T> {
+  const out = await runGh(gh, args);
+  try {
+    return JSON.parse(out) as T;
+  } catch {
+    throw new BacklogError(502, 'gh returned invalid JSON');
+  }
+}
+
+export interface TriageResult {
+  number: number; status: 'labelled' | 'needs-human-triage' | 'skipped' | 'error';
+  source?: 'agent' | 'heuristic'; labelsAdded: string[]; error?: string;
+}
+
+const HUMAN_LABEL = 'needs-human-triage';
+const running = new Set<string>();
+
+/** Requested batch size: non-numeric → 10, otherwise clamped to 1..25. */
+export function clampLimit(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+  return Number.isFinite(n) ? Math.min(25, Math.max(1, Math.trunc(n))) : 10;
+}
+
+/** Triage the oldest untriaged open issues of a repo: injection-marked ones go to a human, the rest to the Triager. */
+export async function triageBacklog(
+  deps: FactoryDeps, gh: Gh, repos: RepoSpec[] | undefined, repoId: string, opts: { limit?: unknown } = {},
+): Promise<{ repoId: string; results: TriageResult[] }> {
+  const { repo, slug } = resolveGithubRepo(repos, repoId);
+  if (running.has(repo.id)) throw new BacklogError(409, `a triage is already running for ${repo.id}`);
+  running.add(repo.id);
+  try {
+    const items = await listBacklog(gh, repos, repoId);
+    const candidates = items
+      .filter((i) => !i.triaged && !i.labels.includes(HUMAN_LABEL))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .slice(0, clampLimit(opts?.limit));
+    const results: TriageResult[] = [];
+    for (const item of candidates) {
+      try {
+        results.push(await triageOne(deps, gh, repo, slug, item));
+      } catch (err) {
+        results.push({ number: item.number, status: 'error', labelsAdded: [], error: String((err as Error)?.message ?? err) });
+      }
+    }
+    return { repoId: repo.id, results };
+  } finally {
+    running.delete(repo.id);
+  }
+}
+
+const hasInjection = (text: string) => INJECTION_MARKERS.some((re) => re.test(text));
+
+async function triageOne(deps: FactoryDeps, gh: Gh, repo: RepoSpec, slug: string, item: BacklogItem): Promise<TriageResult> {
+  const raw = await ghJson<{ title?: unknown; body?: unknown }>(gh, ['api', `repos/${slug}/issues/${item.number}`]);
+  const issue = { number: item.number, title: String(raw.title ?? ''), body: String(raw.body ?? '') };
+  if (hasInjection(issue.title) || hasInjection(issue.body)) {
+    const labelsAdded = await addLabels(gh, slug, item.number, [HUMAN_LABEL]);
+    return { number: item.number, status: 'needs-human-triage', labelsAdded };
+  }
+  const heuristic = deterministicTriage(issue);
+  const stream = `backlog:${repo.id}`;
+  const outcome = await runAgent<TriageAssessment>(deps, {
+    contract: contractFor('triager', { config: deps.config }),
+    stream, stageId: newId('tr'), trace: { traceId: newTraceId(), spanId: newSpanId() },
+    task: 'Classify this issue by type, priority and likely size.',
+    artifacts: { issue, 'repo-profile': { id: repo.id, location: repo.location, defaultBranch: repo.defaultBranch } },
+    hints: { triage: heuristic }, issuedFor: {},
+  });
+  const parsed = outcome.ok ? TriageAssessment.safeParse(outcome.output) : undefined;
+  const source = parsed?.success ? 'agent' : 'heuristic';
+  const assessment = parsed?.success ? parsed.data : heuristic;
+  const labelsAdded = await applyTriageLabels(gh, slug, item, assessment);
+  deps.ledger.append({ stream, type: 'backlog.triaged', actor: 'agent:triager', payload: { repoId: repo.id, number: item.number, assessment, source, labelsAdded } });
+  return { number: item.number, status: 'labelled', source, labelsAdded };
 }
