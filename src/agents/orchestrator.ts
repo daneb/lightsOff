@@ -1,4 +1,5 @@
-import { Projector } from '../core/projections.ts';
+import { assessRun, type Assessment } from '../core/assessment.ts';
+import { Projector, type RunView } from '../core/projections.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
@@ -30,9 +31,12 @@ export class Factory {
   #holdTimer: ReturnType<typeof setTimeout> | undefined;
   readOnly = false;
 
-  constructor(deps: FactoryDeps, opts: { maxParallelRuns?: number } = {}) {
+  readonly #assess: (run: RunView) => Assessment;
+
+  constructor(deps: FactoryDeps, opts: { maxParallelRuns?: number; assess?: (run: RunView) => Assessment } = {}) {
     this.deps = deps;
     this.maxParallelRuns = opts.maxParallelRuns ?? 2;
+    this.#assess = opts.assess ?? assessRun;
   }
 
   boot(): { chainOk: boolean } {
@@ -216,13 +220,47 @@ export class Factory {
       awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
     }, resume);
     this.#runs.set(handle.runId, handle);
-    void handle.done.then((outcome) => {
+    void handle.done.finally(() => this.#autoAssess(handle.runId)).then((outcome) => {
       this.#runs.delete(handle.runId);
       this.#active--;
       if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
       this.#pump();
     });
     return handle;
+  }
+
+  /** An ended run can be assessed once, unless it was abandoned on boot. */
+  #assessable(run?: RunView): boolean {
+    return !!run && ['completed', 'halted', 'failed', 'cancelled'].includes(run.status) && !run.abandonReason && !run.assessment;
+  }
+
+  /** Record a self-assessment of a launched run when it ends; never lets a failure reach the run or the queue. */
+  #autoAssess(runId: string) {
+    try {
+      const run = this.projector.state.runs[runId];
+      if (!run || !this.#assessable(run)) return;
+      let assessment: Assessment;
+      try {
+        assessment = this.#assess(run);
+      } catch (err) {
+        this.deps.ledger.append({ stream: runStream(runId), type: 'run.assessment.failed', actor: 'factory', payload: { runId, error: err instanceof Error ? err.message : String(err) } });
+        return;
+      }
+      this.deps.ledger.append({ stream: runStream(runId), type: 'run.assessed', actor: 'factory', payload: { ...assessment } });
+    } catch {
+      // Assessment is reporting only: a failed append must not affect the run.
+    }
+  }
+
+  /** Assess an ended run on demand; 404 for an unknown run, 409 when it is active, abandoned or already assessed. */
+  assessRun(runId: string): Assessment {
+    this.#guard();
+    const run = this.projector.state.runs[runId];
+    if (!run) throw httpError(404, `unknown run ${runId}`);
+    if (!this.#assessable(run)) throw httpError(409, `run ${runId} can't be assessed (status: ${run.status}${run.abandonReason ? ', abandoned' : ''}${run.assessment ? ', already assessed' : ''})`);
+    const assessment = this.#assess(run);
+    this.deps.ledger.append({ stream: runStream(runId), type: 'run.assessed', actor: 'factory', payload: { ...assessment } });
+    return assessment;
   }
 
   /** Start a new run for a run abandoned by a factory restart, reusing its spec, slices and still-valid slice heads. */
