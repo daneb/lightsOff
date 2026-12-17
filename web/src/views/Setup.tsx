@@ -76,7 +76,7 @@ function Repositories({ s }: { s: any }) {
       })}
       <div className="form" style={{ marginTop: 12 }}>
         <label>Add a repository
-          <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="/Users/you/code/project  or  git@github.com:org/repo.git" onKeyDown={(e) => { if (e.key === 'Enter' && location.trim()) void add(); }} />
+          <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="/Users/you/code/project  or  https://github.com/org/repo" onKeyDown={(e) => { if (e.key === 'Enter' && location.trim()) void add(); }} />
         </label>
         <label>Test command (optional, detected if empty)
           <input value={testCommand} onChange={(e) => setTestCommand(e.target.value)} placeholder="npm test" />
