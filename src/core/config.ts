@@ -31,6 +31,11 @@ export interface FactoryConfig {
   protectedPaths: string[];
   /** Per-repo globs whose changes raise sizing and always need plan approval. Not enforced at runtime. */
   criticalPaths: Record<string, string[]>;
+  /**
+   * Issue-driven work whose change is low risk merges itself once CI passes (src/safety/merge-policy.ts).
+   * `repos[repoId] = false` turns that off for a repo. The factory's own repo never auto-merges.
+   */
+  autoMerge: { repos: Record<string, boolean>; ciTimeoutMs: number; noChecksGraceMs: number };
   telemetry: { otlpEndpoint?: string; serviceName: string };
   sandbox: { mode: 'worktree' | 'docker'; dockerImage?: string };
 }
@@ -60,6 +65,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     '.factory-decoy/**',
   ],
   criticalPaths: {},
+  autoMerge: { repos: {}, ciTimeoutMs: 30 * 60_000, noChecksGraceMs: 3 * 60_000 },
   telemetry: { serviceName: 'lightsoff' },
   sandbox: { mode: 'worktree' },
 };

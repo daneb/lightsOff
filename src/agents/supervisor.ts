@@ -5,6 +5,7 @@ import { criticalPathsFor, trackAtLeast, type Track } from '../core/config.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { ComplexityAssessment, EnvironmentManifest, RepoSpec, ScopeAssessment, Spec } from '../contracts/schemas.ts';
+import type { IssueLink } from '../safety/merge-policy.ts';
 import { redactSecrets } from '../safety/scanners.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { treeFiles } from '../sandbox/workspace.ts';
@@ -242,6 +243,8 @@ export interface WorkState {
   complexity?: ComplexityAssessment;
   plan?: PlanProposal;
   grants: string[];
+  /** The issue this work came from, read by the factory at submission. */
+  issue?: IssueLink;
   status: 'scoping' | 'drafting-spec' | 'needs-info' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
   runIds: string[];
 }
@@ -251,7 +254,7 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   for (const ev of deps.ledger.stream(workStream(id))) {
     const p = ev.payload as Record<string, any>;
     switch (ev.type) {
-      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [] }; break;
+      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}) }; break;
       case 'work.request.amended': if (w) w.request = p.request; break;
       case 'work.spec.drafted': if (w) { w.spec = p.spec; w.status = 'needs-info'; } break;
       case 'work.spec.accepted': if (w) w.specAccepted = true; break;
@@ -267,10 +270,10 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   return w;
 }
 
-export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[] }): string {
+export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink }): string {
   const id = newId('wk');
   const { text, redacted } = redactSecrets(input.request);
-  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted } });
+  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}) } });
   deps.ledger.append({ stream: workStream(id), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
   return id;
 }

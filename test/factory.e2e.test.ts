@@ -497,3 +497,26 @@ test('a static-check error only in test files goes back to the test engineer onc
   assert.match(repairs[0], /test\/slugify\.test\.js/);
   assert.deepEqual(run.stages.map((s) => s.role).slice(0, 5), ['spec-writer', 'test-engineer', 'developer', 'test-engineer', 'reviewer']);
 });
+
+test('work from an issue opens its PR without the approval click, and only a PR can be auto-merged', { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const m = factory.manifest()!;
+  factory.manifest = () => ({ ...m, permissions: { ...m.permissions, push: true } });
+  const issue = { repo: 'acme/textkit', number: 12, url: 'https://github.com/acme/textkit/issues/12', authorAssociation: 'MEMBER', injection: [] };
+  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request', issue });
+  await new Promise((r) => setTimeout(r, 200));
+  await factory.idle();
+
+  const work = factory.projector.state.works[workId];
+  const runId = work.runIds[0];
+  assert.equal(factory.projector.state.runs[runId].status, 'completed');
+  const evs = factory.deps.ledger.stream(runStream(runId));
+  assert.ok(!evs.some((e) => e.type === 'run.awaiting-approval'), 'issue work must not wait for the PR click');
+  const approved = evs.find((e) => e.type === 'run.approved')!;
+  assert.deepEqual([approved.actor, (approved.payload as { by?: string }).by], ['factory', 'issue-policy']);
+  // The branch was pushed (the demo repo is a local path, so no GitHub PR can open) and nothing was merged.
+  assert.ok(evs.some((e) => e.type === 'integration.push' && (e.payload as { ok: boolean }).ok));
+  assert.ok(!evs.some((e) => /^integration\.(merge-decision|merged)$/.test(e.type)));
+  assert.match(execFileSync('git', ['-C', repo, 'branch', '--list', `factory/${workId}/s1`], { encoding: 'utf8' }), /s1/);
+});
