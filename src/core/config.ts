@@ -36,6 +36,8 @@ export interface FactoryConfig {
    * `repos[repoId] = false` turns that off for a repo. The factory's own repo never auto-merges.
    */
   autoMerge: { repos: Record<string, boolean>; ciTimeoutMs: number; noChecksGraceMs: number };
+  /** Follow-ups from runs that reach integration are filed as GitHub issues; `fileFollowUps[repoId] = false` opts a repo out. */
+  issues: { fileFollowUps: Record<string, boolean> };
   telemetry: { otlpEndpoint?: string; serviceName: string };
   sandbox: { mode: 'worktree' | 'docker'; dockerImage?: string };
 }
@@ -66,6 +68,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
   ],
   criticalPaths: {},
   autoMerge: { repos: {}, ciTimeoutMs: 30 * 60_000, noChecksGraceMs: 3 * 60_000 },
+  issues: { fileFollowUps: {} },
   telemetry: { serviceName: 'lightsoff' },
   sandbox: { mode: 'worktree' },
 };
