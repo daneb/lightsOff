@@ -12,11 +12,25 @@ import { PLAYBOOKS } from '../contracts/playbooks.ts';
 import { readJson, Router, sendJson, serveStatic } from './http.ts';
 import { acquireLock, FactoryLockedError } from '../core/lock.ts';
 import { listBacklog, triageBacklog } from '../agents/backlog.ts';
+import { readIssue, type Gh, type IssueRequest } from '../agents/issues.ts';
+import { githubRepo } from '../safety/merge-policy.ts';
 import { exec } from '../sandbox/exec.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export function buildApp(factory: Factory, config: FactoryConfig) {
+const ghAtRoot: Gh = async (args) => {
+  const r = await exec('gh', args, { cwd: ROOT, timeoutMs: 30_000 });
+  return { code: r.code ?? -1, stdout: r.stdout, stderr: r.stderr };
+};
+
+export interface AppOptions {
+  readIssue?: (gh: Gh, repo: string, ref: string) => Promise<IssueRequest>;
+  gh?: Gh;
+}
+
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptions = {}) {
   const token = randomToken(24);
   const sse = new Set<ServerResponse>();
   const { ledger, blobs } = factory.deps;
@@ -80,6 +94,16 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
   r.on('POST', '/api/setup/verify', () => { background('verification', () => factory.verify(), setupTell); return { ok: true }; });
 
   r.on('POST', '/api/work', async (_q, _s, _p, b) => ({ id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request', grants: Array.isArray(b.grants) ? b.grants.map(String) : [] }) }));
+  r.on('POST', '/api/work/from-issue', async (_q, _s, _p, b) => {
+    const repo = factory.manifest()?.repos.find((x) => x.id === b.repoId);
+    if (!repo) throw httpError(404, `unknown repo ${String(b.repoId)}`);
+    const ownerName = githubRepo(repo.location);
+    if (!ownerName) throw httpError(400, `repo ${repo.id} is not a GitHub remote`);
+    const ref = typeof b.issue === 'string' ? b.issue.trim() : '';
+    if (!ref) throw httpError(400, '`issue` is required');
+    const { title, request, issue } = await (opts.readIssue ?? readIssue)(opts.gh ?? ghAtRoot, ownerName, ref);
+    return { id: await factory.submitWork({ title, request, repoId: repo.id, mode: 'spec', issue }) };
+  });
   r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { background('reply', () => factory.reply(p.id, String(b.text ?? '')), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { background('spec draft', () => factory.draftSpec(p.id), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { background('accept spec', () => factory.acceptSpec(p.id), workTell(p.id)); return { ok: true }; });

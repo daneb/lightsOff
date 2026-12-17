@@ -5,7 +5,7 @@
 import { githubRepo, type IssueLink } from '../safety/merge-policy.ts';
 import { INJECTION_MARKERS } from '../safety/tripwires.ts';
 
-export type GhResult = { code: number; stdout: string; stderr: string };
+export type GhResult = { code: number | null; stdout: string; stderr: string };
 export type Gh = (args: string[]) => GhResult | Promise<GhResult>;
 export interface IssueRequest { title: string; request: string; issue: IssueLink }
 
@@ -88,6 +88,44 @@ export async function readIssue(gh: Gh, repo: string, ref: string): Promise<Issu
     repo, number, url: String(issue.html_url ?? ''), authorAssociation: String(issue.author_association ?? ''), injection,
   };
   return { title, request, issue: link };
+}
+
+export interface MergeDecisionSummary { auto: boolean; reasons: string[] }
+
+/** The issue comment for a PR, built only from factory data (never issue content). */
+export function issueCommentText(prUrl: string, decision: MergeDecisionSummary): string {
+  if (decision.auto) return `${prUrl}\n\nThe factory will merge it when CI passes.`;
+  return `${prUrl}\n\nIt needs a human review because:\n${decision.reasons.map((r) => `- ${r}`).join('\n')}`;
+}
+
+/** Post `text` as a comment on the issue; gh arguments are separate argv elements. Never throws. */
+export async function commentOnIssue(gh: Gh, issue: IssueLink, text: string): Promise<{ ok: boolean; detail: string }> {
+  try {
+    const res = await gh(['issue', 'comment', String(issue.number), '--repo', issue.repo, '--body', text]);
+    if (res.code !== 0) return { ok: false, detail: `gh exited ${res.code}: ${res.stderr.trim()}`.slice(0, 300) };
+    return { ok: true, detail: res.stdout.trim().slice(0, 300) };
+  } catch (err) {
+    return { ok: false, detail: String((err as Error)?.message ?? err).slice(0, 300) };
+  }
+}
+
+export interface CommentOnceInput {
+  gh: Gh;
+  issue: IssueLink | undefined;
+  prUrl: string | undefined;
+  decision: MergeDecisionSummary;
+  events: Iterable<{ type: string; payload: unknown }>;
+  emit: (type: string, payload: { prUrl: string; ok: boolean; detail: string }) => void;
+}
+
+/** Comment once per prUrl: skip when there is no issue or PR, or a work.issue.commented already exists for it. */
+export async function commentOnIssueOnce({ gh, issue, prUrl, decision, events, emit }: CommentOnceInput): Promise<void> {
+  if (!issue || !prUrl) return;
+  for (const e of events) {
+    if (e.type === 'work.issue.commented' && (e.payload as { prUrl?: string })?.prUrl === prUrl) return;
+  }
+  const r = await commentOnIssue(gh, issue, issueCommentText(prUrl, decision));
+  emit('work.issue.commented', { prUrl, ok: r.ok, detail: r.detail });
 }
 
 /** Enforce the character cap and end with one line saying what was cut, if anything. */
