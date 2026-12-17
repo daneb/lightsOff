@@ -11,6 +11,7 @@ import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
 import { readJson, Router, sendJson, serveStatic } from './http.ts';
 import { acquireLock, FactoryLockedError } from '../core/lock.ts';
+import { listBacklog, triageBacklog } from '../agents/backlog.ts';
 import { readIssue, type Gh, type IssueRequest } from '../agents/issues.ts';
 import { githubRepo } from '../safety/merge-policy.ts';
 import { exec } from '../sandbox/exec.ts';
@@ -69,6 +70,12 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
   });
   r.on('GET', '/api/ledger/verify', () => ledger.verifyChain());
   r.on('GET', '/api/blobs/:hash', (_req, _res, p) => ({ hash: p.hash, content: blobs.get(p.hash) }));
+  const gh = async (args: string[]) => {
+    const res = await exec('gh', args, { cwd: process.cwd(), timeoutMs: 30_000 });
+    return { ...res, code: res.code ?? -1 };
+  };
+  r.on('GET', '/api/backlog/:repoId', (_q, _s, p) => listBacklog(gh, factory.manifest()?.repos, p.repoId));
+  r.on('POST', '/api/backlog/:repoId/triage', (_q, _s, p, b) => triageBacklog(factory.deps, gh, factory.manifest()?.repos, p.repoId, { limit: b?.limit, readOnly: factory.readOnly }));
   r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
 
   r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });
