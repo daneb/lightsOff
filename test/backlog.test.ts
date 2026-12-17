@@ -272,6 +272,13 @@ test('AC2.3: an issue is read with gh api and given to the triager with its text
   assert.deepEqual([events('contract.issued').length, events('agent.output').length], [1, 1]);
 });
 
+test('a read-only factory refuses triage with a 409 and makes no gh or agent calls', T, async () => {
+  const { gh, calls } = triageGh(untriaged(1));
+  const { deps, runs, events } = triageDeps();
+  const err = await rejection(triageRun(deps, gh, 'app', { readOnly: true }));
+  assert.deepEqual([err.status, calls, runs.length, events('backlog.triaged').length], [409, [], 0, 0]);
+});
+
 test('AC2.4: a second triage of the same repo while one runs is a 409 with no gh or agent calls', T, async () => {
   let release = () => {};
   const first = triageGh(untriaged(1), { gate: new Promise<void>((r) => { release = r; }) });

@@ -61,7 +61,7 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
     return { ...res, code: res.code ?? -1 };
   };
   r.on('GET', '/api/backlog/:repoId', (_q, _s, p) => listBacklog(gh, factory.manifest()?.repos, p.repoId));
-  r.on('POST', '/api/backlog/:repoId/triage', (_q, _s, p, b) => triageBacklog(factory.deps, gh, factory.manifest()?.repos, p.repoId, { limit: b?.limit }));
+  r.on('POST', '/api/backlog/:repoId/triage', (_q, _s, p, b) => triageBacklog(factory.deps, gh, factory.manifest()?.repos, p.repoId, { limit: b?.limit, readOnly: factory.readOnly }));
   r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
 
   r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });

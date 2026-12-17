@@ -162,8 +162,10 @@ export function clampLimit(raw: unknown): number {
 
 /** Triage the oldest untriaged open issues of a repo: injection-marked ones go to a human, the rest to the Triager. */
 export async function triageBacklog(
-  deps: FactoryDeps, gh: Gh, repos: RepoSpec[] | undefined, repoId: string, opts: { limit?: unknown } = {},
+  deps: FactoryDeps, gh: Gh, repos: RepoSpec[] | undefined, repoId: string, opts: { limit?: unknown; readOnly?: boolean } = {},
 ): Promise<{ repoId: string; results: TriageResult[] }> {
+  // A read-only factory (ledger integrity failure) must not write labels to GitHub or events to the ledger.
+  if (opts.readOnly) throw new BacklogError(409, 'factory is in read-only mode: ledger integrity failure');
   const { repo, slug } = resolveGithubRepo(repos, repoId);
   if (running.has(repo.id)) throw new BacklogError(409, `a triage is already running for ${repo.id}`);
   running.add(repo.id);
