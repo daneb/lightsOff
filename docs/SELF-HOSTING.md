@@ -107,6 +107,56 @@ were in protected code, which agents may not touch.
     PRs. Track S was still right, but the factors were noise. This is the same class of problem as
     the earlier quoted-error-text fix: keyword sizing needs to ignore text that names past work.
 
+20. **An over-budget test stage gets no second chance.** The issue-intake part A test engineer
+    wrote 203 lines against a 150-line budget, after the architect put 16 acceptance criteria in one
+    slice. The feedback-loop run's S2 tests came to 173 lines, and the split-proposal run's to 162.
+    Each run failed outright, after $1.40 to $2.50 of earlier stages. Proposed fix: one trim retry
+    with the gate's numbers as feedback, as review loops have. The architect should also size slices
+    by test effort, not just implementation lines. Workaround until then: ask for table-driven tests
+    and name the slicing in the request.
+21. **A review fix can still push a slice over budget** (finding 10, seen again). The second part A
+    run's developer passed every gate. Then the reviewer's three valid blocking findings (a PR
+    number read as an issue, a missing error type, a lost error reason) took it to 156/150 lines.
+    Splitting part A into A1 (one module, #34) and A2 got it through.
+22. **The safety scanners misfire on the factory's own code.**
+    - The CWE-89 rule flagged any template literal followed by "from". It failed A1's third run on
+      `… from non-collaborators were left out`, and the repo-location run on "Remove it from the
+      Repositories panel". Fixed directly in #31, which matches SQL statement shapes instead.
+    - The injection-marker tripwire fires when a test engineer writes an injection phrase as a test
+      fixture, or reads src/safety/tripwires.ts, where the markers are defined. Workaround: tests
+      build such phrases at runtime from fragments, the same rule as for secrets.
+23. **Reading a background task's output trips a scope breach.** Claude Code agents sometimes run
+    `pnpm test` in the background, then read its output file in the harness's own task directory
+    (`/private/tmp/claude-501/<slug>/<session>/tasks/*.output`). That path is outside the
+    workspace, so the tripwire records a high scope-breach, though the stage still passes. Seen in
+    run_3fabcac1f9e74ff6 (test engineer) and run_24fee5615fc544ea (developer). Fix options, both in
+    protected paths: have the driver disallow background commands for agents, or let the tripwire
+    allow reads of the driver's own task-output directory for the current stage.
+24. **A failed run can't be resumed, even when only a false positive failed it.** Only runs
+    abandoned by a restart resume. The repo-location run ($2.79), with every slice green apart from
+    the CWE-89 scan, had to start over. So did A1's third run ($1.11), which the security agent
+    itself called a false positive. Proposed fix: let a run that failed in its last gate be resumed
+    after a factory change, reusing its spec, design and passed stages.
+25. **Sizing still reads too much into the request's words** (finding 19, wider).
+    - Paths the request only mentions count as touched: an example `o/r.git`, a protected
+      `src/sandbox` named in "stays as it is", and files listed as "must stay unchanged".
+    - Negation counts as risk: "no new dependencies" scores "new dependency".
+    - "schema" in prose counts as a data migration.
+    The work-splitting request scored 10/10 XL partly from these words, so the feature meant to
+    split XL work was itself rejected as XL and had to be split by hand. The backlog request
+    scored "data migration / schema" and "recovery / restart" from label and re-triage wording.
+26. **The audit's metrics disagree with the gates.** In the ports-ms run, the audit reported 251
+    changed lines against 150, but the PR gate checked implementation (119) and tests (132)
+    separately. And the security gate counted 2 findings while metrics.securityFindings said 0.
+    The auditor itself flagged the first. The metrics should count what the gates count.
+27. **Mixed-language repos get the wrong install.** In ports-ms (Node and Rust, testCommand
+    `cargo test`), setup still ran `npm install` because package.json has devDependencies. The
+    install command should follow the test command's toolchain, or be set in the repo spec.
+28. **PRs are attempted for repos with a local-path origin.** The integrator pushed the ports-ms
+    branch, then called `gh pr create`, which fails with "none of the git remotes … point to a
+    known GitHub host" and is recorded as `integration.pr ok:false`. It should skip PR creation when
+    the origin isn't a GitHub remote (`githubRepo()` from #30 can tell).
+
 ## Lessons
 
 * The factory's heuristics (sizing, gate classifiers, shell parsing) fail on the factory's own
