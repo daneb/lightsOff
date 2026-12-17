@@ -16,6 +16,7 @@ import { exec, execShell, reapProcessesUnder } from '../sandbox/exec.ts';
 import { repoTestEnv } from '../sandbox/env.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
+import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent, type AgentOutcome } from './runtime.ts';
 import { loadWork, specToMarkdown, workStream, type PlanProposal } from './supervisor.ts';
@@ -43,6 +44,8 @@ interface RunCtx {
   issue?: IssueLink;
   /** Security findings (scanners + security agent) across this run's slices. */
   securityFindings: number;
+  /** Successful agent outputs per slice, for filing follow-ups after integration. */
+  outputs: AgentOutput[];
 }
 
 /** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
@@ -95,6 +98,7 @@ async function stage<T>(
       protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
     });
     await checkSource(ctx, stageId, role);
+    if (out.ok && out.output && slice) ctx.outputs.push({ role, slice: slice.id, output: out.output });
 
     const diff = await workingDiff(dir);
     out.monitor.checkDiff(diff);
@@ -273,7 +277,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
-  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0 };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0, outputs: [] };
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
 
@@ -367,6 +371,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       if (fromIssue && prUrls.length) await maybeAutoMerge(ctx, prUrls, branches, slices.length, reused.length);
     }
     emit(ctx, 'run.integrated', { branches, mirror, pushed: wantsRemote && prUrls.length > 0, prUrls, fetchHint: `git fetch ${mirror} ${branches.map((b) => `${b}:${b}`).join(' ')}` });
+    await fileRunFollowUps(ctx, prUrls[0]);
   } catch (err) {
     if (err instanceof Halt) {
       status = 'halted';
@@ -580,6 +585,16 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
     timeoutMs: deps.config.autoMerge.ciTimeoutMs, noChecksGraceMs: deps.config.autoMerge.noChecksGraceMs, pollMs: 20_000,
   });
   emit(ctx, r.merged ? 'integration.merged' : 'integration.merge-skipped', { prUrl: prUrls[0], headSha, detail: r.detail }, 'factory:merge-policy');
+}
+
+/** After integration: file the run's follow-ups as GitHub issues, unless the repo opted out or isn't on GitHub. */
+async function fileRunFollowUps(ctx: RunCtx, prUrl?: string) {
+  const repo = githubRepo(ctx.repo.location);
+  if (!repo || ctx.deps.config.issues?.fileFollowUps?.[ctx.repo.id] === false) return;
+  await fileFollowUps({
+    gh: (args) => exec('gh', args, { cwd: ctx.mirror, timeoutMs: 30_000 }), repo, runId: ctx.runId, prUrl,
+    followUps: collectFollowUps(ctx.outputs), emit: (type, payload) => emit(ctx, type, { ...payload }),
+  });
 }
 
 async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Slice[]): Promise<string[]> {
