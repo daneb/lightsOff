@@ -1,4 +1,5 @@
 import type { LedgerEvent } from './ledger.ts';
+import type { Assessment } from './assessment.ts';
 
 /** Read models folded from the ledger. Rebuildable at any time; never the source of truth. */
 export interface StageView {
@@ -51,6 +52,12 @@ export interface RunView {
   changedLines: number;
   /** Set while the run is paused for a human decision; cleared on approve/decline/end. */
   pendingApproval?: { kind: 'design' | 'pr'; design?: unknown };
+  /** Run id this run resumed from (`run.resumed`). */
+  resumedFrom?: string;
+  /** Folded from `run.assessed`. */
+  assessment?: Assessment;
+  /** Folded from `run.assessment.failed`. */
+  assessmentError?: string;
 }
 
 /** Only the latest passed developer stage per slice counts, so review-loop reruns are not double-counted. */
@@ -241,6 +248,9 @@ export class Projector {
         case 'run.acknowledged': r.acknowledged = true; break;
         case 'run.superseded': r.supersededBy = p.byRunId; break;
         case 'audit.report': r.audit = p.report; break;
+        case 'run.resumed': r.resumedFrom = p.fromRunId; break;
+        case 'run.assessed': r.assessment = p as Assessment; r.assessmentError = undefined; break;
+        case 'run.assessment.failed': r.assessmentError = p.error; break;
         case 'run.completed':
         case 'run.abandoned':
         case 'run.cancelled':
