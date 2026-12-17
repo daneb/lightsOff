@@ -80,6 +80,7 @@ export interface WorkView {
   scope?: unknown;
   complexity?: unknown;
   plan?: unknown;
+  split?: { items: unknown[] };
   spec?: unknown;
   specAccepted: boolean;
   runIds: string[];
@@ -158,6 +159,8 @@ export class Projector {
         case 'work.spec.accepted': w.specAccepted = true; break;
         case 'work.plan.proposed': w.plan = p.plan; w.status = p.plan.needsApproval ? 'awaiting-approval' : 'queued'; break;
         case 'work.plan.approved': w.status = 'queued'; break;
+        case 'work.split.needed': w.status = 'splitting'; break;
+        case 'work.split.proposed': w.split = { items: p.items }; w.status = 'split-proposed'; break;
         case 'work.rejected': w.status = 'rejected'; break;
         case 'work.dispatched': w.runIds.push(p.runId); w.status = 'running'; break;
         case 'work.finished': w.status = p.status; break;
