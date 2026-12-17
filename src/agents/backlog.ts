@@ -5,6 +5,7 @@
 import { githubRepo } from '../safety/merge-policy.ts';
 import { TriageAssessment } from '../contracts/schemas.ts';
 import type { Gh } from './issues.ts';
+import { complexityScore } from './supervisor.ts';
 
 type Type = TriageAssessment['type'];
 type Priority = TriageAssessment['priority'];
@@ -85,4 +86,50 @@ export async function listBacklog(gh: Gh, repos: { id: string; location: string 
     throw new BacklogError(502, 'gh returned invalid JSON');
   }
   return raw.map(toItem).sort(compareItems);
+}
+
+const BUG_WORDS = /\b(bug|error|crash|broken|fails|regression)\b/i;
+
+/** The no-agent triage: bug keywords as whole words (else feature), P2, size from complexityScore(). */
+export function deterministicTriage(issue: { title: string; body: string }): TriageAssessment {
+  const text = `${issue.title}\n\n${issue.body}`;
+  const complexity = complexityScore(text, undefined, { files: [] });
+  const type = BUG_WORDS.test(text) ? 'bug' : 'feature';
+  return { type, priority: 'P2', size: complexity.track, rationale: `Deterministic: ${type} by keywords; ${complexity.rationale}` };
+}
+
+/** Labels for the categories (type, priority, size) the issue doesn't have yet. */
+export function missingLabels(existing: string[], a: Pick<TriageAssessment, 'type' | 'priority' | 'size'>): string[] {
+  const has = parseLabels(existing);
+  const out: string[] = [];
+  if (!has.type) out.push(`type:${a.type}`);
+  if (!has.priority) out.push(`priority:${a.priority}`);
+  if (!has.size) out.push(`size:${a.size}`);
+  return out;
+}
+
+async function runGh(gh: Gh, args: string[]): Promise<string> {
+  const res = await gh(args);
+  if (res.code !== 0) throw new BacklogError(502, `gh failed: ${(res.stderr || res.stdout).trim().slice(0, MAX_ERROR)}`);
+  return res.stdout;
+}
+
+/** Adds only the missing category labels, creating absent repo labels first (never --force, never removes). */
+export async function applyTriageLabels(
+  gh: Gh, slug: string, issue: { number: number; labels: string[] }, a: Pick<TriageAssessment, 'type' | 'priority' | 'size'>,
+): Promise<string[]> {
+  const labels = missingLabels(issue.labels, a);
+  if (labels.length === 0) return [];
+  const listed = await runGh(gh, ['label', 'list', '--repo', slug, '--json', 'name', '--limit', '200']);
+  let repoLabels: Set<string>;
+  try {
+    repoLabels = new Set((JSON.parse(listed) as { name: string }[]).map((l) => l.name));
+  } catch {
+    throw new BacklogError(502, 'gh returned invalid JSON');
+  }
+  for (const name of labels.filter((l) => !repoLabels.has(l))) {
+    await runGh(gh, ['label', 'create', name, '--repo', slug]);
+  }
+  await runGh(gh, ['issue', 'edit', String(issue.number), '--repo', slug, '--add-label', labels.join(',')]);
+  return labels;
 }
