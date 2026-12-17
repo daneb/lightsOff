@@ -48,7 +48,9 @@ const RISKY_PATTERNS: Array<{ re: RegExp; severity: SecurityFinding['severity'];
   { re: /pickle\.loads|yaml\.load\((?![^)]*SafeLoader)|unserialize\(/, severity: 'high', cwe: 'CWE-502', message: 'Unsafe deserialization', remediation: 'Use safe loaders / schema-validated JSON.' },
   { re: /\b(createHash\(['"](md5|sha1)['"]\)|hashlib\.(md5|sha1)\()/, severity: 'medium', cwe: 'CWE-327', message: 'Weak hash algorithm', remediation: 'Use SHA-256+ (or a password KDF for passwords).' },
   { re: /Math\.random\(\).*(token|secret|password|id|nonce)/i, severity: 'medium', cwe: 'CWE-338', message: 'Non-cryptographic randomness for security value', remediation: 'Use crypto.randomBytes / randomUUID.' },
-  { re: /(SELECT|INSERT|UPDATE|DELETE)\s.+['"]\s*\+\s*\w+|\$\{[^}]+\}.*\b(FROM|WHERE)\b/i, severity: 'high', cwe: 'CWE-89', message: 'Possible SQL built by string concatenation', remediation: 'Use parameterized queries.' },
+  // A SQL statement shape (select…from, insert into, update…set, delete from, or a where-comparison) with a
+  // concatenated or interpolated value after it. English prose that merely contains "from" isn't SQL.
+  { re: /\b(select\b[^;]*?\bfrom|insert\s+into|update\s+[\w."`[\]]+\s+set|delete\s+from)\b[^;]*?(['"`]\s*\+\s*\w|\$\{)|\bwhere\s+[\w."`[\]]+\s*(=|<>|!=|<=|>=|<|>|\blike\b|\bin\b)\s*['"(]?\s*(\$\{|['"`]\s*\+)/i, severity: 'high', cwe: 'CWE-89', message: 'Possible SQL built by string concatenation', remediation: 'Use parameterized queries.' },
   { re: /rejectUnauthorized\s*:\s*false|verify\s*=\s*False|InsecureSkipVerify\s*:\s*true/, severity: 'high', cwe: 'CWE-295', message: 'TLS verification disabled', remediation: 'Keep certificate verification enabled.' },
   { re: /['"]http:\/\/(?!localhost|127\.0\.0\.1)/, severity: 'low', cwe: 'CWE-319', message: 'Plain-HTTP URL', remediation: 'Use HTTPS.' },
 ];
