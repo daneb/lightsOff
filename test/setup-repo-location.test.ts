@@ -37,7 +37,9 @@ function setup() {
 
 function withRepos(factory: Factory, ...locations: string[]) {
   const repos = locations.map((location, i) => ({ id: `r${i}`, name: `r${i}`, location }));
-  factory.editDraft({ ...emptyDraft(factory.deps), repos });
+  const draft = emptyDraft(factory.deps);
+  // Local only: with PR opening on, verify also requires `gh auth status`, which CI runners don't have.
+  factory.editDraft({ ...draft, repos, permissions: { ...draft.permissions, push: false, openPr: 'none' } });
 }
 
 /** Rewrites github.com to a closed local port so a stray git run fails fast without network. */
