@@ -11,7 +11,7 @@ import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
 import { readJson, Router, sendJson, serveStatic } from './http.ts';
 import { acquireLock, FactoryLockedError } from '../core/lock.ts';
-import { listBacklog } from '../agents/backlog.ts';
+import { listBacklog, triageBacklog } from '../agents/backlog.ts';
 import { exec } from '../sandbox/exec.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -61,6 +61,7 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
     return { ...res, code: res.code ?? -1 };
   };
   r.on('GET', '/api/backlog/:repoId', (_q, _s, p) => listBacklog(gh, factory.manifest()?.repos, p.repoId));
+  r.on('POST', '/api/backlog/:repoId/triage', (_q, _s, p, b) => triageBacklog(factory.deps, gh, factory.manifest()?.repos, p.repoId, { limit: b?.limit, readOnly: factory.readOnly }));
   r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
 
   r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });
