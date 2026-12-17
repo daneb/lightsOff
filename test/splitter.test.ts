@@ -93,6 +93,7 @@ for (const [name, slices, reason] of REJECTIONS) {
     assert.match(rejection(f, id), reason);
     assert.equal(types(f, id).includes('work.split.proposed'), false);
     assert.equal(loadWork(f.deps, id)!.status, 'rejected');
+    assert.match(f.projector.state.works[id].messages.at(-1)!.text, /couldn't propose a split: .*Please split it/);
   });
 }
 test('AC9: an architect failure is rejected with the split message plus the failure reason', T, async () => {

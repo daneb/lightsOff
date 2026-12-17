@@ -79,7 +79,11 @@ const splitMessage = (items: SplitItem[]) => {
 /** Ask the architect to split an XL work request into 2–6 smaller items; records a proposal or a rejection. */
 export async function proposeSplit(deps: FactoryDeps, workId: string, manifest: EnvironmentManifest): Promise<void> {
   const stream = workStream(workId);
-  const reject = (detail: string) => deps.ledger.append({ stream, type: 'work.rejected', actor: 'agent:supervisor', payload: { reason: `${SPLIT_REJECTION}: ${detail}` } });
+  const reject = (detail: string) => {
+    deps.ledger.append({ stream, type: 'work.rejected', actor: 'agent:supervisor', payload: { reason: `${SPLIT_REJECTION}: ${detail}` } });
+    // The operator reads the conversation, not the ledger: say why, as the XL rejection always did.
+    deps.ledger.append({ stream, type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `I couldn't propose a split: ${detail}. Please split it into independent work items.` } });
+  };
   const w = loadWork(deps, workId);
   if (!w) throw new Error(`unknown work ${workId}`);
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
