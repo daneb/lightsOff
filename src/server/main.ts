@@ -11,6 +11,8 @@ import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
 import { readJson, Router, sendJson, serveStatic } from './http.ts';
 import { acquireLock, FactoryLockedError } from '../core/lock.ts';
+import { listBacklog } from '../agents/backlog.ts';
+import { exec } from '../sandbox/exec.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -54,6 +56,11 @@ export function buildApp(factory: Factory, config: FactoryConfig) {
   });
   r.on('GET', '/api/ledger/verify', () => ledger.verifyChain());
   r.on('GET', '/api/blobs/:hash', (_req, _res, p) => ({ hash: p.hash, content: blobs.get(p.hash) }));
+  const gh = async (args: string[]) => {
+    const res = await exec('gh', args, { cwd: process.cwd(), timeoutMs: 30_000 });
+    return { ...res, code: res.code ?? -1 };
+  };
+  r.on('GET', '/api/backlog/:repoId', (_q, _s, p) => listBacklog(gh, factory.manifest()?.repos, p.repoId));
   r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
 
   r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });
