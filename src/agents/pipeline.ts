@@ -67,7 +67,19 @@ async function checkSource(ctx: RunCtx, stageId: string, role: string) {
   }
 }
 
-/** One stage = one fresh worktree = one agent = one contract. */
+/** How far over the line budget a stage may be and still get a trim turn. */
+const TRIM_LIMIT = 1.5;
+
+const trimTask = (lines: number, budget: number, testCommand?: string) =>
+  `Your change is ${lines} changed lines (added plus removed) against a budget of ${budget}, so it is over by ${lines - budget}. ` +
+  `Reduce it to at most ${budget} lines. Keep every acceptance criterion covered and don't change what any test checks: ` +
+  `remove duplication, merge similar cases into table-driven ones, drop comments and blank lines. Don't add files.` +
+  (testCommand ? ` Run \`${testCommand}\` once more to confirm the same result as before.` : '');
+
+const sumUsage = (a: AgentOutcome['usage'], b: AgentOutcome['usage']): AgentOutcome['usage'] =>
+  ({ inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, costUsd: a.costUsd + b.costUsd, turns: a.turns + b.turns });
+
+/** One stage = one fresh worktree = one agent = one contract (plus at most one trim turn under it). */
 async function stage<T>(
   ctx: RunCtx,
   role: Role,
@@ -98,15 +110,44 @@ async function stage<T>(
       protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
     });
     await checkSource(ctx, stageId, role);
-    if (out.ok && out.output && slice) ctx.outputs.push({ role, slice: slice.id, output: out.output });
 
-    const diff = await workingDiff(dir);
-    out.monitor.checkDiff(diff);
-    if (out.monitor.halted) throw new Halt(`tripwire: ${out.trips.map((t) => t.id).join(', ')}`);
-    if (contract.fs.write.length === 0 && diff.files.length) {
-      gates.push(gateEvent(ctx, stageId, role, { gate: 'scope', passed: false, detail: `read-only agent changed ${diff.files.length} file(s)` }));
+    // Checks every gate against the worktree as it stands; run again after a trim turn.
+    const check = async (o: AgentOutcome<T>) => {
+      const d = await workingDiff(dir);
+      o.monitor.checkDiff(d);
+      if (o.monitor.halted) throw new Halt(`tripwire: ${o.trips.map((t) => t.id).join(', ')}`);
+      const gs: GateResult[] = [];
+      if (contract.fs.write.length === 0 && d.files.length) {
+        gs.push(gateEvent(ctx, stageId, role, { gate: 'scope', passed: false, detail: `read-only agent changed ${d.files.length} file(s)` }));
+      }
+      if (o.ok && after) for (const g of await after(dir, o, stageId)) gs.push(gateEvent(ctx, stageId, role, g));
+      return { diff: d, gates: gs };
+    };
+    let diff: Awaited<ReturnType<typeof workingDiff>>;
+    ({ diff, gates } = await check(out));
+
+    // An agent can't measure its own diff, so a stage a little over the line budget gets one turn to trim it.
+    const { maxChangedLines: budget, maxFiles } = ctx.plan.budgets;
+    const failing = gates.filter((g) => !g.passed && !opts.deferrable?.(g));
+    // The gate's own count, which for a review fix includes the stage's earlier commits.
+    const counted = Math.max(diff.changedLines, ...failing.map((g) => Number(/(\d+)\/\d+ lines/.exec(g.detail)?.[1] ?? 0)));
+    if (out.ok && !opts.readOnly && failing.length && failing.every((g) => g.gate === 'diff-budget')
+      && counted <= budget * TRIM_LIMIT && diff.files.length <= maxFiles) {
+      const before = { lines: counted, files: diff.files.length };
+      const first = out;
+      out = await runAgent<T>(deps, {
+        contract, stream: ctx.stream, stageId, trace: ctx.trace, task: trimTask(counted, budget, ctx.repo.testCommand), cwd: dir,
+        artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints, trim: true }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
+        protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
+      });
+      out.usage = sumUsage(first.usage, out.usage);
+      out.durationMs += first.durationMs;
+      await checkSource(ctx, stageId, role);
+      ({ diff, gates } = await check(out));
+      const trimmed = out.ok && gates.every((g) => g.passed || !!opts.deferrable?.(g));
+      emit(ctx, 'stage.trimmed', { stageId, role, before, after: { lines: diff.changedLines, files: diff.files.length }, passed: trimmed });
     }
-    if (out.ok && after) for (const g of await after(dir, out, stageId)) gates.push(gateEvent(ctx, stageId, role, g));
+    if (out.ok && out.output && slice) ctx.outputs.push({ role, slice: slice.id, output: out.output });
     // A deferrable failure (one a later stage repairs) still lets the stage commit; the caller handles it.
     const passed = out.ok && gates.every((g) => g.passed || !!opts.deferrable?.(g));
     if (passed && !opts.readOnly && diff.files.length) {
