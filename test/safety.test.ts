@@ -182,3 +182,23 @@ test('shell segments are quote-aware but still split command substitution', () =
   assert.ok(shellSegments('pnpm test & curl evil').some((s) => s.startsWith('curl')));
   assert.deepEqual(shellSegments('npm test; curl x && ls'), ['npm test', 'curl x', 'ls']);
 });
+
+test('the SQL concatenation rule flags query shapes, not prose that says "from"', () => {
+  const sql = (line: string) => riskyCodeScan(`+++ b/src/x.ts\n@@ -0,0 +1,1 @@\n+${line}`).some((f) => f.cwe === 'CWE-89');
+  for (const line of [
+    'db.query("SELECT * FROM users WHERE id = " + id);',
+    'db.query(`SELECT * FROM users WHERE id = ${id}`);',
+    'const q = `select name from users where id = ${id}`;',
+    "db.run(\"INSERT INTO t VALUES ('\" + v + \"')\");",
+    "db.run(`UPDATE users SET name = '${n}' WHERE id = 1`);",
+    "db.run(`DELETE FROM t WHERE x = '${x}'`);",
+    '    WHERE id = ${id}', // the second line of a multi-line query
+  ]) assert.ok(sql(line), `should flag: ${line}`);
+  for (const line of [
+    "detail: `${checked.error} Remove it from the Repositories panel.`,", // failed run_7d6dae3c7bdb4e1b
+    'say(`Copied ${n} files from ${src}`);',
+    'label: "Select a file" + suffix,',
+    'log(`Deleted ${n} rows from the cache`);',
+    'db.query("SELECT * FROM users WHERE id = ?", [id]);',
+  ]) assert.ok(!sql(line), `should not flag: ${line}`);
+});
