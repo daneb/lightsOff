@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as backlog from '../src/agents/backlog.ts';
 import { BacklogError, listBacklog } from '../src/agents/backlog.ts';
+import { complexityScore } from '../src/agents/supervisor.ts';
 
 const T = { timeout: 10_000 };
 const REPOS = [
@@ -110,4 +112,71 @@ test('AC1.6: a failing gh list is a 502 carrying at most 300 chars of its error'
   assert.ok(!err.message.includes(stderr), 'full gh error must be trimmed');
   assert.ok(err.message.includes(stderr.slice(0, 300)) || err.message.includes(stderr.slice(-300)), err.message);
   assert.ok(err.message.length <= 400, `message too long: ${err.message.length}`);
+});
+
+// S2: deterministic triage and non-overwriting label write-back.
+const triage = (issue: { title: string; body: string }) => (backlog as any).deterministicTriage(issue);
+const applyLabels = (gh: unknown, slug: string, issue: { number: number; labels: string[] }, a: object) =>
+  (backlog as any).applyTriageLabels(gh, slug, issue, a);
+
+function labelGh(repoLabels: string[]) {
+  const calls: string[][] = [];
+  const gh = async (args: string[]): Promise<Res> => {
+    calls.push(args);
+    const out = args[0] === 'label' && args[1] === 'list' ? JSON.stringify(repoLabels.map((name) => ({ name }))) : '';
+    return { code: 0, stdout: out, stderr: '' };
+  };
+  return { gh, calls };
+}
+
+/** Labels passed via --add-label (repeated flags or comma-separated). */
+const addedLabels = (args: string[]) =>
+  args.flatMap((a, i) => (args[i - 1] === '--add-label' ? a.split(',') : [])).sort();
+
+test('AC3.1: a bug keyword in the title matches as a whole word, case-insensitive', T, () => {
+  assert.equal(triage({ title: 'App CRASH on start', body: '' }).type, 'bug');
+});
+
+test('AC3.1: "debug" does not match "bug", so the issue is a feature', T, () => {
+  assert.equal(triage({ title: 'Flags', body: 'add a debug flag' }).type, 'feature');
+});
+
+test('AC3.2: priority is P2 and size is the complexityScore track of the issue text', T, () => {
+  const issue = { title: 'Login session token', body: 'payment migration for the billing schema' };
+  const expected = complexityScore(`${issue.title}\n\n${issue.body}`, undefined, { files: [] }).track;
+  const result = triage(issue);
+  assert.equal(result.priority, 'P2');
+  assert.equal(result.size, expected);
+  assert.notEqual(result.size, 'XS');
+});
+
+test('AC4.1: only missing categories are labelled and nothing is removed', T, async () => {
+  const { gh, calls } = labelGh(['type:chore', 'priority:P1', 'size:S']);
+  await applyLabels(gh, 'owner/name', { number: 12, labels: ['type:chore'] }, { type: 'bug', priority: 'P1', size: 'S' });
+  const edits = calls.filter((c) => c[0] === 'issue' && c[1] === 'edit');
+  assert.equal(edits.length, 1);
+  assert.deepEqual(edits[0].slice(0, 5), ['issue', 'edit', '12', '--repo', 'owner/name']);
+  assert.deepEqual(addedLabels(edits[0]), ['priority:P1', 'size:S']);
+  assert.ok(!calls.flat().some((a) => a.startsWith('--remove-label')), 'no label may be removed');
+});
+
+test('AC4.2: missing repo labels are created without --force before the edit', T, async () => {
+  const { gh, calls } = labelGh(['priority:P1']);
+  await applyLabels(gh, 'owner/name', { number: 12, labels: ['type:chore'] }, { type: 'bug', priority: 'P1', size: 'S' });
+  assert.ok(calls.some((c) => c.join(' ') === 'label list --repo owner/name --json name --limit 200'), JSON.stringify(calls));
+  const creates = calls.filter((c) => c[0] === 'label' && c[1] === 'create');
+  assert.deepEqual(creates.map((c) => c.slice(0, 5)), [['label', 'create', 'size:S', '--repo', 'owner/name']]);
+  assert.ok(!creates[0].includes('--force'));
+  const createAt = calls.indexOf(creates[0]);
+  const editAt = calls.findIndex((c) => c[0] === 'issue' && c[1] === 'edit');
+  assert.ok(createAt >= 0 && createAt < editAt, 'label create must come before the edit');
+});
+
+test('AC4.3: gh arguments are separate argv elements and issue text never reaches them', T, async () => {
+  const { gh, calls } = labelGh([]);
+  const title = 'Boom $(touch /tmp/x); `id` | rm -rf ~ && echo "pwned"';
+  await applyLabels(gh, 'owner/name', { number: 5, labels: [], title } as never, { type: 'bug', priority: 'P0', size: 'XS' });
+  assert.ok(calls.length > 0);
+  assert.ok(calls.every((c) => c.every((a) => typeof a === 'string' && !a.includes(title) && !/[;|&`$]/.test(a))), JSON.stringify(calls));
+  assert.ok(calls.some((c) => c.includes('owner/name') && c.includes('5')));
 });
