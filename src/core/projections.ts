@@ -1,5 +1,6 @@
 import type { LedgerEvent } from './ledger.ts';
 import type { Assessment } from './assessment.ts';
+import type { IssueLink } from '../safety/merge-policy.ts';
 
 /** Read models folded from the ledger. Rebuildable at any time; never the source of truth. */
 export interface StageView {
@@ -83,6 +84,7 @@ export interface WorkView {
   specAccepted: boolean;
   runIds: string[];
   grants: string[];
+  issue?: IssueLink;
 }
 
 export interface FactoryState {
@@ -143,7 +145,7 @@ export class Projector {
     if (e.stream.startsWith('work:')) {
       const id = e.stream.slice(5);
       if (e.type === 'work.created') {
-        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [] };
+        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}) };
         return;
       }
       const w = s.works[id];
