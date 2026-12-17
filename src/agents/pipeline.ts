@@ -16,6 +16,7 @@ import { exec, execShell, reapProcessesUnder } from '../sandbox/exec.ts';
 import { repoTestEnv } from '../sandbox/env.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
+import { commentOnIssueOnce } from './issues.ts';
 import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent, type AgentOutcome } from './runtime.ts';
@@ -565,6 +566,20 @@ async function isFactoryRepo(location: string): Promise<boolean> {
   return origin.code === 0 && sameRepo(location, origin.stdout.trim());
 }
 
+/** Tell the issue about the PR once per prUrl, recorded on the work stream. Never fails the run. */
+async function notifyIssue(ctx: RunCtx, prUrl: string | undefined, decision: { auto: boolean; reasons: string[] }) {
+  const stream = workStream(ctx.workId);
+  try {
+    await commentOnIssueOnce({
+      gh: (args) => exec('gh', args, { cwd: ctx.mirror, timeoutMs: 30_000 }), issue: ctx.issue, prUrl, decision,
+      events: ctx.deps.ledger.stream(stream),
+      emit: (type, payload) => { ctx.deps.ledger.append({ stream, type, actor: 'factory', payload }); },
+    });
+  } catch {
+    // Commenting is best effort; a ledger failure here must not fail the run.
+  }
+}
+
 /** Issue-driven work: merge the PR when the policy says it is low risk and CI passes, else leave it to a human. */
 async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[], slices: number, reusedSlices: number) {
   const { deps } = ctx;
@@ -577,6 +592,7 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
     tripwires, securityFindings: ctx.securityFindings,
   });
   emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, prUrl: prUrls[0] }, 'factory:merge-policy');
+  await notifyIssue(ctx, prUrls[0], decision);
   if (!decision.auto) return;
   const headSha = await resolveRef(ctx.mirror, branches[0]);
   emit(ctx, 'integration.awaiting-ci', { prUrl: prUrls[0], headSha });
