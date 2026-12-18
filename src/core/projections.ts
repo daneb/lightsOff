@@ -41,6 +41,7 @@ export interface RunView {
   trips: { stageId: string; role: string; id: string; severity: string; message: string; ts: string }[];
   audit?: unknown;
   integration?: Record<string, unknown>;
+  merge?: { auto: boolean; reasons: string[]; status: 'decided' | 'awaiting-ci' | 'merged' | 'skipped'; prUrl?: string; detail?: string };
   haltReason?: string;
   abandonReason?: string;
   supersededBy?: string;
@@ -59,6 +60,13 @@ export interface RunView {
   assessment?: Assessment;
   /** Folded from `run.assessment.failed`. */
   assessmentError?: string;
+}
+
+export type MergeView = NonNullable<RunView['merge']>;
+
+/** The current merge record; status-only events before a decision get a defensive default. */
+function mergeOf(r: RunView): MergeView {
+  return r.merge ?? { auto: true, reasons: [], status: 'decided' };
 }
 
 /** Only the latest passed developer stage per slice counts, so review-loop reruns are not double-counted. */
@@ -256,6 +264,10 @@ export class Projector {
           break;
         case 'run.approved': case 'run.declined': r.status = 'running'; r.pendingApproval = undefined; break;
         case 'run.integrated': r.integration = p; break;
+        case 'integration.merge-decision': r.merge = { auto: p.auto, reasons: p.reasons ?? [], status: 'decided', prUrl: p.prUrl }; break;
+        case 'integration.awaiting-ci': r.merge = { ...mergeOf(r), status: 'awaiting-ci' }; break;
+        case 'integration.merged': r.merge = { ...mergeOf(r), status: 'merged' }; break;
+        case 'integration.merge-skipped': r.merge = { ...mergeOf(r), status: 'skipped', detail: p.detail }; break;
         case 'run.halted': r.haltReason = p.reason; break;
         case 'run.failed': r.haltReason = p.error; break;
         case 'run.acknowledged': r.acknowledged = true; break;
