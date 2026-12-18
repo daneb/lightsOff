@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { elapsed, post, runDuration, timeOf, useNow } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
+import { assessmentState, factsLine, retryAssessment, type AssessmentAction, type AssessmentFinding, type AssessmentView } from '../assessment';
 import { Badge, Empty, formatUsd, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
 const RESTART_REASON = 'factory restarted during run';
@@ -77,6 +78,60 @@ function DesignReview({ runId, design }: { runId: string; design: unknown }) {
         </>
       )}
       <div className="row"><button className="btn primary" onClick={() => post(`/api/runs/${runId}/approve-design`, { ok: true })}>Approve design</button><button className="btn ghost" onClick={() => post(`/api/runs/${runId}/approve-design`, { ok: false })}>Decline design</button></div>
+    </Panel>
+  );
+}
+
+function FindingList({ title, items, withEvidence }: { title: string; items: (AssessmentFinding | AssessmentAction)[]; withEvidence?: boolean }) {
+  return (
+    <>
+      <div className="md-h3">{title}</div>
+      {items.length === 0 ? <div className="xs dim">None</div> : (
+        <ul className="xs">
+          {items.map((f, i) => (
+            <li key={i}>
+              {f.text}
+              {withEvidence && 'evidence' in f && f.evidence.length > 0 && <ul className="dim">{f.evidence.map((e, j) => <li key={j}>{e}</li>)}</ul>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** The run's self-assessment: facts and findings when ready, the error with a retry when failed. */
+function AssessmentPanel({ r }: { r: any }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState('');
+  const state = assessmentState(r);
+  if (state === 'none') return null;
+  const onRetry = async () => {
+    setRetrying(true);
+    setRetryError('');
+    const result = await retryAssessment(post, r.id);
+    if (!result.ok) setRetryError(result.error);
+    setRetrying(false);
+  };
+  const a = r.assessment as AssessmentView;
+  return (
+    <Panel title="Assessment">
+      {state === 'pending' && <Empty>Assessed when the run ends.</Empty>}
+      {state === 'failed' && (
+        <>
+          <div className="banner red xs">{r.assessmentError}</div>
+          <div className="row"><button className="btn ghost" disabled={retrying} onClick={onRetry}>Retry assessment</button></div>
+          {retryError && <div className="banner red xs">{retryError}</div>}
+        </>
+      )}
+      {state === 'ready' && (
+        <>
+          <div className="mono xs dim">{factsLine(a.facts)}</div>
+          <FindingList title="Went well" items={a.wentWell} />
+          <FindingList title="Went wrong" items={a.wentWrong} withEvidence />
+          <FindingList title="Actions" items={a.actions} />
+        </>
+      )}
     </Panel>
   );
 }
@@ -175,6 +230,7 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           {r.stages.map((s: any) => <StageRow key={s.stageId} s={s} />)}
         </Panel>
         <div className="stack">
+          <AssessmentPanel r={r} />
           <Panel title={<>Audit {audit && <Badge tone={audit.overall >= 80 ? 'green' : audit.overall >= 60 ? 'amber' : 'red'}>{audit.overall}/100</Badge>}</>} right={audit && <RunMetrics r={r} />}>
             {!audit ? <Empty>The Auditor reviews the run when it ends.</Empty> : (
               <>

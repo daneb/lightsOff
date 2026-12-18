@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { assessmentState, factsLine, retryAssessment } from '../web/src/assessment.ts';
 
 const T = { timeout: 10_000 };
@@ -83,4 +84,37 @@ test('AC10: retryAssessment resolves to an error result when post rejects (409)'
   const stubPost = async () => { throw new Error('conflict'); };
   const result = await retryAssessment(stubPost, 'X');
   assert.deepEqual(result, { ok: false, error: 'conflict' });
+});
+
+const runTsx = readFileSync(new URL('../web/src/views/Run.tsx', import.meta.url), 'utf8');
+
+test('AC11: Run.tsx imports from the assessment module', T, () => {
+  assert.match(runTsx, /from '\.\.\/assessment(\.ts)?'/);
+});
+
+test('AC11/AC14: Run.tsx uses assessmentState, factsLine and retryAssessment', T, () => {
+  assert.match(runTsx, /assessmentState\(/);
+  assert.match(runTsx, /factsLine\(/);
+  assert.match(runTsx, /retryAssessment\(/);
+});
+
+test('AC11/AC13: Run.tsx contains the Assessment panel section headings', T, () => {
+  assert.ok(runTsx.includes('Went well'));
+  assert.ok(runTsx.includes('Went wrong'));
+  assert.ok(runTsx.includes('Actions'));
+});
+
+test('AC11/AC14: Run.tsx contains the Retry assessment button text', T, () => {
+  assert.ok(runTsx.includes('Retry assessment'));
+});
+
+test('AC13: the Assessment panel is placed above the Audit panel', T, () => {
+  const assessmentAt = runTsx.search(/<Panel\s+title=[^\n]{0,30}Assessment/);
+  const auditAt = runTsx.search(/<Panel\s+title=[^\n]{0,30}Audit/);
+  assert.ok(assessmentAt >= 0);
+  assert.ok(assessmentAt < auditAt);
+});
+
+test('AC15: the pending Assessment panel explains when the run is assessed', T, () => {
+  assert.ok(runTsx.includes('Assessed when the run ends.'));
 });
