@@ -112,6 +112,13 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
   r.on('POST', '/api/runs/:id/cancel', (_q, _s, p, b) => factory.cancelRun(p.id, b?.reason));
   r.on('POST', '/api/runs/:id/approve-design', (_q, _s, p, b) => { factory.approveDesign(p.id, b.ok !== false); return { ok: true }; });
   r.on('POST', '/api/runs/:id/resume', (_q, _s, p) => factory.resumeRun(p.id));
+  r.on('GET', '/api/runs/:id/assessment', (_q, _s, p) => {
+    const run = factory.projector.state.runs[p.id];
+    if (!run) throw httpError(404, `unknown run ${p.id}`);
+    if (!run.assessment) throw httpError(404, `run ${p.id} has no assessment yet`);
+    return run.assessment;
+  });
+  r.on('POST', '/api/runs/:id/assessment', (_q, _s, p) => factory.assessRun(p.id));
   r.on('POST', '/api/quota/release', () => ({ released: factory.releaseQuotaHold() }));
   r.on('POST', '/api/runs/:id/acknowledge', (_q, _s, p, b) => { factory.acknowledge(p.id, String(b.note ?? 'acknowledged')); return { ok: true }; });
 
