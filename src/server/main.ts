@@ -126,7 +126,7 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
 
   const allowedHosts = new Set([`127.0.0.1:${config.server.port}`, `localhost:${config.server.port}`]);
 
-  const server = createServer(async (req, res) => {
+  return createServer(async (req, res) => {
     try {
       // DNS-rebinding guard: only answer to localhost host headers.
       if (!allowedHosts.has(String(req.headers.host))) return sendJson(res, 421, { error: 'misdirected request' });
@@ -155,14 +155,6 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
       if (!res.headersSent) sendJson(res, err?.status ?? 500, { error: String(err?.message ?? err) });
     }
   });
-  // Malformed bytes after a request (for example a body sent with a GET) must not drop the response already in flight.
-  server.on('clientError', (_err, socket) => {
-    const pending = (socket as unknown as { _httpMessage?: ServerResponse })._httpMessage;
-    if (pending && !pending.writableEnded) pending.once('finish', () => socket.end());
-    else if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-    else socket.destroy();
-  });
-  return server;
 }
 
 if (import.meta.main) {

@@ -202,7 +202,7 @@ test('AC13/AC14: approve-split and decline-split routes answer { ok: true } then
     const req = request({ host: '127.0.0.1', port, method, path, headers: { host: '127.0.0.1:0', 'content-type': 'application/json', ...(token ? { 'x-factory-token': token } : {}) } }, (res) => {
       let text = ''; res.on('data', (c) => { text += c; }); res.on('end', () => resolve({ status: res.statusCode ?? 0, json: text ? JSON.parse(text) : undefined }));
     });
-    req.on('error', reject); req.end('{}');
+    req.on('error', reject); req.end(method === 'GET' ? undefined : '{}');
   });
   try {
     const token = String((await call('GET', '/api/session')).json.token);
