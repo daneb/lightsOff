@@ -174,6 +174,12 @@ were in protected code, which agents may not touch.
     The factory's test gate runs with the operator's HOME, which has a gh login, so it passed there.
     CI has no login, so it failed after the PR opened. The test gate could run with an empty HOME,
     or the gh-auth probe could be stubbed in tests.
+33. **A usage-limit hold doesn't survive a restart.** Work-splitting step A1 hit the driver's usage
+    limit and its work went to `waiting-quota`, held in the orchestrator's in-memory queue. The app
+    then stopped the server, and after the restart nothing dispatched the work again: `quotaHold` was
+    null, the work stayed `waiting-quota`, and `resumeRun` refused the run because it had failed
+    rather than been abandoned by a restart. It had to be resubmitted by hand. `run.failed` already
+    carries `usageLimit.resetAt`, so boot could rebuild the hold and the queue from the ledger.
 
 ## Lessons
 
