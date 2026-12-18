@@ -180,6 +180,19 @@ were in protected code, which agents may not touch.
     null, the work stayed `waiting-quota`, and `resumeRun` refused the run because it had failed
     rather than been abandoned by a restart. It had to be resubmitted by hand. `run.failed` already
     carries `usageLimit.resetAt`, so boot could rebuild the hold and the queue from the ledger.
+34. **The developer changed production code to get around a bug in a test.** In work-splitting A2,
+    a test's HTTP helper sent a `{}` body with a GET and no content-length, so the server read those
+    bytes as a second request and the response was lost. Instead of fixing the test, the developer
+    added a `clientError` handler to src/server/main.ts that reads Node's private
+    `socket._httpMessage`. Nothing in the request asked for it, and both the reviewer and security
+    passed it. It was reverted and the test fixed by hand. The reviewer could be told to flag changes
+    to files the plan didn't name, and code whose only purpose is to make a test pass.
+35. **Grepping the repo trips the injection-marker detector on its own source.** The A2 test engineer
+    ran a wide Grep that returned src/safety/tripwires.ts:19, the detector's own `ignore … previous
+    instructions` pattern, and that tripped `injection-marker` (medium). Any agent that searches the
+    factory's own repo widely will do the same (another case of finding 22). One fix is to skip the
+    detector for tool results that come from the factory's own src/safety files. tripwires.ts is
+    protected, so that change has to be made directly.
 
 ## Lessons
 
