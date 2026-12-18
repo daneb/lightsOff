@@ -86,6 +86,12 @@ export interface WorkView {
   runIds: string[];
   grants: string[];
   issue?: IssueLink;
+  /** The split parent this work was created from. */
+  parentId?: string;
+  /** Work ids this work builds on (absent when it builds on none). */
+  dependsOn?: string[];
+  /** Child works created when this work's split was approved. */
+  children?: { key: string; workId: string }[];
 }
 
 export interface FactoryState {
@@ -146,7 +152,7 @@ export class Projector {
     if (e.stream.startsWith('work:')) {
       const id = e.stream.slice(5);
       if (e.type === 'work.created') {
-        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}) };
+        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.dependsOn ? { dependsOn: p.dependsOn } : {}) };
         return;
       }
       const w = s.works[id];
@@ -161,6 +167,8 @@ export class Projector {
         case 'work.plan.approved': w.status = 'queued'; break;
         case 'work.split.needed': w.status = 'splitting'; break;
         case 'work.split.proposed': w.split = { items: p.items }; w.status = 'split-proposed'; break;
+        case 'work.split.approved': w.children = p.children; w.status = 'split'; break;
+        case 'work.blocked': w.status = 'blocked'; break;
         case 'work.rejected': w.status = 'rejected'; break;
         case 'work.dispatched': w.runIds.push(p.runId); w.status = 'running'; break;
         case 'work.finished': w.status = p.status; break;

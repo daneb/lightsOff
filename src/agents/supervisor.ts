@@ -200,13 +200,14 @@ export function sanitizeGrants(globs: unknown): string[] {
 
 const touchesCriticalPaths = (c: ComplexityAssessment) => c.factors.some((f) => f.name === CRITICAL_PATHS);
 
-function approvalReason(deps: FactoryDeps, c: ComplexityAssessment, plan: PlanProposal): string {
+function approvalReason(deps: FactoryDeps, c: ComplexityAssessment, plan: PlanProposal, dependsOn: string[]): string {
+  if (dependsOn.length) return 'this work builds on other work items: merge the PRs of the work items it builds on first';
   if (plan.grants.length) return 'this work has path grants';
   if (touchesCriticalPaths(c)) return 'this work touches critical paths';
   return `track ≥ ${deps.config.pipeline.planApprovalFrom}`;
 }
 
-export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = []): PlanProposal {
+export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = [], dependsOn: string[] = []): PlanProposal {
   const design = trackAtLeast(c.track, 'M');
   const stages = ['spec-writer', ...(design ? ['architect'] : []), 'test-engineer', 'developer', 'reviewer', 'security', 'integrator', 'auditor'];
   const drivers: Record<string, string> = {};
@@ -216,8 +217,8 @@ export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest
     stages,
     maxSlices: c.track === 'L' ? 3 : c.track === 'M' ? 2 : 1,
     // A grant widens what agents may change, so a human always approves the plan.
-    // So does work that touches a repo's critical paths.
-    needsApproval: grants.length > 0 || touchesCriticalPaths(c) || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
+    // So does work that touches a repo's critical paths, or builds on other work items.
+    needsApproval: grants.length > 0 || dependsOn.length > 0 || touchesCriticalPaths(c) || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
     budgets: { maxChangedLines: Math.min(manifest.constraints.maxChangedLines, deps.config.budgets.maxChangedLines), maxFiles: Math.min(manifest.constraints.maxFiles, deps.config.budgets.maxFiles) },
     drivers,
     grants,
@@ -245,7 +246,13 @@ export interface WorkState {
   grants: string[];
   /** The issue this work came from, read by the factory at submission. */
   issue?: IssueLink;
-  status: 'scoping' | 'drafting-spec' | 'needs-info' | 'splitting' | 'split-proposed' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
+  /** The split parent this work was created from. */
+  parentId?: string;
+  /** Work ids this work builds on. */
+  dependsOn: string[];
+  /** Child works created when this work's split was approved. */
+  children?: { key: string; workId: string }[];
+  status: 'scoping' | 'drafting-spec' | 'needs-info' | 'splitting' | 'split-proposed' | 'split' | 'blocked' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
   /** The Architect's proposed split of an XL request into smaller work items. */
   split?: { items: { key: string; title: string; request: string; dependsOn: string[] }[] };
   runIds: string[];
@@ -256,7 +263,7 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   for (const ev of deps.ledger.stream(workStream(id))) {
     const p = ev.payload as Record<string, any>;
     switch (ev.type) {
-      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}) }; break;
+      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], dependsOn: p.dependsOn ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}) }; break;
       case 'work.request.amended': if (w) w.request = p.request; break;
       case 'work.spec.drafted': if (w) { w.spec = p.spec; w.status = 'needs-info'; } break;
       case 'work.spec.accepted': if (w) w.specAccepted = true; break;
@@ -266,6 +273,8 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
       case 'work.plan.approved': if (w) w.status = 'queued'; break;
       case 'work.split.needed': if (w) w.status = 'splitting'; break;
       case 'work.split.proposed': if (w) { w.split = { items: p.items }; w.status = 'split-proposed'; } break;
+      case 'work.split.approved': if (w) { w.children = p.children; w.status = 'split'; } break;
+      case 'work.blocked': if (w) w.status = 'blocked'; break;
       case 'work.rejected': if (w) w.status = 'rejected'; break;
       case 'work.dispatched': if (w) { w.runIds.push(p.runId); w.status = 'running'; } break;
       case 'work.finished': if (w) w.status = p.status; break;
@@ -274,10 +283,11 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   return w;
 }
 
-export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink }): string {
+export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; parentId?: string; dependsOn?: string[] }): string {
   const id = newId('wk');
   const { text, redacted } = redactSecrets(input.request);
-  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}) } });
+  const lineage = { ...(input.parentId ? { parentId: input.parentId } : {}), ...(input.dependsOn?.length ? { dependsOn: input.dependsOn } : {}) };
+  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}), ...lineage } });
   deps.ledger.append({ stream: workStream(id), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
   return id;
 }
@@ -332,14 +342,14 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     say(deps, workId, `Complexity **${complexity.score}/10 (XL)**. That's too large to ship as small, safe PRs. ${complexity.rationale} Asking the **Architect** to propose a split into independent work items…`);
     return loadWork(deps, workId)!;
   }
-  const plan = proposePlan(deps, complexity, manifest, w.grants);
+  const plan = proposePlan(deps, complexity, manifest, w.grants, w.dependsOn);
   deps.ledger.append({ stream: workStream(workId), type: 'work.plan.proposed', actor: 'agent:supervisor', payload: { plan, repoId: repo!.id } });
   say(
     deps, workId,
     `Scope **${assessment.score}/100** ✓. Complexity **${complexity.score}/10 → track ${complexity.track}**. ${complexity.rationale}\n\n` +
       `Plan: ${plan.stages.join(' → ')}, up to ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} lines / ${plan.budgets.maxFiles} files.\n\n` +
       (plan.grants.length ? `Granted paths (may be changed even if protected): ${plan.grants.map((g) => `\`${g}\``).join(', ')}.\n\n` : '') +
-      (plan.needsApproval ? `**Your approval is required** before I dispatch (${approvalReason(deps, complexity, plan)}).` : 'Dispatching now.'),
+      (plan.needsApproval ? `**Your approval is required** before I dispatch (${approvalReason(deps, complexity, plan, w.dependsOn)}).` : 'Dispatching now.'),
     { kind: 'plan' },
   );
   return loadWork(deps, workId)!;
