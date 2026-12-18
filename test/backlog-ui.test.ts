@@ -80,6 +80,8 @@ test('AC6b: triage results show number, status, labels added and error', T, () =
   assert.match(backlogTsx, /\.status\b/);
   assert.match(backlogTsx, /\.labelsAdded\b/);
   assert.match(backlogTsx, /\.error\b/);
+  // The route answers { repoId, results }, not a bare array.
+  assert.match(backlogTsx, /const \{ results \} = await post/);
 });
 
 test('AC6c: the Triage untriaged button is disabled while the request runs and re-enabled in finally', T, () => {

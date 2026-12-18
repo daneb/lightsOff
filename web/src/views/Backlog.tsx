@@ -37,7 +37,7 @@ export function Backlog({ state, go }: { state: any; go: (p: string) => void }) 
   const triage = async () => {
     if (!repoId || triaging) return;
     setTriaging(true); setTriageError('');
-    try { setResults(await post<TriageResult[]>(`/api/backlog/${repoId}/triage`, { limit: TRIAGE_LIMIT })); load(); }
+    try { const { results } = await post<{ repoId: string; results: TriageResult[] }>(`/api/backlog/${repoId}/triage`, { limit: TRIAGE_LIMIT }); setResults(results); load(); }
     catch (e) { setTriageError(e instanceof ApiError && e.status === 409 ? 'A triage is already running' : messageOf(e)); }
     finally { setTriaging(false); }
   };
