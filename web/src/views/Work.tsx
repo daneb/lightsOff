@@ -3,6 +3,39 @@ import { post, timeOf } from '../api';
 import { Badge, Empty, Meter, Panel, statusTone } from '../components/ui';
 import { Chat } from './Setup';
 
+function FromIssue({ repoId, onCreated }: { repoId: string | undefined; onCreated: (id: string) => void }) {
+  const [issue, setIssue] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const start = async () => {
+    const text = issue.trim();
+    if (!text || busy) return;
+    setBusy(true); setError('');
+    try { const { id } = await post('/api/work/from-issue', { repoId, issue: text }); setIssue(''); onCreated(id); }
+    catch (e: any) { setError(e?.message ?? String(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <label>From issue <span className="xs dim">(optional)</span>
+      <div className="row">
+        <input value={issue} onChange={(e) => setIssue(e.target.value)} placeholder="#42 or https://github.com/o/r/issues/42" />
+        <button className="btn" disabled={busy || !issue.trim()} onClick={start}>Start</button>
+      </div>
+      {error && <span className="xs no">{error}</span>}
+    </label>
+  );
+}
+
+function IssueNote({ issue }: { issue?: { number: number; url: string; injection?: string[] } }) {
+  if (!issue) return null;
+  return (
+    <div className="xs">
+      <a href={issue.url} target="_blank" rel="noreferrer">Issue #{issue.number}</a>
+      {(issue.injection?.length ?? 0) > 0 && <> <Badge tone="amber">Warning: the issue text contains prompt-injection markers</Badge></>}
+    </div>
+  );
+}
+
 function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => void }) {
   const repos = state.setup.manifest?.repos ?? [];
   const [title, setTitle] = useState('');
@@ -22,6 +55,7 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
           </select>
           <span className="xs dim">Add more on the <a href="#/setup">Setup</a> page.</span>
         </label>
+        <FromIssue repoId={repoId || repos[0]?.id} onCreated={onCreated} />
         <div className="seg">
           <button className={mode === 'request' ? 'on' : ''} onClick={() => setMode('request')}>I'll write the spec</button>
           <button className={mode === 'spec' ? 'on' : ''} onClick={() => setMode('spec')}>Draft the spec for me</button>
@@ -48,6 +82,7 @@ function WorkDetail({ w, go }: { w: any; go: (p: string) => void }) {
   return (
     <div className="grid-2 narrow-right">
       <Panel title={<>{w.title} <Badge tone={statusTone(w.status)}>{w.status}</Badge></>}>
+        <IssueNote issue={w.issue} />
         <Chat messages={w.messages} busy={busy && !['done', 'failed', 'halted', 'running', 'queued'].includes(w.status)} placeholder="Answer the Supervisor's questions, or say “draft the spec”…" onSend={(text) => post(`/api/work/${w.id}/reply`, { text })} />
       </Panel>
       <div className="stack">

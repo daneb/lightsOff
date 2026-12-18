@@ -6,6 +6,19 @@ import { Badge, Empty, formatUsd, Json, Md, Meter, Panel, ROLE_META, statusTone 
 
 const RESTART_REASON = 'factory restarted during run';
 
+const MERGE_STATUS: Record<string, string> = { 'awaiting-ci': 'Waiting for CI', merged: 'Merged', skipped: 'Left for human review' };
+
+function MergeSection({ m }: { m: { auto: boolean; reasons: string[]; status: string; detail?: string } }) {
+  const label = MERGE_STATUS[m.status];
+  return (
+    <div>
+      <div>{m.auto ? 'Auto-merge when CI passes' : 'Needs human review'}</div>
+      {!m.auto && m.reasons.length > 0 && <ul className="xs">{m.reasons.map((x) => <li key={x}>{x}</li>)}</ul>}
+      {label && <div className="xs"><Badge tone={statusTone(m.status)}>{label}</Badge>{m.detail && <span className="dim"> {m.detail}</span>}</div>}
+    </div>
+  );
+}
+
 function StageRow({ s }: { s: any }) {
   const [open, setOpen] = useState(s.status === 'running' || s.status === 'halted' || s.status === 'failed');
   const meta = ROLE_META[s.role];
@@ -162,10 +175,13 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
         </div>
       )}
 
-      {r.integration && (
+      {(r.integration || r.merge) && (
         <Panel title="Integration">
-          {r.integration.prUrls?.length ? r.integration.prUrls.map((u: string) => <div key={u}><a href={u} target="_blank" rel="noreferrer">{u}</a></div>) : <div className="xs">Branches kept local in the factory mirror. Pull them into your checkout with:</div>}
-          <pre className="json">{r.integration.fetchHint}</pre>
+          {r.merge && <MergeSection m={r.merge} />}
+          {r.integration && <>
+            {r.integration.prUrls?.length ? r.integration.prUrls.map((u: string) => <div key={u}><a href={u} target="_blank" rel="noreferrer">{u}</a></div>) : <div className="xs">Branches kept local in the factory mirror. Pull them into your checkout with:</div>}
+            <pre className="json">{r.integration.fetchHint}</pre>
+          </>}
         </Panel>
       )}
 
