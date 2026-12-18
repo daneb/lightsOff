@@ -205,6 +205,13 @@ were in protected code, which agents may not touch.
     so every web change merged since 14 December (Cancel, cost per run, the Assessment panel) was on
     master but not on screen. Self-hosting restarts should rebuild the web bundle, or the server
     should refuse to serve a `web/dist` older than `web/src`.
+38. **No gate renders a view, so display bugs pass every check** (finding 36, wider). The split
+    review screen (B) passed every gate with three display bugs: a typing indicator that never
+    stopped on blocked work, "Assessing…" on work nothing was assessing, and a request that lost its
+    line breaks. Its tests covered the plain-TS helpers but never rendered the view. Only a browser
+    check against a scratch factory (its own FACTORY_HOME and FACTORY_PORT) found them. UI work
+    could get a stage that renders the changed views against a seeded ledger and checks what they
+    show.
 
 ## Lessons
 
