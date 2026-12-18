@@ -16,6 +16,6 @@ export async function cancelRun(post: PostFn, runId: string, reason: string): Pr
   }
 }
 
-const TONES: Record<string, string> = { running: 'cyan', passed: 'green', completed: 'green', done: 'green', verified: 'green', failed: 'red', halted: 'red', blocked: 'red', rejected: 'red', cancelled: 'red', 'awaiting-approval': 'amber', 'needs-info': 'amber', 'spec-review': 'amber', queued: 'sky', scoping: 'sky', probing: 'cyan', interviewing: 'violet' };
+const TONES: Record<string, string> = { running: 'cyan', passed: 'green', completed: 'green', done: 'green', verified: 'green', failed: 'red', halted: 'red', blocked: 'red', rejected: 'red', cancelled: 'red', 'awaiting-approval': 'amber', 'needs-info': 'amber', 'spec-review': 'amber', queued: 'sky', scoping: 'sky', probing: 'cyan', interviewing: 'violet', 'split-proposed': 'amber', splitting: 'sky', split: 'violet' };
 
 export const statusTone = (s?: string): string => TONES[s ?? ''] ?? 'muted';

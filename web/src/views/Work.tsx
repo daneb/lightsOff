@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { post, timeOf } from '../api';
 import { Badge, Empty, Meter, Panel, statusTone } from '../components/ui';
+import { decideSplit, lineage, splitRows } from '../split';
 import { Chat } from './Setup';
 
 function FromIssue({ repoId, onCreated }: { repoId: string | undefined; onCreated: (id: string) => void }) {
@@ -76,7 +77,51 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
   );
 }
 
-function WorkDetail({ w, go }: { w: any; go: (p: string) => void }) {
+function ProposedSplit({ w }: { w: any }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const decide = async (approve: boolean) => {
+    setBusy(true); setError('');
+    const result = await decideSplit(post, w.id, approve);
+    if (!result.ok) setError(result.error);
+    setBusy(false);
+  };
+  return (
+    <Panel title="Proposed split">
+      {splitRows(w.split?.items ?? []).map((r) => (
+        <div key={r.key}>
+          <strong>{r.title}</strong>
+          {r.buildsOn.length > 0 && <span className="xs dim"> · builds on {r.buildsOn.join(', ')}</span>}
+          <details><summary className="xs">Request</summary><div className="xs">{r.request}</div></details>
+        </div>
+      ))}
+      <div className="row">
+        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>Approve split</button>
+        <button className="btn" disabled={busy} onClick={() => decide(false)}>Decline</button>
+      </div>
+      {error && <span className="xs no">{error}</span>}
+    </Panel>
+  );
+}
+
+function SplitLineage({ w, works, go }: { w: any; works: Record<string, any>; go: (p: string) => void }) {
+  const { parent, children, waitingOn } = lineage(w, works);
+  const blocked = w.status === 'blocked' && waitingOn.length > 0;
+  if (!parent && children.length === 0 && !blocked) return null;
+  return (
+    <Panel title="Split">
+      {parent && <div className="xs">Parent: <a onClick={() => go(`work/${parent.id}`)}>{parent.title}</a></div>}
+      {children.map((c) => <div key={c.id}><a onClick={() => go(`work/${c.id}`)}>{c.title}</a> <Badge tone={statusTone(c.status)}>{c.status}</Badge></div>)}
+      {blocked && (
+        <div className="xs">Waiting on:
+          <ul>{waitingOn.map((d) => <li key={d.id}><a onClick={() => go(`work/${d.id}`)}>{d.title}</a> <Badge tone={statusTone(d.status)}>{d.status}</Badge></li>)}</ul>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function WorkDetail({ w, works, go }: { w: any; works: Record<string, any>; go: (p: string) => void }) {
   const last = w.messages.at(-1);
   const busy = last?.from === 'user' || w.status === 'scoping';
   return (
@@ -86,6 +131,9 @@ function WorkDetail({ w, go }: { w: any; go: (p: string) => void }) {
         <Chat messages={w.messages} busy={busy && !['done', 'failed', 'halted', 'running', 'queued'].includes(w.status)} placeholder="Answer the Supervisor's questions, or say “draft the spec”…" onSend={(text) => post(`/api/work/${w.id}/reply`, { text })} />
       </Panel>
       <div className="stack">
+        {w.status === 'split-proposed' && <ProposedSplit w={w} />}
+        {w.status === 'splitting' && <Empty>The Architect is proposing a split…</Empty>}
+        <SplitLineage w={w} works={works} go={go} />
         <Panel title="Supervisor assessment">
           {w.scope ? (
             <>
@@ -140,7 +188,7 @@ export function Work({ state, route, go }: { state: any; route: string[]; go: (p
           </div>
         ))}
       </Panel>
-      <div>{selected ? <WorkDetail w={selected} go={go} /> : <NewWork state={state} onCreated={(id) => go(`work/${id}`)} />}</div>
+      <div>{selected ? <WorkDetail w={selected} works={state.works} go={go} /> : <NewWork state={state} onCreated={(id) => go(`work/${id}`)} />}</div>
     </div>
   );
 }
