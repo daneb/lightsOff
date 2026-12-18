@@ -1,6 +1,7 @@
 import { assessRun, type Assessment } from '../core/assessment.ts';
 import { Projector, type RunView } from '../core/projections.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
+import type { LedgerEvent } from '../core/ledger.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
 import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
@@ -11,6 +12,25 @@ import type { IssueLink } from '../safety/merge-policy.ts';
 const RESTART_REASON = 'factory restarted during run';
 const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+type SplitItem = { key: string; title: string; request: string; dependsOn: string[] };
+
+/** Items ordered so each comes after its dependencies; undefined when a key is unknown or the graph has a cycle. */
+function topoOrder(items: SplitItem[]): SplitItem[] | undefined {
+  const byKey = new Map(items.map((i) => [i.key, i]));
+  const out: SplitItem[] = [];
+  const state = new Map<string, 'visiting' | 'done'>();
+  const visit = (i: SplitItem): boolean => {
+    if (state.get(i.key) === 'done') return true;
+    if (state.get(i.key) === 'visiting') return false;
+    state.set(i.key, 'visiting');
+    for (const k of i.dependsOn) { const d = byKey.get(k); if (!d || !visit(d)) return false; }
+    state.set(i.key, 'done');
+    out.push(i);
+    return true;
+  };
+  return items.every(visit) ? out : undefined;
+}
 
 /**
  * The factory facade used by the API: setup, intake, dispatch queue and human approvals.
@@ -59,8 +79,77 @@ export class Factory {
         ledger.append({ stream: `work:${run.workId}`, type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId: run.id } });
       }
     }
+    ledger.subscribe((e) => this.#onWorkEnded(e));
+    this.#recoverSplits(m);
     ledger.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: { chainEvents: chain.count, head: chain.head } });
     return { chainOk: true };
+  }
+
+  /** Assess blocked works whose dependencies are all done, and retry splits interrupted by a stop. */
+  #recoverSplits(m: EnvironmentManifest | undefined) {
+    for (const w of Object.values(this.projector.state.works)) {
+      if (w.status === 'blocked' && this.#dependenciesDone(w.dependsOn ?? [])) void this.#assessAndMaybeDispatch(w.id);
+      else if (w.status === 'splitting' && m) void proposeSplit(this.deps, w.id, m);
+    }
+  }
+
+  #dependenciesDone(dependsOn: string[]): boolean {
+    return dependsOn.every((id) => this.projector.state.works[id]?.status === 'done');
+  }
+
+  /** When a work ends, unblock dependents whose dependencies are all done, or tell them a dependency didn't succeed. */
+  #onWorkEnded(e: LedgerEvent) {
+    if (e.type !== 'work.finished' && e.type !== 'work.rejected') return;
+    const ended = this.projector.state.works[e.stream.slice('work:'.length)];
+    if (!ended) return;
+    for (const w of Object.values(this.projector.state.works)) {
+      if (w.status !== 'blocked' || !w.dependsOn?.includes(ended.id)) continue;
+      if (ended.status === 'done') {
+        if (this.#dependenciesDone(w.dependsOn)) void this.#assessAndMaybeDispatch(w.id);
+      } else if (['failed', 'halted', 'rejected'].includes(ended.status)) {
+        this.#say(w.id, `Still blocked: the work item it builds on, "${ended.title}" (${ended.id}), ended ${ended.status}.`);
+      }
+    }
+  }
+
+  #say(workId: string, text: string) {
+    this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text } });
+  }
+
+  #splitProposed(workId: string): supervisor.WorkState & { split: NonNullable<supervisor.WorkState['split']> } {
+    const w = supervisor.loadWork(this.deps, workId);
+    if (!w) throw httpError(404, `unknown work ${workId}`);
+    if (w.status !== 'split-proposed' || !w.split) throw httpError(409, `work ${workId} has no split proposal awaiting approval (status: ${w.status})`);
+    return w as supervisor.WorkState & { split: NonNullable<supervisor.WorkState['split']> };
+  }
+
+  /** Create one child work per proposed item, in dependency order; children with dependencies wait blocked. */
+  approveSplit(workId: string): { ok: true; children: { key: string; workId: string }[] } {
+    this.#guard();
+    const parent = this.#splitProposed(workId);
+    const ordered = topoOrder(parent.split.items);
+    if (!ordered) throw httpError(409, `work ${workId} has a split with unknown or circular dependency keys`);
+    const ids = new Map<string, string>();
+    for (const item of ordered) {
+      const dependsOn = item.dependsOn.map((k) => ids.get(k)!);
+      ids.set(item.key, supervisor.createWork(this.deps, { title: item.title, request: item.request, repoId: parent.repoId ?? undefined, mode: 'request', grants: parent.grants, parentId: workId, dependsOn }));
+    }
+    const children = parent.split.items.map((i) => ({ key: i.key, workId: ids.get(i.key)! }));
+    this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.split.approved', actor: 'user', payload: { children } });
+    for (const item of ordered) {
+      const on = item.dependsOn.map((k) => ids.get(k)!);
+      if (on.length) this.deps.ledger.append({ stream: supervisor.workStream(ids.get(item.key)!), type: 'work.blocked', actor: 'agent:supervisor', payload: { on } });
+      else void this.#assessAndMaybeDispatch(ids.get(item.key)!);
+    }
+    return { ok: true, children };
+  }
+
+  declineSplit(workId: string): { ok: true } {
+    this.#guard();
+    this.#splitProposed(workId);
+    this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.rejected', actor: 'user', payload: { reason: 'split declined' } });
+    this.#say(workId, 'Split declined: this work item is rejected and no child work items were created.');
+    return { ok: true };
   }
 
   #guard() {
