@@ -193,6 +193,18 @@ were in protected code, which agents may not touch.
     factory's own repo widely will do the same (another case of finding 22). One fix is to skip the
     detector for tool results that come from the factory's own src/safety files. tripwires.ts is
     protected, so that change has to be made directly.
+36. **UI tests that match regexes against the source passed on a broken page.** The Backlog page
+    stored the triage route's whole `{ repoId, results }` answer as the results list, so triage
+    results never showed. The slice's 16 tests only matched patterns in Backlog.tsx's text (the call
+    is there, the label is there) and never ran the code, so they passed. Review and security passed
+    it too. It was found by reading the diff against the route's documented response, and fixed on
+    the PR. Web views need tests that render or call them, or at least a typed API client shared
+    with the server so a shape mismatch fails typecheck.
+37. **The served UI was four days stale.** The server serves the built `web/dist`, which is
+    gitignored and only rebuilt by `pnpm build:web`. Neither `pnpm start` nor a restart rebuilds it,
+    so every web change merged since 14 December (Cancel, cost per run, the Assessment panel) was on
+    master but not on screen. Self-hosting restarts should rebuild the web bundle, or the server
+    should refuse to serve a `web/dist` older than `web/src`.
 
 ## Lessons
 
