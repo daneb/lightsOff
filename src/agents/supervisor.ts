@@ -245,7 +245,9 @@ export interface WorkState {
   grants: string[];
   /** The issue this work came from, read by the factory at submission. */
   issue?: IssueLink;
-  status: 'scoping' | 'drafting-spec' | 'needs-info' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
+  status: 'scoping' | 'drafting-spec' | 'needs-info' | 'splitting' | 'split-proposed' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
+  /** The Architect's proposed split of an XL request into smaller work items. */
+  split?: { items: { key: string; title: string; request: string; dependsOn: string[] }[] };
   runIds: string[];
 }
 
@@ -262,6 +264,8 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
       case 'work.complexity.assessed': if (w) w.complexity = p.assessment; break;
       case 'work.plan.proposed': if (w) { w.plan = p.plan; w.status = p.plan.needsApproval ? 'awaiting-approval' : 'queued'; } break;
       case 'work.plan.approved': if (w) w.status = 'queued'; break;
+      case 'work.split.needed': if (w) w.status = 'splitting'; break;
+      case 'work.split.proposed': if (w) { w.split = { items: p.items }; w.status = 'split-proposed'; } break;
       case 'work.rejected': if (w) w.status = 'rejected'; break;
       case 'work.dispatched': if (w) { w.runIds.push(p.runId); w.status = 'running'; } break;
       case 'work.finished': if (w) w.status = p.status; break;
@@ -324,8 +328,8 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
   const complexity = complexityScore(w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, w.specAccepted ? w.spec : undefined, { files, maxFiles, criticalPaths: criticalPathsFor(deps.config, repo!.id) });
   deps.ledger.append({ stream: workStream(workId), type: 'work.complexity.assessed', actor: 'agent:supervisor', payload: { assessment: complexity, repoFileCount: files.length } });
   if (complexity.track === 'XL') {
-    deps.ledger.append({ stream: workStream(workId), type: 'work.rejected', actor: 'agent:supervisor', payload: { reason: 'XL: split into smaller work items' } });
-    say(deps, workId, `Complexity **${complexity.score}/10 (XL)**. That's too large to ship as small, safe PRs. ${complexity.rationale} Please split it into independent work items.`);
+    deps.ledger.append({ stream: workStream(workId), type: 'work.split.needed', actor: 'agent:supervisor', payload: { score: complexity.score } });
+    say(deps, workId, `Complexity **${complexity.score}/10 (XL)**. That's too large to ship as small, safe PRs. ${complexity.rationale} Asking the **Architect** to propose a split into independent work items…`);
     return loadWork(deps, workId)!;
   }
   const plan = proposePlan(deps, complexity, manifest, w.grants);

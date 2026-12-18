@@ -4,6 +4,7 @@ import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
 import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
+import { proposeSplit } from './splitter.ts';
 import * as supervisor from './supervisor.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
 
@@ -160,6 +161,11 @@ export class Factory {
 
   #maybeDispatch(w: supervisor.WorkState) {
     if (w.status === 'queued') this.#enqueue(w.id);
+    else if (w.status === 'splitting') {
+      const m = this.manifest();
+      // proposeSplit records its own failures as work.rejected.
+      if (m) void proposeSplit(this.deps, w.id, m);
+    }
   }
 
   #enqueue(workId: string) {
