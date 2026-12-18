@@ -19,9 +19,17 @@ async function getToken(): Promise<string> {
   return token!;
 }
 
+/** Thrown by get/post on a non-2xx response; carries the HTTP status so callers can branch on it. */
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 export async function get<T = any>(path: string): Promise<T> {
   const r = await fetch(path);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText);
+  if (!r.ok) throw new ApiError((await r.json().catch(() => ({}))).error ?? r.statusText, r.status);
   return r.json();
 }
 
@@ -34,7 +42,7 @@ export async function post<T = any>(path: string, body: unknown = {}): Promise<T
     r = await send();
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error ?? r.statusText);
+  if (!r.ok) throw new ApiError(data.error ?? r.statusText, r.status);
   return data;
 }
 

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { useFactory, useHashRoute } from './api';
 import { Badge } from './components/ui';
 import { Agents } from './views/Agents';
+import { Backlog } from './views/Backlog';
 import { Command } from './views/Command';
 import { Ledger } from './views/Ledger';
 import { Run } from './views/Run';
@@ -14,6 +15,7 @@ const NAV = [
   ['command', 'Command', '◈'],
   ['setup', 'Setup', '◎'],
   ['work', 'Work', '✎'],
+  ['backlog', 'Backlog', '☰'],
   ['runs', 'Runs', '▶'],
   ['ledger', 'Ledger', '⛓'],
   ['agents', 'Agents', '⌬'],
@@ -72,6 +74,7 @@ function App() {
         {pageBase === 'command' && <Command state={state} feed={feed} go={go} />}
         {pageBase === 'setup' && <Setup state={state} />}
         {pageBase === 'work' && <Work state={state} route={route} go={go} />}
+        {pageBase === 'backlog' && <Backlog state={state} go={go} />}
         {pageBase === 'runs' && (route[1] ? <Run state={state} id={route[1]} go={go} /> : <Runs state={state} go={go} />)}
         {pageBase === 'ledger' && <Ledger feed={feed} initialStream={ledgerStream} />}
         {pageBase === 'agents' && <Agents state={state} />}
