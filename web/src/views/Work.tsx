@@ -92,7 +92,7 @@ function ProposedSplit({ w }: { w: any }) {
         <div key={r.key}>
           <strong>{r.title}</strong>
           {r.buildsOn.length > 0 && <span className="xs dim"> · builds on {r.buildsOn.join(', ')}</span>}
-          <details><summary className="xs">Request</summary><div className="xs">{r.request}</div></details>
+          <details><summary className="xs">Request</summary><div className="xs" style={{ whiteSpace: 'pre-wrap' }}>{r.request}</div></details>
         </div>
       ))}
       <div className="row">
@@ -128,7 +128,7 @@ function WorkDetail({ w, works, go }: { w: any; works: Record<string, any>; go: 
     <div className="grid-2 narrow-right">
       <Panel title={<>{w.title} <Badge tone={statusTone(w.status)}>{w.status}</Badge></>}>
         <IssueNote issue={w.issue} />
-        <Chat messages={w.messages} busy={busy && !['done', 'failed', 'halted', 'running', 'queued'].includes(w.status)} placeholder="Answer the Supervisor's questions, or say “draft the spec”…" onSend={(text) => post(`/api/work/${w.id}/reply`, { text })} />
+        <Chat messages={w.messages} busy={busy && !['done', 'failed', 'halted', 'running', 'queued', 'rejected', 'split-proposed', 'split', 'blocked'].includes(w.status)} placeholder="Answer the Supervisor's questions, or say “draft the spec”…" onSend={(text) => post(`/api/work/${w.id}/reply`, { text })} />
       </Panel>
       <div className="stack">
         {w.status === 'split-proposed' && <ProposedSplit w={w} />}
@@ -141,7 +141,7 @@ function WorkDetail({ w, works, go }: { w: any; works: Record<string, any>; go: 
               <Meter value={w.scope.score} tone={w.scope.ready ? 'green' : 'amber'} />
               {w.scope.missing?.length > 0 && <div className="xs dim">missing: {w.scope.missing.join(', ')}</div>}
             </>
-          ) : <Empty>Assessing…</Empty>}
+          ) : <Empty>{w.status === 'blocked' ? 'Assessed once the work it builds on is done.' : w.status === 'split' ? 'Split into the work items above.' : 'Assessing…'}</Empty>}
           {w.complexity && (
             <>
               <div className="kv"><span>Complexity</span><strong>{w.complexity.score}/10 · <Badge tone="violet">track {w.complexity.track}</Badge></strong></div>
