@@ -1,4 +1,5 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileCommandFromNodeScript } from '../contracts/test-file.ts';
 import { sha256 } from '../core/canonical.ts';
@@ -92,7 +93,8 @@ export async function treeFiles(mirror: string, ref: string): Promise<string[]> 
 
 export async function removeWorktree(mirror: string, dir: string): Promise<void> {
   await git(mirror, ['worktree', 'remove', '--force', dir]);
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  // A process that is still exiting can add files while the tree is being deleted (ENOTEMPTY), so retry.
+  if (existsSync(dir)) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   await git(mirror, ['worktree', 'prune']);
 }
 

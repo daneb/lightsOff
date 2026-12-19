@@ -112,6 +112,7 @@ async function stage<T>(
   let commit: string | null = null;
   let gates: GateResult[] = [];
   let out: AgentOutcome<T> | undefined;
+  let keepWorktree = false;
   try {
     if (ctx.repo.installCommand) {
       const inst = await execShell(ctx.repo.installCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: 600_000 });
@@ -182,15 +183,22 @@ async function stage<T>(
     const halted = err instanceof Halt || out?.monitor.halted;
     emit(ctx, 'stage.failed', { stageId, role, sliceId: slice?.id ?? null, error: String(err instanceof Error ? err.message : err), halted: !!halted });
     if (halted) {
-      const q = quarantine(deps.config.home, dir, ctx.runId, stageId);
-      emit(ctx, 'stage.quarantined', { stageId, role, path: q }, 'factory:tripwire');
+      try {
+        const q = quarantine(deps.config.home, dir, ctx.runId, stageId);
+        emit(ctx, 'stage.quarantined', { stageId, role, path: q }, 'factory:tripwire');
+      } catch (e) {
+        // The worktree is now the only complete copy of the evidence, so it stays where it is.
+        keepWorktree = true;
+        emit(ctx, 'stage.quarantine-failed', { stageId, role, path: dir, error: String(e) }, 'factory:tripwire');
+      }
       throw err instanceof Halt ? err : new Halt(String(err));
     }
     throw err;
   } finally {
     const reaped = await reapProcessesUnder(dir).catch(() => []);
     if (reaped.length) emit(ctx, 'stage.reaped', { stageId, role, pids: reaped.map((p) => p.pid) }, 'factory:tripwire');
-    await removeWorktree(ctx.mirror, dir);
+    // Throwing here would replace the stage's own outcome: a halt would be recorded as a plain failure.
+    if (!keepWorktree) await removeWorktree(ctx.mirror, dir).catch((e) => emit(ctx, 'stage.cleanup-failed', { stageId, role, path: dir, error: String(e) }));
   }
 }
 

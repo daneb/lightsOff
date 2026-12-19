@@ -10,7 +10,7 @@ A supervised team of AI agents ships it: test-first, least-privilege, in small P
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-22d3ee)](#license)
 [![Node ≥ 24](https://img.shields.io/badge/node-%E2%89%A5%2024-34d399)](#quick-start-60-seconds-no-api-key)
 [![Runs locally](https://img.shields.io/badge/runs-100%25%20local-a78bfa)](#security-model)
-[![Drivers](https://img.shields.io/badge/drivers-Claude%20Code%20%C2%B7%20Copilot-f59e0b)](#bring-your-own-agent)
+[![Drivers](https://img.shields.io/badge/driver-Claude%20Code-f59e0b)](#bring-your-own-agent)
 [![Status: alpha](https://img.shields.io/badge/status-alpha-f87171)](docs/ROADMAP.md)
 
 <img src="docs/images/live-run.png" alt="The lightsOff command dashboard: a run moving through spec, tests, developer, review and security while a rogue agent's run is halted by a tripwire" width="960">
@@ -29,9 +29,9 @@ brings the process a careful senior team would follow, and it enforces that proc
 
 * An **Analyst** maps your environment once, and proves it: SSO, repo access, a clean clone and a **green baseline**.
 * A **Supervisor** won't dispatch vague work. It scores scope readiness, sizes the change and asks precise questions.
-* **Nine specialist agents** (spec, architect, tests, developer, reviewer, security, auditor and more) each work
+* **Specialist agents** (spec, architect, tests, developer, reviewer, security, auditor and more) each work
   in their own throwaway worktree, under a contract that says exactly what they may read, write and run.
-* **Twelve deterministic gates** stand between every hand-off. An LLM never grades its own work.
+* **Deterministic gates** stand between every hand-off. An LLM never grades its own work.
 * **Tripwires** watch for breakouts: canary tokens, decoy credentials, tool-policy violations and scope escapes.
   A critical trip kills the agent, quarantines its workspace and halts the run.
 * An **Auditor** grades every run, including the failed and halted ones. Every event lands on a
@@ -56,10 +56,10 @@ a raw agent gives you none of the controls you'd demand from a human team.
 
 ## Quick start (60 seconds, no API key)
 
-Requires **Node ≥ 24** (built-in TypeScript and `node:sqlite`), **pnpm** and **git**.
+Requires **Node ≥ 24** (built-in TypeScript and `node:sqlite`), **pnpm 11** and **git**, on macOS or Linux.
 
 ```bash
-git clone <this-repo-url> lightsOff && cd lightsOff
+git clone https://github.com/daneb/lightsOff.git && cd lightsOff
 pnpm setup    # install, build the dashboard, create a demo repo at examples/demo-repo
 pnpm start    # → http://127.0.0.1:7431
 ```
@@ -67,12 +67,25 @@ pnpm start    # → http://127.0.0.1:7431
 1. **Setup.** Answer the Analyst. Say `mock` to use the built-in simulation driver (no LLM, no tokens),
    give the absolute path of `examples/demo-repo`, and choose local-only. Add or remove repositories later in
    **Setup → Repositories**. Each one is cloned into a factory-owned mirror and must have a green baseline.
-2. **Work.** Ask for a **slugify** function with a couple of `Given … When … Then …` bullets.
-3. **Command.** Watch the agents work, gates turn green and the ledger fill up in real time.
-4. Try it again with `[simulate-breakout]` in the request, and watch a tripwire catch a rogue agent.
+2. **Work.** Paste this request. It gives a purpose, testable criteria and non-goals; leave those out and the
+   Supervisor asks for them instead of starting.
 
-When you're ready for real work, run `claude auth login` (Claude Code) or `copilot login` (GitHub Copilot),
-then tell the Analyst which one to use.
+   ```text
+   Add a slugify(text) function so consumers stop re-implementing URL slugs.
+
+   - Given "Hello World" when slugify is called then it returns "hello-world"
+   - Given a non-string when slugify is called then it throws a TypeError
+
+   Non-goals: transliteration. Constraint: no new dependencies.
+   ```
+
+3. **Command.** Watch the agents work, gates turn green and the ledger fill up in real time.
+4. Paste it again with `[simulate-breakout]` on a new line at the end, and watch a tripwire catch a rogue agent.
+
+The mock driver only knows how to build this one feature. Real work needs a real driver.
+
+When you're ready, run `claude auth login` and tell the Analyst to switch to Claude Code. Runs then use your own
+Claude plan or API quota, with a budget cap per stage.
 
 ## How it works
 
@@ -130,7 +143,7 @@ Least privilege **and** least knowledge, enforced at every layer:
 | **Permissions** | Each role's contract compiles to the driver's own flags (`--tools`, `--allowedTools`/`--disallowedTools`, `--deny-tool`, `--permission-mode dontAsk`). No MCP servers, no slash commands, no web. |
 | **Environment** | An allow-listed, scrubbed environment. No VCS, cloud or registry tokens reach an agent. A per-stage canary token is planted to catch dumps. |
 | **Knowledge** | The context builder passes only the inputs the contract declares, and records what it withheld. |
-| **Hand-offs** | 12 gates: schema, scope, protected paths, tests-only, tests-red, tests-green, tests-unmodified, diff budget, secret scan, review, security, chain integrity. |
+| **Hand-offs** | 13 gates: schema, scope, protected paths, tests-only, tests-red, tests-green, tests-unmodified, lint, diff budget, secret scan, review, security, chain integrity. |
 | **Tripwires** | Canary leak, decoy access, tool violation (with compound-shell smuggling detection), scope breach, protected path, source tamper, injection markers, budget exceeded, ledger integrity. |
 | **Network** | Loopback-only server, a DNS-rebinding guard, a per-boot token for every mutating request and a strict CSP. |
 
@@ -141,10 +154,10 @@ Honest limits, such as the Docker egress sandbox still being on the roadmap, are
 | Driver | Login | Notes |
 |---|---|---|
 | **Claude Code** | `claude auth login` (enterprise SSO) | Structured output via `--json-schema`, per-stage budget cap with `--max-budget-usd` |
-| **GitHub Copilot CLI** | `copilot login` (enterprise SSO) | Tool rules via `--allow-tool` / `--deny-tool`, credit cap per stage |
+| **GitHub Copilot CLI** (experimental) | `copilot login` (enterprise SSO) | Not yet run against the real CLI. Tool rules via `--allow-tool` / `--deny-tool`, credit cap per stage |
 | **mock** | none | Deterministic simulation for demos, tests and CI. Includes the breakout drill. |
 
-Mix them per role in `factory.config.json`. For example, Claude Code for security reviews and Copilot for code review:
+Mix them per role in `factory.config.json`. For example, Claude Code for security reviews and Copilot (experimental) for code review:
 
 ```json
 {
@@ -177,15 +190,17 @@ To try a stack, create a demo repo with `bash scripts/make-demo-repo.sh <dest> [
 lightsOff is an **early alpha**, and we'd rather tell you exactly where it stands than oversell it:
 
 * ✅ **Solid:** the ledger, contracts, gates, tripwires, worktree isolation, the dashboard and the full pipeline with the mock driver (end-to-end tests on real git, npm and cargo).
-* 🟡 **Partly proven:** stages with real Claude Code. The Copilot driver and the push/PR path haven't had a live end-to-end run yet.
-* 🔜 **Next:** a Docker egress-proxy sandbox, pluggable scanners (gitleaks, osv-scanner, Trivy), resumable runs, signed ledger checkpoints and a public benchmark of yield, mutation score, containment and cost per merged PR.
+* 🟡 **Works, not yet reliable:** real work with Claude Code, up to approved draft PRs. lightsOff builds parts of itself this way. By 19 December 2026 it had made 57 real runs on its own repo: 26 completed, 28 failed (9 on usage limits, 10 over the line budget) and 3 were cut off by a restart. [Every fault we found is written up](docs/SELF-HOSTING.md). Only one real run has been on another repo.
+* 🧪 **Experimental:** the Copilot driver. It is mapped from the CLI's documentation and has never had a live run.
+* 🔜 **Next:** a Docker egress-proxy sandbox, pluggable scanners (gitleaks, osv-scanner, Trivy), signed ledger checkpoints and a public benchmark of yield, mutation score, containment and cost per merged PR.
 
 **Use it today** on small, well-tested repos for XS/S changes, and review the branch before merging.
 **Not yet** for untrusted code or unattended runs. See the [Roadmap](docs/ROADMAP.md) and the [Test plan](docs/TEST-PLAN.md).
 
 ## Contributing
 
-Contributions are very welcome, especially:
+Contributions are very welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems
+[privately](docs/SECURITY.md#reporting-a-vulnerability), not in an issue. We'd especially like help with:
 
 * **Drivers:** more coding agents behind the same contract interface (`src/drivers/`).
 * **Stacks:** detection, install and red/green signatures for more languages (`src/sandbox/workspace.ts`, `src/safety/gates.ts`).

@@ -3,12 +3,13 @@
 Where lightsOff stands, what is known to be broken or missing, and what comes next.
 How we test and prove it is in [TEST-PLAN.md](TEST-PLAN.md).
 
-_Last reviewed: 2026-12-13, at commit `90facaa`._
+_Last reviewed: 2026-12-19, at commit `3f2ae97`._
 
 ## 1. Status: credible alpha, not yet proven
 
-The design is complete and the mechanics are tested with the `mock` driver. With real models it is
-only partly exercised.
+The design is complete and the mechanics are tested with the `mock` driver. With Claude Code it runs end
+to end and builds parts of itself, but fewer than half of those runs completed (26 of 57 by 2026-12-19;
+9 of the 28 failures were usage limits and 10 were over the line budget).
 
 | Area | State | Evidence |
 |---|---|---|
@@ -16,14 +17,14 @@ only partly exercised.
 | Contracts, least-knowledge context, gates | Solid with mock | Unit + e2e tests |
 | Tripwires (canary, decoy, tool policy, scope, tamper) | Solid with mock, partly tuned on real Claude | Breakout drill halts and quarantines; real-run false positives fixed (symlinked paths, benign `cat`/`ls`) |
 | Analyst setup + landscape verification | Works with mock and real Claude | Real Claude extraction call succeeded |
-| Pipeline with real Claude Code | **Partial** | Only the test-engineer stage has run for real (red tests, scoped writes) |
-| Architect / M-track slicing with a real model | **Untested** | |
-| Push / draft-PR path | **Untested for real** | Pushing from the mirror is covered by a test against a local bare origin. It never worked before: the mirror was a `--mirror` remote |
+| Pipeline with real Claude Code | **Works, not yet reliable** | 57 runs on this repo and 1 on another; see [SELF-HOSTING.md](SELF-HOSTING.md) |
+| Architect / M-track slicing with a real model | Works | Multi-slice M and L runs on this repo |
+| Push / draft-PR path | Works | 35 of 35 pushes and 34 of 35 PRs succeeded; the failure was a repo with no GitHub remote |
 | Copilot driver | **Untested** | Flags are mapped from docs; no live run |
 | Dashboard | Works | Verified in the browser against mock runs |
 | Repo stacks: npm, Rust, Bun ([STACKS.md](STACKS.md)) | Works with mock | Full-pipeline e2e on an npm repo with `npm ci` and on a Rust crate with real `cargo`; a real Bun monorepo verified |
 
-Tests: 54/54 pass (`pnpm test`); typecheck passes for backend and web.
+`pnpm test` and the typecheck for backend and web pass, and CI runs both on every PR.
 
 ## 2. Is it usable today?
 
