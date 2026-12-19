@@ -39,6 +39,8 @@ export interface DriverResult {
 
 export interface Driver {
   readonly name: DriverName;
+  /** True when the CLI can't limit the arguments of an allowed command; such agents aren't offered `testFileCommand`. */
+  readonly looseShell?: boolean;
   /** Is the CLI installed and logged in (SSO)? Used by Analyst probes. */
   probe(): Promise<{ installed: boolean; authenticated: boolean; version?: string; detail: string }>;
   run(req: DriverRequest): Promise<DriverResult>;

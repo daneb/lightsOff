@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { newId, canonicalJson } from '../core/canonical.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
+import { isFileCommand } from '../contracts/test-file.ts';
 import { EnvironmentManifest, type AnalystExtraction, type RepoSpec } from '../contracts/schemas.ts';
 import { exec, execShell } from '../sandbox/exec.ts';
 import { repoTestEnv, testEnv } from '../sandbox/env.ts';
@@ -93,7 +94,7 @@ function applyExtraction(draft: DraftManifest, x: AnalystExtraction): { draft: D
     const checked = checkRepoLocation(loc);
     if (!checked.ok) { rejected.push({ location: loc.trim(), error: checked.error }); continue; }
     const location = normalizeLocation(checked.location);
-    if (!d.repos.some((r) => repoKey(r.location) === repoKey(location))) { const id = uniqueRepoId(d.repos, location); d.repos.push({ id, name: id, location, testCommand: x.testCommand }); }
+    if (!d.repos.some((r) => repoKey(r.location) === repoKey(location))) { const id = uniqueRepoId(d.repos, location); d.repos.push({ id, name: id, location, testCommand: x.testCommand, testFileCommand: x.testFileCommand }); }
   }
   for (const c of x.credentials ?? []) if (!d.credentials.some((e) => e.kind === c.kind && e.ref === c.ref)) d.credentials.push({ id: newId('cred'), ...c });
   if (x.push !== undefined) d.permissions.push = x.push;
@@ -277,12 +278,18 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
         ...repo,
         defaultBranch: branch,
         testCommand: repo.testCommand ?? profile.testCommand,
+        // The detected one belongs to the detected suite; an overridden testCommand may run something else.
+        testFileCommand: repo.testFileCommand ?? (repo.testCommand && repo.testCommand !== profile.testCommand ? undefined : profile.testFileCommand),
         lintCommand: repo.lintCommand ?? profile.lintCommand,
         installCommand: repo.installCommand ?? profile.installCommand,
         sourceGlobs: repo.sourceGlobs ?? profile.sourceGlobs,
         testGlobs: repo.testGlobs ?? profile.testGlobs,
       };
       probes.push(recordProbe(deps, { id: 'repo-profile', target: repo.id, ok: !!enriched.testCommand, required: true, detail: enriched.testCommand ? `${profile.stack.join('+') || 'unknown stack'}; ${files.length} files; test: \`${enriched.testCommand}\`` : 'no test command detected: set one in the manifest', data: { ...profile, defaultBranch: branch } }));
+      if (enriched.testFileCommand && !isFileCommand(enriched.testFileCommand)) {
+        probes.push(recordProbe(deps, { id: 'test-file-command', target: repo.id, ok: false, required: false, detail: `\`${enriched.testFileCommand}\` isn't used: \`testFileCommand\` must be plain words with one \`{file}\`, e.g. \`node --test {file}\`.` }));
+        enriched.testFileCommand = undefined;
+      }
       if (enriched.testCommand) {
         let installed = true;
         if (enriched.installCommand) {

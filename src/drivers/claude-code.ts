@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import type { FactoryConfig } from '../core/config.ts';
 import type { AgentContract } from '../contracts/contract.ts';
+import { FILE_SLOT } from '../contracts/test-file.ts';
 import { exec } from '../sandbox/exec.ts';
 import { DECOY_DIR } from '../sandbox/workspace.ts';
 import { extractJson, type Driver, type DriverEvent, type DriverRequest, type DriverResult, type ToolCategory } from './types.ts';
@@ -16,6 +18,18 @@ export function categorize(tool: string): ToolCategory {
   return TOOL_CATEGORY[tool] ?? 'other';
 }
 
+const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Settings that run shell-guard.ts before every Bash call. `|| exit 2` blocks the call when the guard itself fails,
+ * because the CLI treats any other exit code as a pass. `--restricted` ignores the repo's settings, not these.
+ */
+function shellGuardSettings(contract: AgentContract): string {
+  const policy = Buffer.from(JSON.stringify({ shell: contract.shell, shellFileGlobs: contract.shellFileGlobs })).toString('base64url');
+  const command = `${shQuote(process.execPath)} ${shQuote(join(import.meta.dirname, 'shell-guard.ts'))} ${policy} || exit 2`;
+  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 30 }] }] } });
+}
+
 /** Map a driver-neutral contract onto Claude Code CLI permission flags (least privilege). */
 export function claudeArgs(contract: AgentContract, schema: Record<string, unknown>, systemPrompt: string, model?: string): string[] {
   const tools = new Set<string>();
@@ -29,7 +43,11 @@ export function claudeArgs(contract: AgentContract, schema: Record<string, unkno
   }
   if (a.includes('shell') && contract.shell.length) {
     tools.add('Bash');
-    for (const cmd of contract.shell) allow.push(`Bash(${cmd})`, `Bash(${cmd} *)`);
+    for (const cmd of contract.shell) {
+      // The rule for a single-file command is wide; shell-guard.ts narrows it to one test file.
+      if (contract.shellFileGlobs && cmd.includes(FILE_SLOT)) allow.push(`Bash(${cmd.slice(0, cmd.indexOf(FILE_SLOT))}*)`);
+      else allow.push(`Bash(${cmd})`, `Bash(${cmd} *)`);
+    }
   }
   const deny = [
     'WebFetch', 'WebSearch', 'Task', 'Agent',
@@ -53,6 +71,7 @@ export function claudeArgs(contract: AgentContract, schema: Record<string, unkno
   ];
   if (allow.length) args.push('--allowedTools', ...allow);
   args.push('--disallowedTools', ...deny);
+  if (tools.has('Bash') && contract.shellFileGlobs) args.push('--settings', shellGuardSettings(contract));
   if (model) args.push('--model', model);
   return args;
 }
