@@ -5,6 +5,7 @@ import { contractFor } from '../contracts/roles.ts';
 import type { Design, EnvironmentManifest, Slice, Spec } from '../contracts/schemas.ts';
 import { createWorktree, ensureMirror, removeWorktree, repoMap, resolveRef, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
+import { INJECTION_MARKERS } from '../safety/tripwires.ts';
 import { runAgent } from './runtime.ts';
 import { loadWork, workStream, type WorkState } from './supervisor.ts';
 
@@ -47,6 +48,46 @@ function splitProblem(slices: Slice[], itemLimit: number): string | undefined {
   return undefined;
 }
 
+const MAX_TITLE = 120;
+const MAX_CRITERION = 500;
+const MAX_PATH = 200;
+const SLICE_ID = /^[A-Za-z0-9._-]{1,40}$/;
+
+/** Collapse every run of whitespace and Cc/Cf characters into one space, then trim. */
+const oneLine = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
+const hasInjection = (text: string) => INJECTION_MARKERS.some((re) => re.test(text));
+/** A non-empty relative path with no '..' segment, at most MAX_PATH characters. */
+const safePath = (p: string): boolean =>
+  p.length > 0 && p.length <= MAX_PATH && !/^([/\\]|[A-Za-z]:)/.test(p) && !p.split(/[/\\]/).includes('..');
+
+/** Clean architect slice text to one line, check it, then bound it. Never echoes matched marker text. */
+function sanitizeSlices(slices: Slice[]): { slices: Slice[] } | { problem: string } {
+  const out: Slice[] = [];
+  for (const [i, raw] of slices.entries()) {
+    const item = `item ${i + 1}`;
+    const s: Slice = {
+      ...raw,
+      id: oneLine(raw.id),
+      title: oneLine(raw.title),
+      acceptanceCriteria: raw.acceptanceCriteria.map(oneLine),
+      sourcePaths: raw.sourcePaths.map(oneLine),
+      dependsOn: raw.dependsOn.map(oneLine),
+    };
+    const fields: [string, string[]][] = [['id', [s.id]], ['title', [s.title]], ['acceptanceCriteria', s.acceptanceCriteria], ['sourcePaths', s.sourcePaths]];
+    const marked = fields.find(([, values]) => values.some(hasInjection));
+    if (marked) return { problem: `${item} has an injection marker in its ${marked[0]}` };
+    if (!SLICE_ID.test(s.id)) return { problem: `${item} has an invalid id (1 to 40 letters, digits, '.', '-' or '_')` };
+    if (!s.title) return { problem: `${item} has an empty title` };
+    out.push({
+      ...s,
+      title: s.title.slice(0, MAX_TITLE),
+      acceptanceCriteria: s.acceptanceCriteria.map((ac) => ac.slice(0, MAX_CRITERION)),
+      sourcePaths: s.sourcePaths.filter(safePath),
+    });
+  }
+  return { slices: out };
+}
+
 function expandAc(ac: string, spec: Spec | undefined): string {
   const c = spec?.acceptanceCriteria.find((a) => a.id === ac);
   return c ? `${c.id}: ${c.scenario}. Given ${c.given}, when ${c.when}, then ${c.then}` : ac;
@@ -59,12 +100,12 @@ function toItems(parent: WorkState, slices: Slice[], spec: Spec | undefined): Sp
     title: s.title,
     dependsOn: s.dependsOn,
     request: [
-      `Part ${i + 1} of ${slices.length} of ${parent.title}: ${s.title}`,
+      `Part ${i + 1} of ${slices.length} of ${oneLine(parent.title)}: ${s.title}`,
       '',
       'Acceptance criteria:',
       ...s.acceptanceCriteria.map((ac) => `- ${expandAc(ac, spec)}`),
       '',
-      `Likely files: ${s.sourcePaths.join(', ')}`,
+      ...(s.sourcePaths.length ? [`Likely files: ${s.sourcePaths.join(', ')}`] : []),
       ...(s.dependsOn.length ? [`Builds on: ${s.dependsOn.map((d) => titles.get(d)).join(', ')}`] : []),
     ].join('\n'),
   }));
@@ -109,6 +150,9 @@ export async function proposeSplit(deps: FactoryDeps, workId: string, manifest: 
     } finally {
       await removeWorktree(mirror, dir);
     }
+    const sanitized = sanitizeSlices(slices);
+    if ('problem' in sanitized) return void reject(sanitized.problem);
+    slices = sanitized.slices;
     const problem = splitProblem(slices, itemLimit);
     if (problem) return void reject(problem);
     const items = toItems(w, slices, spec);
