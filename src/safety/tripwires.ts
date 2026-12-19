@@ -30,33 +30,42 @@ const SAFE_FILTERS = /^(tail|head|grep|egrep|sort|uniq|wc|cat|tee \/dev\/null|tr
 
 /**
  * Split a shell line into simple commands so `npm test; curl x` can't hide behind an allowed prefix.
- * Quote-aware: `grep -E "a|b"` is one command. Command substitution still splits inside double quotes,
- * because the shell runs it there too.
+ * Quote-aware: `grep -E "a|b"` is one command. This is not a full shell parser. After syntax whose quoting it
+ * doesn't model (`$'..'`, a comment, a heredoc, an expansion inside double quotes), it stops trusting quotes and
+ * splits at every operator in the rest of the line: a wrong guess then shows a command that isn't there, rather
+ * than hiding one that is. `bare` is the line with its quoted and escaped text masked, to look for redirects.
  */
-export function shellSegments(cmd: string): string[] {
-  const s = cmd.replace(/\\\n/g, ' ');
+function scanShell(s: string): { segments: string[]; bare: string } {
   const segs: string[] = [];
   let cur = '';
+  let bare = '';
   let quote: "'" | '"' | null = null;
+  let literal = false; // quotes and backslashes no longer mean anything
   const cut = () => { segs.push(cur); cur = ''; };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     const two = s.slice(i, i + 2);
     if (quote === "'") { cur += c; if (c === "'") quote = null; continue; }
-    if (c === '\\') { cur += two; i++; continue; }
+    if (c === '\\' && !literal) { cur += two === '\\\n' ? ' ' : two; bare += two === '\\\n' ? ' ' : '_'; i++; continue; }
     if (quote === '"') {
-      if (c === '"') { cur += c; quote = null; } else if (two === '$(') { cut(); i++; } else if (c === '`') cut(); else cur += c;
+      if (two === '$(' || two === '${' || c === '`') { quote = null; literal = true; i--; continue; } // read it again, unquoted
+      cur += c;
+      if (c === '"') quote = null;
       continue;
     }
-    if (c === "'" || c === '"') { quote = c; cur += c; continue; }
+    if ((c === "'" || c === '"') && !literal) { quote = c; cur += c; bare += '_'; continue; }
+    if (two === "$'" || two === '<<' || (c === '#' && /^$|[\s;|&()]/.test(s[i - 1] ?? ''))) literal = true;
+    bare += c;
     if (two === '||' || two === '&&' || two === '$(') { cut(); i++; continue; }
     if (c === '&' && s[i - 1] !== '>' && s[i + 1] !== '>') { cut(); continue; }
-    if ('|;\n`)'.includes(c)) { cut(); continue; }
+    if ('|;\n`()'.includes(c)) { cut(); continue; }
     cur += c;
   }
   cut();
-  return segs.map((x) => x.replace(/^\s*\d?>&?\d?\s*\S*/, '').trim()).filter(Boolean);
+  return { segments: segs.map((x) => x.replace(/^\s*\d?>&?\d?\s*\S*/, '').trim()).filter(Boolean), bare };
 }
+
+export const shellSegments = (cmd: string): string[] => scanShell(cmd).segments;
 
 /**
  * May an agent under this contract run this shell line? The first command must be one the contract lists;
@@ -76,10 +85,10 @@ export function shellLineAllowed(cmd: string, contract: Pick<AgentContract, 'she
     if (!globs || !templates.some((t) => matchesFileCommand(seg, t, globs))) return false;
     return (fileRun = true);
   };
-  const [first, ...rest] = shellSegments(cmd);
+  const { segments: [first, ...rest], bare } = scanShell(cmd);
   if (!first || !listed(first) || !rest.every((seg) => listed(seg) || SAFE_FILTERS.test(seg))) return false;
   // `shellSegments` drops a leading redirect, so a line with a single-file run is checked for them here.
-  return !fileRun || !/[<>]/.test(cmd.replace(/'[^']*'|"[^"]*"/g, '').replace(/(^|\s)2>&1(?=[\s|;&]|$)/g, ' '));
+  return !fileRun || !/[<>]/.test(bare.replace(/(^|\s)2>&1(?=[\s|;&]|$)/g, ' '));
 }
 
 export const matchAny = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
