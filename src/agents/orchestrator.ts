@@ -43,6 +43,8 @@ export class Factory {
   readonly #runs = new Map<string, RunHandle>();
   readonly #pendingDesign = new Map<string, (ok: boolean) => void>();
   readonly #queue: string[] = [];
+  /** workId → its split in progress. */
+  readonly #splits = new Map<string, Promise<void>>();
   #active = 0;
   readonly maxParallelRuns: number;
   /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
@@ -80,16 +82,16 @@ export class Factory {
       }
     }
     ledger.subscribe((e) => this.#onWorkEnded(e));
-    this.#recoverSplits(m);
+    this.#recoverSplits();
     ledger.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: { chainEvents: chain.count, head: chain.head } });
     return { chainOk: true };
   }
 
   /** Assess blocked works whose dependencies are all done, and retry splits interrupted by a stop. */
-  #recoverSplits(m: EnvironmentManifest | undefined) {
+  #recoverSplits() {
     for (const w of Object.values(this.projector.state.works)) {
       if (w.status === 'blocked' && this.#dependenciesDone(w.dependsOn ?? [])) void this.#assessAndMaybeDispatch(w.id);
-      else if (w.status === 'splitting' && m) void proposeSplit(this.deps, w.id, m);
+      else if (w.status === 'splitting') this.#startSplit(w.id);
     }
   }
 
@@ -179,6 +181,7 @@ export class Factory {
 
   async reply(workId: string, text: string) {
     this.#guard();
+    this.#refuseWhileSplitting(workId);
     if (/\b(draft|write) (the |a )?spec\b/i.test(text)) {
       this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
       return this.draftSpec(workId);
@@ -189,6 +192,7 @@ export class Factory {
 
   async draftSpec(workId: string) {
     this.#guard();
+    this.#refuseWhileSplitting(workId);
     const m = this.manifest();
     if (!m) return supervisor.assess(this.deps, workId, undefined);
     this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: 'Asking the **Spec Writer** to draft a specification (read-only access to the repo)…' } });
@@ -197,6 +201,7 @@ export class Factory {
 
   async acceptSpec(workId: string) {
     this.#guard();
+    this.#refuseWhileSplitting(workId);
     supervisor.acceptSpec(this.deps, workId);
     await this.#assessAndMaybeDispatch(workId);
   }
@@ -250,11 +255,26 @@ export class Factory {
 
   #maybeDispatch(w: supervisor.WorkState) {
     if (w.status === 'queued') this.#enqueue(w.id);
-    else if (w.status === 'splitting') {
-      const m = this.manifest();
-      // proposeSplit records its own failures as work.rejected.
-      if (m) void proposeSplit(this.deps, w.id, m);
+    else if (w.status === 'splitting') this.#startSplit(w.id);
+  }
+
+  /** Start at most one split per work item; proposeSplit records its own failures as work.rejected. */
+  #startSplit(workId: string) {
+    if (this.#splits.has(workId)) return;
+    const m = this.manifest();
+    if (!m) {
+      this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.rejected', actor: 'agent:supervisor', payload: { reason: 'no verified environment to split this work item in' } });
+      this.#say(workId, 'I couldn\'t propose a split: there is no verified environment. Complete **Setup** with the Analyst, then reply here to try again.');
+      return;
     }
+    const split = proposeSplit(this.deps, workId, m)
+      .catch((err) => console.error(`split of work ${workId} failed:`, err))
+      .finally(() => this.#splits.delete(workId));
+    this.#splits.set(workId, split);
+  }
+
+  #refuseWhileSplitting(workId: string) {
+    if (this.#splits.has(workId)) throw httpError(409, `work ${workId}: the Architect is still proposing a split`);
   }
 
   #enqueue(workId: string) {
@@ -377,10 +397,10 @@ export class Factory {
     return { runId: handle.runId };
   }
 
-  /** Test helper: wait until no run is active or queued. */
+  /** Test helper: wait until no run or split is active and nothing is queued. */
   async idle(timeoutMs = 120_000): Promise<void> {
     const until = Date.now() + timeoutMs;
-    while (this.#active > 0 || this.#queue.length > 0) {
+    while (this.#active > 0 || this.#queue.length > 0 || this.#splits.size > 0) {
       if (Date.now() > until) throw new Error('timeout waiting for factory to go idle');
       await new Promise((r) => setTimeout(r, 50));
     }
