@@ -1,5 +1,6 @@
 import type { FactoryConfig } from '../core/config.ts';
 import type { AgentContract } from '../contracts/contract.ts';
+import { FILE_SLOT } from '../contracts/test-file.ts';
 import { exec } from '../sandbox/exec.ts';
 import { extractJson, type Driver, type DriverEvent, type DriverRequest, type DriverResult, type ToolCategory } from './types.ts';
 
@@ -36,6 +37,7 @@ export function copilotArgs(contract: AgentContract, cwd: string, prompt: string
   if (a.includes('edit') || a.includes('write')) for (const g of contract.fs.write) args.push('--allow-tool', `write(${g})`);
   if (a.includes('shell')) {
     for (const cmd of contract.shell) {
+      if (contract.shellFileGlobs && cmd.includes(FILE_SLOT)) continue; // can't be limited to one file here (looseShell)
       const [bin, sub] = cmd.trim().split(/\s+/);
       args.push('--allow-tool', sub && !sub.startsWith('-') ? `shell(${bin} ${sub})` : `shell(${bin})`);
     }
@@ -50,6 +52,8 @@ export function copilotArgs(contract: AgentContract, cwd: string, prompt: string
 
 export class CopilotDriver implements Driver {
   readonly name = 'copilot' as const;
+  /** `--allow-tool` matches a program and subcommand only: `node --test {file}` would become `shell(node)`. */
+  readonly looseShell = true;
   readonly #cfg: FactoryConfig['drivers']['copilot'];
 
   constructor(cfg: FactoryConfig['drivers']['copilot']) {

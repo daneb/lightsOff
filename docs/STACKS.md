@@ -1,8 +1,8 @@
 # Supported repositories
 
 What the Analyst detects when you add a repository, and how the factory installs, tests and scopes
-it. Every value can be overridden per repo in the manifest (`testCommand`, `installCommand`,
-`sourceGlobs`, `testGlobs`). Detection lives in `detectProfile` in `src/sandbox/workspace.ts`.
+it. Every value can be overridden per repo in the manifest (`testCommand`, `testFileCommand`,
+`installCommand`, `sourceGlobs`, `testGlobs`). Detection lives in `detectProfile` in `src/sandbox/workspace.ts`.
 
 | Stack | Detected by | Install (run by the factory, never by agents) | Tests | Agents write tests in |
 |---|---|---|---|---|
@@ -17,6 +17,12 @@ it. Every value can be overridden per repo in the manifest (`testCommand`, `inst
 
 * **A green baseline is required.** Verification installs and runs the tests on a clean checkout
   of the default branch. If install fails, the test run is skipped and the install output is shown.
+* **One test file at a time.** With a `testFileCommand` such as `node --test {file}`, the test engineer
+  and developer iterate on one file and run the full suite once, at the end. The red and green gates
+  always run `testCommand`. It is detected only for Node repos whose `test` script is plainly
+  `node --test ...` with no `pretest` script; set it in the manifest for anything else (plain words, with
+  `{file}` once). `{file}` is one repo-relative path that matches the test globs. The Copilot driver
+  can't limit a command's arguments, so its agents aren't offered the command.
 * **Source scope.** The developer may write only where source lives: top-level `src/`, `lib/`,
   `app/`, `pkg/`, `internal/`, plus each workspace member's `src/` (e.g. `packages/*/src/**`,
   `crates/*/src/**`). Only a repo with no conventional layout falls back to everything.

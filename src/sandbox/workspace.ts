@@ -1,5 +1,6 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileCommandFromNodeScript } from '../contracts/test-file.ts';
 import { sha256 } from '../core/canonical.ts';
 import { exec, type ExecResult } from './exec.ts';
 import { testEnv } from './env.ts';
@@ -207,6 +208,7 @@ function lockTree(path: string): void {
 export interface RepoProfile {
   stack: string[];
   testCommand?: string;
+  testFileCommand?: string;
   lintCommand?: string;
   installCommand?: string;
   testGlobs: string[];
@@ -217,6 +219,7 @@ export interface RepoProfile {
 export function detectProfile(dir: string, files: string[]): RepoProfile {
   const stack: string[] = [];
   let testCommand: string | undefined;
+  let testFileCommand: string | undefined;
   let lintCommand: string | undefined;
   let installCommand: string | undefined;
   const has = (f: string) => existsSync(join(dir, f));
@@ -226,6 +229,8 @@ export function detectProfile(dir: string, files: string[]): RepoProfile {
     const pm = has('bun.lock') || has('bun.lockb') ? 'bun' : has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : 'npm';
     if (pkg.scripts?.test && !/no test specified/.test(pkg.scripts.test)) testCommand = pm === 'bun' ? 'bun run test' : `${pm} test`;
     else if (pm === 'bun' && files.some((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f))) testCommand = 'bun test';
+    // A `pretest` script may build what the tests run against, so a direct `node --test` could test stale code.
+    if (typeof pkg.scripts?.test === 'string' && !pkg.scripts.pretest) testFileCommand = fileCommandFromNodeScript(pkg.scripts.test);
     // A lint script if there is one, else a typecheck script: either way, the repo's own static check.
     if (pkg.scripts?.lint) lintCommand = `${pm} run lint`;
     else if (pkg.scripts?.typecheck) lintCommand = `${pm} run typecheck`;
@@ -265,7 +270,7 @@ export function detectProfile(dir: string, files: string[]): RepoProfile {
     testCommand ??= 'mvn -q test';
   }
   const testGlobs = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/*_test.*', ...extraTestGlobs];
-  return { stack, testCommand, lintCommand, installCommand, testGlobs, sourceGlobs: sourceGlobsFor(files), fileCount: files.length };
+  return { stack, testCommand, testFileCommand, lintCommand, installCommand, testGlobs, sourceGlobs: sourceGlobsFor(files), fileCount: files.length };
 }
 
 /**

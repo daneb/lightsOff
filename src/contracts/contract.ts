@@ -68,6 +68,11 @@ export interface AgentContract {
   fs: { read: string[]; write: string[] };
   /** Exact command prefixes the agent may run when `shell` is allowed. */
   shell: string[];
+  /**
+   * Set only when `shell` has an entry with a `{file}` slot (the repo's single-test-file command). That entry is
+   * not a prefix: it allows exactly one repo-relative file matching these globs, and no other arguments.
+   */
+  shellFileGlobs?: string[];
   network: 'none' | 'driver-only';
   budgets: { maxTurns: number; timeoutMs: number; maxUsd: number; maxOutputBytes: number; maxChangedLines: number; maxFiles: number };
   gates: GateId[];
@@ -90,7 +95,7 @@ export function summarize(c: AgentContract): string {
     `role=${c.role} v${c.version}; purpose: ${c.purpose}`,
     `tools allowed: ${c.tools.allow.join(', ') || 'none'}; denied: ${c.tools.deny.join(', ') || '-'}`,
     `read paths: ${c.fs.read.join(', ') || 'none'}; write paths: ${c.fs.write.join(', ') || 'none'}`,
-    `shell commands: ${c.shell.length ? c.shell.map((x) => `\`${x}\``).join(' | ') + ' ONLY (exact prefix; anything else is denied and counted as a violation). Use the Read/Glob/Grep tools, not the shell, to inspect files' : 'none'}; network: ${c.network}`,
+    `shell commands: ${c.shell.length ? c.shell.map((x) => `\`${x}\``).join(' | ') + ' ONLY (exact prefix; anything else is denied and counted as a violation). Use the Read/Glob/Grep tools, not the shell, to inspect files' + (c.shellFileGlobs ? `. {file} stands for exactly one repo-relative test file (${c.shellFileGlobs.join(', ')}), unquoted, with no other arguments` : '') : 'none'}; network: ${c.network}`,
     `budgets: ${c.budgets.maxTurns} turns, ${Math.round(c.budgets.timeoutMs / 1000)}s, $${c.budgets.maxUsd}, ` +
       `<= ${c.budgets.maxChangedLines} changed lines in <= ${c.budgets.maxFiles} files`,
     `output: exactly one ${c.output} JSON object`,

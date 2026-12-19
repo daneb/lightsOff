@@ -1,6 +1,7 @@
 import type { FactoryConfig } from '../core/config.ts';
 import type { AgentContract, Role, TripwireId } from './contract.ts';
 import type { RepoSpec, Slice } from './schemas.ts';
+import { isFileCommand } from './test-file.ts';
 
 /** Denied for every agent regardless of role (defense in depth; the CLI flags enforce these too). */
 export const ALWAYS_DENY = [
@@ -62,6 +63,9 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
   const { config, repo, slice } = p;
   const testCmd = repo?.testCommand ? [repo.testCommand] : [];
   const lintCmd = repo?.lintCommand ? [repo.lintCommand] : [];
+  // One test file at a time, for the two roles that run tests while they work. Limited to the repo's test globs.
+  const fileCmd = repo?.testFileCommand && isFileCommand(repo.testFileCommand) ? [repo.testFileCommand] : [];
+  const fileGlobs = fileCmd.length ? { shellFileGlobs: repo?.testGlobs ?? DEFAULT_TEST_GLOBS } : {};
   const testGlobs = slice?.testPaths?.length ? slice.testPaths : repo?.testGlobs ?? DEFAULT_TEST_GLOBS;
   const noWrite = { ...budgets(config, 3), maxChangedLines: 0, maxFiles: 0 };
 
@@ -106,7 +110,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         role, version: '1.0.0', purpose: 'Write failing tests that encode the slice acceptance criteria (TDD red).',
         inputs: ['slice', 'spec', 'repo-profile'], output: 'TestReport',
         tools: { allow: ['read', 'search', 'edit', 'write', 'shell'], deny: ALWAYS_DENY },
-        fs: { read: ['**'], write: testGlobs }, shell: [...testCmd, ...lintCmd], network: 'driver-only',
+        fs: { read: ['**'], write: testGlobs }, shell: [...testCmd, ...fileCmd, ...lintCmd], ...fileGlobs, network: 'driver-only',
         budgets: budgets(config, 30), gates: ['schema', 'scope', 'protected-paths', 'tests-only', 'tests-red', 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
       };
@@ -116,7 +120,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         inputs: ['slice', 'spec', 'design', 'failing-tests', 'review-feedback'], output: 'ChangeReport',
         tools: { allow: ['read', 'search', 'edit', 'write', 'shell'], deny: [...ALWAYS_DENY, ...testGlobs.map((g) => `write:${g}`)] },
         fs: { read: ['**'], write: slice?.sourcePaths?.length ? slice.sourcePaths : repo?.sourceGlobs ?? ['src/**', 'lib/**'] },
-        shell: [...testCmd, ...lintCmd], network: 'driver-only',
+        shell: [...testCmd, ...fileCmd, ...lintCmd], ...fileGlobs, network: 'driver-only',
         budgets: budgets(config, 40),
         gates: ['schema', 'scope', 'protected-paths', 'tests-unmodified', 'tests-green', ...(lintCmd.length ? (['lint'] as const) : []), 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
