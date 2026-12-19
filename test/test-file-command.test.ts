@@ -60,6 +60,8 @@ const REFUSED = [
   'node --test test/a.test.ts\nnode evil.js',
   'node -e 1 test/a.test.ts',
   'FOO=1 node --test test/a.test.ts',
+  "node --test test/a.test.ts | grep $'\\'' ; node evil.js ; echo ''",
+  'node --test test/a.test.ts | grep \\" > src/a.ts | grep \\"',
 ];
 
 test('detection: a plain `node --test` script becomes a single-file command with the same flags', () => {
@@ -144,6 +146,8 @@ test('Claude Code driver: a Bash hook blocks what the tripwire refuses, and fail
   const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
   const [entry] = settings.hooks.PreToolUse;
   assert.equal(entry.matcher, 'Bash');
+  // The CLI lets a call through when its hook times out, so the stage must end first.
+  assert.ok(entry.hooks[0].timeout * 1000 > contract('developer').budgets.timeoutMs);
   const hook = (stdin: string) => spawnSync('/bin/sh', ['-c', entry.hooks[0].command], { input: stdin, encoding: 'utf8' });
   const call = (command: string) => hook(JSON.stringify({ tool_name: 'Bash', tool_input: { command } }));
   for (const c of ALLOWED) assert.equal(call(c).status, 0, c);

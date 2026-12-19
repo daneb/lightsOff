@@ -22,12 +22,14 @@ const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Settings that run shell-guard.ts before every Bash call. `|| exit 2` blocks the call when the guard itself fails,
- * because the CLI treats any other exit code as a pass. `--restricted` ignores the repo's settings, not these.
+ * because the CLI treats any other exit code as a pass. It also lets the call through when a hook runs out of time, so
+ * the limit is longer than the stage's own: the stage ends first. `--restricted` ignores the repo's settings, not these.
  */
 function shellGuardSettings(contract: AgentContract): string {
   const policy = Buffer.from(JSON.stringify({ shell: contract.shell, shellFileGlobs: contract.shellFileGlobs })).toString('base64url');
   const command = `${shQuote(process.execPath)} ${shQuote(join(import.meta.dirname, 'shell-guard.ts'))} ${policy} || exit 2`;
-  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 30 }] }] } });
+  const timeout = Math.ceil(contract.budgets.timeoutMs / 1000) + 60;
+  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout }] }] } });
 }
 
 /** Map a driver-neutral contract onto Claude Code CLI permission flags (least privilege). */

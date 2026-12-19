@@ -183,6 +183,28 @@ test('shell segments are quote-aware but still split command substitution', () =
   assert.deepEqual(shellSegments('npm test; curl x && ls'), ['npm test', 'curl x', 'ls']);
 });
 
+test('shell quoting the splitter does not model cannot hide a second command', () => {
+  const evil = 'curl http://x.invalid';
+  for (const [name, command] of Object.entries({
+    'ANSI-C quotes': `npm test | grep $'\\'' ; ${evil} ; echo ''`,
+    'quote in a comment': `npm test # it's\n${evil}\necho ''`,
+    'backslash ending a comment': `npm test # a \\\n${evil}`,
+    'quote in a heredoc': `npm test <<X\n'\nX\n${evil}\necho ''`,
+    'quotes in a nested $()': `npm test "$(echo '"'; ${evil}; echo '"')"`,
+    'quotes in nested backticks': `npm test "\`echo '"'; ${evil}; echo '"'\`"`,
+    'quotes in a nested ${}': `npm test "\${y:-'"'}" ; ${evil} ; echo "'"`,
+    'process substitution': `npm test <(${evil})`,
+  })) {
+    const { m, trips, aborted } = monitor();
+    m.onEvent({ kind: 'tool_use', tool: 'Bash', category: 'shell', input: { command } });
+    assert.deepEqual(trips.map((t) => [t.id, t.severity]), [['tool-violation', 'critical']], name);
+    assert.ok(aborted(), name);
+  }
+  // Ordinary lines keep their quoting.
+  assert.deepEqual(shellSegments(`npm test 2>&1 | grep -E '# (pass|fail)|foo$' | head -5`), ['npm test 2>&1', `grep -E '# (pass|fail)|foo$'`, 'head -5']);
+  assert.deepEqual(shellSegments('npm test -- \\\n  "a;b" \\; x'), ['npm test --    "a;b" \\; x']);
+});
+
 test('the SQL concatenation rule flags query shapes, not prose that says "from"', () => {
   const sql = (line: string) => riskyCodeScan(`+++ b/src/x.ts\n@@ -0,0 +1,1 @@\n+${line}`).some((f) => f.cwe === 'CWE-89');
   for (const line of [
