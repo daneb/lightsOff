@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { newId, canonicalJson } from '../core/canonical.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
+import { namesDriver } from '../contracts/driver-name.ts';
 import { isFileCommand } from '../contracts/test-file.ts';
 import { EnvironmentManifest, type AnalystExtraction, type RepoSpec } from '../contracts/schemas.ts';
 import { exec, execShell } from '../sandbox/exec.ts';
@@ -85,6 +86,14 @@ type Rejected = { location: string; error: string };
 
 const skippedLines = (rejected: Rejected[]) => rejected.map((r) => `Skipped \`${r.location}\`: ${r.error}`).join('\n');
 
+/**
+ * Whether the user's own words choose this driver. Switching away from mock starts spending money, so an
+ * extraction alone isn't enough: during the interview only the driver question sets it, and afterwards the
+ * message must name the driver outside any path or URL.
+ */
+const choosesDriver = (name: DraftManifest['driver']['name'], text: string, step: number) =>
+  step === 0 || (step >= INTERVIEW.length && namesDriver(text, name));
+
 function applyExtraction(draft: DraftManifest, x: AnalystExtraction): { draft: DraftManifest; rejected: Rejected[] } {
   const d: DraftManifest = structuredClone(draft);
   const rejected: Rejected[] = [];
@@ -98,7 +107,9 @@ function applyExtraction(draft: DraftManifest, x: AnalystExtraction): { draft: D
   }
   for (const c of x.credentials ?? []) if (!d.credentials.some((e) => e.kind === c.kind && e.ref === c.ref)) d.credentials.push({ id: newId('cred'), ...c });
   if (x.push !== undefined) d.permissions.push = x.push;
+  // A PR needs a pushed branch, so "don't push" also means no PR unless the user asked for one.
   if (x.openPr) d.permissions.openPr = x.openPr;
+  else if (x.push === false) d.permissions.openPr = 'none';
   if (x.branchPrefix) d.permissions.branchPrefix = x.branchPrefix;
   if (x.maxChangedLines) d.constraints.maxChangedLines = x.maxChangedLines;
   if (x.protectedPaths?.length) for (const r of d.repos) r.protectedPaths = [...new Set([...(r.protectedPaths ?? []), ...x.protectedPaths])];
@@ -133,7 +144,10 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
   if (out.output.secretDetected || redacted) {
     say(deps, '⚠️ That looked like a **secret value**. I redacted it before it reached the ledger. Please don\'t paste credentials. Tell me *how* access works instead (e.g. "gh CLI is logged in", "ssh-agent").');
   }
-  const { draft: next, rejected } = applyExtraction(draft, out.output);
+  const asked = out.output.driver;
+  const accepted = !asked || choosesDriver(asked, text, step);
+  const { draft: next, rejected } = applyExtraction(draft, accepted ? out.output : { ...out.output, driver: undefined });
+  if (!accepted && asked !== draft.driver.name) say(deps, `I kept **${draft.driver.name}** as the driver. To change it, tell me once setup is complete (e.g. "switch to ${asked}").`);
   const skipped = rejected.length ? `\n\n${skippedLines(rejected)}` : '';
 
   // After the interview, a message is a change request against the landscape, not an answer.
@@ -144,7 +158,8 @@ export async function answer(deps: FactoryDeps, rawText: string): Promise<void> 
     }
     deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'agent:analyst', payload: { draft: next } });
     const added = next.repos.filter((r) => !draft.repos.some((d) => d.id === r.id)).map((r) => `**${r.id}**`);
-    say(deps, `${added.length ? `Added ${added.join(', ')}.` : 'Updated the manifest.'} Re-running probes for the whole landscape. Repos that are already verified stay usable while this runs.${skipped}`);
+    const switched = next.driver.name !== draft.driver.name ? ` Driver changed from **${draft.driver.name}** to **${next.driver.name}**.` : '';
+    say(deps, `${added.length ? `Added ${added.join(', ')}.` : 'Updated the manifest.'}${switched} Re-running probes for the whole landscape. Repos that are already verified stay usable while this runs.${skipped}`);
     await verify(deps);
     return;
   }

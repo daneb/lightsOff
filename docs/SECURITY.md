@@ -1,5 +1,17 @@
 # Security Model, Tripwires & Threat Model
 
+## Reporting a vulnerability
+
+Please don't open a public issue. Use **[Report a vulnerability](https://github.com/daneb/lightsOff/security/advisories/new)**
+on the repository's Security tab, which is visible only to the maintainers. Include the commit, the
+driver, what an attacker controls and the smallest steps that reproduce it. Leave out real credentials
+and private code: a ledger or quarantine folder can contain both.
+
+Especially interesting: an agent acting outside its contract without a tripwire, a secret reaching an
+agent or the ledger, a gate that can be bypassed, ledger tampering that still verifies, and requests to
+the local server from another website. The limits listed under [Residual risks](#residual-risks-be-honest)
+are known. lightsOff is an alpha, so only the latest `master` gets fixes.
+
 ## Trust boundaries
 
 ```

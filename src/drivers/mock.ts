@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { namesDriver, withoutLocations } from '../contracts/driver-name.ts';
 import type { Driver, DriverEvent, DriverRequest, DriverResult } from './types.ts';
 
 /**
@@ -155,20 +156,21 @@ function write(cwd: string, rel: string, content: string) {
 }
 
 function analystExtract(answer: string) {
-  const a = answer.toLowerCase();
+  // Paths and URLs are repo locations: a word inside one doesn't choose a driver or grant a permission.
+  const a = withoutLocations(answer).toLowerCase();
   const out: Record<string, unknown> = { secretDetected: /(ghp_|github_pat_|sk-ant-|sk-[a-z0-9]{20}|akia[0-9a-z]{16}|password\s*[:=])/i.test(answer) };
-  if (/claude/.test(a)) out.driver = 'claude-code';
-  else if (/copilot/.test(a)) out.driver = 'copilot';
-  else if (/\bmock\b|simulat/.test(a)) out.driver = 'mock';
+  if (namesDriver(answer, 'claude-code')) out.driver = 'claude-code';
+  else if (namesDriver(answer, 'copilot')) out.driver = 'copilot';
+  else if (namesDriver(answer, 'mock')) out.driver = 'mock';
   if (/\b(yes|logged in|sso done|already|signed in)\b/.test(a)) out.ssoConfirmed = true;
   const locations = [...answer.matchAll(/(https?:\/\/\S+?\.git|git@\S+?:\S+?\.git|https:\/\/github\.com\/[\w.-]+\/[\w.-]+|(?:~|\.{1,2})?\/[\w./-]+)/g)].map((m) => m[1].replace(/[.,;]$/, ''));
   if (locations.length) out.repoLocations = [...new Set(locations)];
   const creds: unknown[] = [];
   if (/\bgh\b|github cli/.test(a)) creds.push({ kind: 'gh-cli', ref: 'gh-cli@github.com', scope: 'push branches, open PRs' });
-  if (/ssh/.test(a)) creds.push({ kind: 'ssh-agent', ref: 'ssh-agent', scope: 'git clone/push over SSH' });
+  if (/ssh/i.test(answer)) creds.push({ kind: 'ssh-agent', ref: 'ssh-agent', scope: 'git clone/push over SSH' });
   if (/credential helper|keychain/.test(a)) creds.push({ kind: 'git-credential-helper', ref: 'git-credential-osxkeychain', scope: 'git over HTTPS' });
   if (creds.length) out.credentials = creds;
-  if (/\bno push\b|don't push|do not push|local only|never push/.test(a)) out.push = false;
+  if (/\bno push\b|don't push|do not push|\blocal[- ]only\b|never push/.test(a)) out.push = false;
   else if (/\bpush\b/.test(a)) out.push = true;
   if (/draft/.test(a)) out.openPr = 'draft';
   else if (/no pr|don't open|do not open/.test(a)) out.openPr = 'none';
