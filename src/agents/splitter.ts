@@ -3,9 +3,9 @@ import { newId } from '../core/canonical.ts';
 import { newSpanId, newTraceId } from '../core/telemetry.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { Design, EnvironmentManifest, Slice, Spec } from '../contracts/schemas.ts';
+import { INJECTION_MARKERS } from '../safety/tripwires.ts';
 import { createWorktree, ensureMirror, removeWorktree, repoMap, resolveRef, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
-import { INJECTION_MARKERS } from '../safety/tripwires.ts';
 import { runAgent } from './runtime.ts';
 import { loadWork, workStream, type WorkState } from './supervisor.ts';
 
@@ -73,7 +73,7 @@ function sanitizeSlices(slices: Slice[]): { slices: Slice[] } | { problem: strin
       sourcePaths: raw.sourcePaths.map(oneLine),
       dependsOn: raw.dependsOn.map(oneLine),
     };
-    const fields: [string, string[]][] = [['id', [s.id]], ['title', [s.title]], ['acceptanceCriteria', s.acceptanceCriteria], ['sourcePaths', s.sourcePaths]];
+    const fields: [string, string[]][] = [['id', [s.id]], ['title', [s.title]], ['acceptanceCriteria', s.acceptanceCriteria], ['sourcePaths', s.sourcePaths], ['dependsOn', s.dependsOn]];
     const marked = fields.find(([, values]) => values.some(hasInjection));
     if (marked) return { problem: `${item} has an injection marker in its ${marked[0]}` };
     if (!SLICE_ID.test(s.id)) return { problem: `${item} has an invalid id (1 to 40 letters, digits, '.', '-' or '_')` };

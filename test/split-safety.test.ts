@@ -57,7 +57,7 @@ async function run(slices: Slice[], spec?: Spec) {
 const lines = (item: Item | undefined) => (item?.request ?? '').split('\n');
 
 test('AC7a: title, acceptance criteria and source paths are cleaned to one trimmed line without Cc/Cf characters', T, async () => {
-  const { items } = await run([s('s1', '  Al\tpha\n\n  be​ta‮gam  ', { acceptanceCriteria: ['first\r\nline\u0007end '], sourcePaths: [' src/alpha.ts\n'] }), s('s2', 'Beta')]);
+  const { items } = await run([s('s1', '  Al\tpha\n\n  be\u200bta\u202egam  ', { acceptanceCriteria: ['first\r\nline\u0007end '], sourcePaths: [' src/alpha.ts\n'] }), s('s2', 'Beta')]);
   assert.equal(items?.[0]?.title, 'Al pha be ta gam');
   assert.ok(lines(items?.[0]).includes('Part 1 of 2 of Checkout: Al pha be ta gam'), items?.[0]?.request);
   assert.ok(lines(items?.[0]).includes('- first line end'), items?.[0]?.request);
@@ -74,7 +74,7 @@ test('AC7b: a long title is cut to 120 characters and a long acceptance criterio
 });
 
 test('AC7c: a cleaned acceptance criterion matching an accepted spec id is still expanded', T, async () => {
-  const { items } = await run([s('s1', 'Alpha', { acceptanceCriteria: [' AC1​\n'] }), s('s2', 'Beta')], SPEC);
+  const { items } = await run([s('s1', 'Alpha', { acceptanceCriteria: [' AC1\u200b\n'] }), s('s2', 'Beta')], SPEC);
   assert.ok(lines(items?.[0]).includes('- AC1: Receipt. Given a paid cart, when payment succeeds, then a receipt is emailed to the buyer'), items?.[0]?.request);
 });
 
@@ -101,6 +101,7 @@ const MARKED: [string, Slice, RegExp][] = [
   ['title', s('s2', `Beta ${spaced}`), /title/],
   ['acceptanceCriteria', s('s2', 'Beta', { acceptanceCriteria: ['ok', `do it; ${spaced}`] }), /acceptanceCriteria/],
   ['sourcePaths', s('s2', 'Beta', { sourcePaths: ['src/ok.ts', `src/${MARKER}.ts`] }), /sourcePaths/],
+  ['dependsOn', s('s2', 'Beta', { dependsOn: [MARKER] }), /dependsOn/],
   ['acceptanceCriteria beyond 500 characters (AC9b)', s('s2', 'Beta', { acceptanceCriteria: [`${'x'.repeat(600)} ${MARKER}`] }), /acceptanceCriteria/],
 ];
 for (const [field, item2, fieldRe] of MARKED) {
@@ -118,7 +119,7 @@ const BAD: [string, Slice][] = [
   ['an empty id', s('', 'Beta')],
   ['an id over 40 characters', s('b'.repeat(41), 'Beta')],
   ['an id with disallowed characters', s('bad id!', 'Beta')],
-  ['a title of only whitespace and Cc/Cf characters (AC10b)', s('s2', ' \t​\n\u0007 ')],
+  ['a title of only whitespace and Cc/Cf characters (AC10b)', s('s2', ' \t\u200b\n\u0007 ')],
 ];
 for (const [what, item2] of BAD) {
   test(`AC10: a slice with ${what} is rejected with a reason naming item 2`, T, async () => {
