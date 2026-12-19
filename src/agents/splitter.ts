@@ -131,6 +131,7 @@ export async function proposeSplit(deps: FactoryDeps, workId: string, manifest: 
   const spec = w.specAccepted ? w.spec : undefined;
   const itemLimit = ITEM_BUDGET_FACTOR * Math.min(manifest.constraints.maxChangedLines, deps.config.budgets.maxChangedLines);
   try {
+    if (!repo) return void reject('the verified environment has no repositories');
     const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
     const dir = join(deps.config.home, 'work', 'splits', newId('sp'));
     await createWorktree(mirror, dir, null, await resolveRef(mirror, repo.defaultBranch ?? 'HEAD'));
