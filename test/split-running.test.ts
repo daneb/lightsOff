@@ -147,3 +147,14 @@ test('AC6-reply: a reply that leaves the work splitting with no verified manifes
   await settle();
   assertSetupRejection(deps, gate, id);
 });
+test('AC1-race: replies sent before the split starts each assess the work, but only one architect call is made', T, async () => {
+  const { deps, gate, f } = setup(); f.boot();
+  const id = newWork(deps);
+  // Neither reply is refused: no split is in progress yet, so both assessments end in `splitting`.
+  await Promise.all([f.reply(id, 'First detail.'), f.reply(id, 'Second detail.')]);
+  await until(() => gate.calls.length > 0, 'architect call');
+  await settle();
+  assert.equal(evs(deps, id).filter((e) => e.type === 'work.split.needed').length, 2);
+  assert.equal(gate.calls.length, 1);
+  gate.release(); await f.idle(5_000);
+});
