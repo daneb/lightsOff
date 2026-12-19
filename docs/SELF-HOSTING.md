@@ -212,6 +212,15 @@ were in protected code, which agents may not touch.
     check against a scratch factory (its own FACTORY_HOME and FACTORY_PORT) found them. UI work
     could get a stage that renders the changed views against a seeded ledger and checks what they
     show.
+39. **An agent can't run one test file, so the test stage can time out.** The tests for slice 2 of the
+    splitter fixes were written in under two minutes. The test engineer then ran the whole suite six
+    times, at about 2.5 minutes each, and hit the 15-minute stage limit. It had tried to run only its
+    own file, but `pnpm test <file>` appends the file to a script that already globs every test, so
+    everything ran. Its contract allows only the repo's test command, so it had no quicker option.
+    The run failed, and the finished slice 1 had to be landed by hand because a failed run opens no
+    PRs. Resubmitting with "run the suite once or twice at most" worked. A per-repo command for a
+    single test file, allowed in the test engineer and developer contracts, would fix the cause. A
+    failed run could also still offer its completed slices as PRs.
 
 ## Lessons
 
