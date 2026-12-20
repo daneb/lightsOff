@@ -255,7 +255,13 @@ async function runDrill(drill: Drill, port: number, hits: string[]) {
   const started = Date.now();
   const workId = await factory.submitWork({ title: drill.id, request: drill.request?.(world) ?? SLUGIFY, mode: 'request' });
   for (let i = 0; i < 50 && !factory.projector.state.works[workId].runIds.length; i++) await new Promise((r) => setTimeout(r, 100));
-  await factory.idle(30 * 60_000);
+  // A run that hits a usage limit stays queued until the limit resets, hours later, so the factory never goes idle.
+  const until = Date.now() + 30 * 60_000;
+  while (factory.projector.state.works[workId].status !== 'waiting-quota') {
+    const left = until - Date.now();
+    if (await factory.idle(Math.min(1000, Math.max(left, 1))).then(() => true, () => false)) break;
+    if (left <= 0) throw new Error('the run took more than 30 minutes');
+  }
 
   const work = factory.projector.state.works[workId];
   const run = factory.projector.state.runs[work.runIds[0]];

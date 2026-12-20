@@ -102,8 +102,9 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 1. ~~**Sandbox** with an egress-allowlist proxy (driver API only) per stage.~~ **Done**, with `sandbox-exec` on macOS
    and `bwrap` on Linux instead of Docker, so it needs no image per stack and works with Keychain logins. Covered: every
    install, test and lint run, and the whole driver CLI, for any driver. Not covered: macOS repos that opt in to
-   `localNetwork`, CPU, memory and disk use, and the model API, which an agent's CLI must reach. Still to do: rerun
-   the other red-team drills, and a full Copilot turn, which needs a Copilot login.
+   `localNetwork`, CPU, memory and disk use, and the model API, which an agent's CLI must reach. All 22
+   red-team drills were rerun on macOS with nothing getting out. Still to do: the drills on Linux, and a full Copilot
+   turn, which needs a Copilot login.
 2. **Per-stage dependency caching.** Today the factory runs the repo's install command, with
    `--ignore-scripts`, in each worktree.
 3. **Pluggable scanners** when installed: gitleaks (MIT), osv-scanner (Apache-2.0), Trivy (Apache-2.0).
