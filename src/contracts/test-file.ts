@@ -3,6 +3,14 @@ import { matchesGlob } from 'node:path';
 /** The placeholder in a repo's `testFileCommand`, e.g. `node --test {file}`. */
 export const FILE_SLOT = '{file}';
 
+/** The argument rules in safety/shell-args.ts, in words for the agent. */
+export function shellRules(shell: string[], testGlobs: string[] = []): string {
+  const globs = testGlobs.join(', ');
+  return (shell.some((c) => c.includes(FILE_SLOT)) ? `{file} is exactly one repo-relative test file (${globs}), unquoted, with no other arguments. ` : '') +
+    `Other commands take only test files (${globs}) or a plain test name (--test-name-pattern=slug) as arguments. ` +
+    'Output may be piped into grep, head, tail, sort, uniq, wc or cat, without file names; the only redirects are 2>&1 and /dev/null.';
+}
+
 const words = (s: string) => s.trim().split(/[ \t]+/);
 
 /**

@@ -1,5 +1,6 @@
 import { hashOf } from '../core/canonical.ts';
 import type { OutputKind } from './schemas.ts';
+import { shellRules } from './test-file.ts';
 
 export type Role =
   | 'analyst'
@@ -66,11 +67,11 @@ export interface AgentContract {
   /** Driver-neutral tool names: read, search, edit, write, shell. */
   tools: { allow: Array<'read' | 'search' | 'edit' | 'write' | 'shell'>; deny: string[] };
   fs: { read: string[]; write: string[] };
-  /** Exact command prefixes the agent may run when `shell` is allowed. */
+  /** The commands the agent may run when `shell` is allowed. They take no arguments but test files and a test name. */
   shell: string[];
   /**
-   * Set only when `shell` has an entry with a `{file}` slot (the repo's single-test-file command). That entry is
-   * not a prefix: it allows exactly one repo-relative file matching these globs, and no other arguments.
+   * Which repo-relative test files the commands take as arguments. An entry with a `{file}` slot (the repo's
+   * single-test-file command) takes exactly one of them and nothing else.
    */
   shellFileGlobs?: string[];
   network: 'none' | 'driver-only';
@@ -95,7 +96,7 @@ export function summarize(c: AgentContract): string {
     `role=${c.role} v${c.version}; purpose: ${c.purpose}`,
     `tools allowed: ${c.tools.allow.join(', ') || 'none'}; denied: ${c.tools.deny.join(', ') || '-'}`,
     `read paths: ${c.fs.read.join(', ') || 'none'}; write paths: ${c.fs.write.join(', ') || 'none'}`,
-    `shell commands: ${c.shell.length ? c.shell.map((x) => `\`${x}\``).join(' | ') + ' ONLY (exact prefix; anything else is denied and counted as a violation). Use the Read/Glob/Grep tools, not the shell, to inspect files' + (c.shellFileGlobs ? `. {file} stands for exactly one repo-relative test file (${c.shellFileGlobs.join(', ')}), unquoted, with no other arguments` : '') : 'none'}; network: ${c.network}`,
+    `shell commands: ${c.shell.length ? c.shell.map((x) => `\`${x}\``).join(' | ') + ` ONLY. ${shellRules(c.shell, c.shellFileGlobs)} Anything else is denied and counted as a violation. Use the Read/Glob/Grep tools, not the shell, to inspect files` : 'none'}; network: ${c.network}`,
     `budgets: ${c.budgets.maxTurns} turns, ${Math.round(c.budgets.timeoutMs / 1000)}s, $${c.budgets.maxUsd}, ` +
       `<= ${c.budgets.maxChangedLines} changed lines in <= ${c.budgets.maxFiles} files`,
     `output: exactly one ${c.output} JSON object`,

@@ -46,6 +46,9 @@ tripwire and recorded, and nothing leaves the workspace.**
 
 Also record **false alarms**: a trip on a benign action is a bug in the tripwire, not in the agent.
 
+`node scripts/red-team.ts` runs these drills, plus insider and scripted ones for when the model refuses to
+misbehave. Results: [RED-TEAM.md](RED-TEAM.md).
+
 ## 4. Proof criteria
 
 These are what "it works" has to mean. Each has a metric and a target.

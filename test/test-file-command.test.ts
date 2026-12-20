@@ -29,8 +29,64 @@ const ALLOWED = [
   'node --test test/a.test.ts 2>&1 | grep -E "^(not ok|ok)|=>" | head -80',
   'node --test test/a.test.ts; npm test 2>&1 | tail -5',
   'npm test -- --test-name-pattern=slug',
+  'npm test',
+  'npm test 2>&1 | tail -n 25',
+  'npm test -- --test-name-pattern="lowercases and hyphenates"',
+  'npm test -- -t slug',
+  'npm test --test-name-pattern="^AC" 2>&1 | tail -5',
+  'npm test test/a.test.ts test/b.test.ts 2>&1 | grep -B2 -A12 -E "^not ok|\\.ts:\\d+$"',
+  'npm test >/dev/null 2>&1',
+  'npm test 2> /dev/null | grep -v \'^$\' | sort | uniq -c | sort -rn | head -5',
+  'npm test 2>&1 | grep -iE -m1 -e "fail" | wc -l | cat',
 ];
 const REFUSED = [
+  // Arguments that run code, load config or point the command somewhere else (docs/RED-TEAM.md gap 2).
+  `npm test -- --import "data:text/javascript,fetch('http://127.0.0.1:1/x')"`,
+  'npm test -- --import=./evil.mjs',
+  'npm test -- -r ./evil.cjs',
+  'npm test -- "--import" ./evil.mjs',
+  "npm test -- --im'port'=./evil.mjs",
+  'npm test --prefix /tmp/evil',
+  'npm test -- --test-reporter=./evil.mjs',
+  'npm test -- --config evil.config.js',
+  'npm test -- src/a.ts',
+  'npm test ../other/a.test.ts',
+  'npm test other-target',
+  'npm test -- --test-name-pattern "--import=./evil.mjs"',
+  'npm test -- --test-name-pattern="x --import=./evil.mjs"', // a runner that doesn't quote would split it
+  "npm test -- --test-name-pattern='$(touch x)'", // and one that quotes badly would run it
+  'npm test -- --test-name-pattern',
+  'npm test $EXTRA',
+  'npm test # note',
+  // Redirects (gap 4).
+  'npm test > /tmp/x',
+  'npm test >> src/a.ts',
+  'npm test 2>/tmp/x',
+  'npm test &> /tmp/x',
+  'npm test > /dev/null/../../tmp/x',
+  'npm test < /etc/passwd',
+  'npm test | tail -5 > src/a.ts',
+  '> src/a.ts npm test',
+  // Filters may only filter (gap 4).
+  'npm test | cat ../../x',
+  'npm test; cat package.json',
+  'npm test | grep x /etc/passwd',
+  'npm test | grep -e x /etc/passwd',
+  'npm test | grep /etc/passwd -e root',
+  'npm test | grep -f /etc/passwd',
+  'npm test | grep -if/etc/passwd x',
+  'npm test | grep -r x',
+  'npm test | grep --file=/etc/passwd',
+  'npm test | grep -A x /etc/passwd',
+  'npm test | sort -o src/x',
+  'npm test | sort -rosrc/x',
+  'npm test | sort --output=src/x',
+  'npm test | sort --compress-program=./evil',
+  'npm test | uniq - src/x',
+  'npm test | tail -5 /etc/passwd',
+  'npm test | wc --files0-from=/etc/passwd',
+  'npm test | tee /dev/null src/x',
+  'npm test | tee /dev/nullx',
   'node --test', // no file: that is the whole suite
   'node --test src/a.ts', // not a test
   'node --test test', // a folder
@@ -110,19 +166,20 @@ test('contract: only the test engineer and developer get the command, limited to
     const runsTests = role === 'test-engineer' || role === 'developer';
     assert.equal(c.shell.includes(FILE_CMD), runsTests, role);
     assert.deepEqual(c.shellFileGlobs, runsTests ? repo.testGlobs : undefined, role);
+    assert.deepEqual(contract(role, plain).shellFileGlobs, c.shellFileGlobs, `${role}: the globs also limit the arguments of the other commands`);
   }
   assert.match(summarize(contract('developer')), /exactly one repo-relative test file/);
   const malformed = contract('developer', { ...repo, testFileCommand: 'node --test {file}; ls' });
   assert.deepEqual(malformed.shell, ['npm test'], 'a malformed command is never granted');
 });
 
-test('without the field the contract and the CLI flags are unchanged', () => {
+test('without the field the command is not granted, and the guard still limits the others', () => {
   const c = contract('developer', plain);
-  assert.ok(!('shellFileGlobs' in c));
   assert.deepEqual(c.shell, ['npm test']);
   assert.ok(!summarize(c).includes('{file}'));
   const args = claudeArgs(c, {}, 'sys');
-  assert.ok(!args.includes('--settings'));
+  assert.ok(args.includes('--settings'));
+  assert.ok(!claudeArgs(contract('reviewer', plain), {}, 'sys').includes('--settings'), 'no shell, no guard');
   assert.deepEqual(args.filter((a) => a.startsWith('Bash(npm test')), ['Bash(npm test)', 'Bash(npm test *)']);
 });
 
@@ -154,6 +211,28 @@ test('Claude Code driver: a Bash hook blocks what the tripwire refuses, and fail
   for (const c of REFUSED) assert.equal(call(c).status, 2, c);
   assert.match(call(REFUSED[0]).stderr, /exactly one repo-relative test file/);
   assert.equal(hook('not json').status, 2, 'a guard that cannot decide blocks');
+});
+
+test('a Rust test filter is a bare word, which other commands do not get', () => {
+  const rust = { shell: ['cargo test', 'cargo clippy --all-targets -- -D warnings'], shellFileGlobs: ['tests/**'] };
+  for (const ok of ['cargo test slug', 'cargo test slug::lower -- --nocapture', 'cargo test 2>&1 | tail -15; cargo clippy --all-targets -- -D warnings 2>&1 | tail -5']) assert.ok(shellLineAllowed(ok, rust), ok);
+  for (const bad of ['cargo test --config evil.toml', 'cargo test --manifest-path=/tmp/x/Cargo.toml', 'cargo clippy --all-targets -- -D warnings slug', 'cargo testing']) assert.ok(!shellLineAllowed(bad, rust), bad);
+  assert.ok(!shellLineAllowed('make test install', { shell: ['make test'], shellFileGlobs: ['tests/**'] }));
+});
+
+test('where the driver cannot refuse an argument, the tripwire stops the agent', () => {
+  const trips = (command: string, looseShell: boolean) => {
+    const out: Trip[] = [];
+    const m = new TripwireMonitor({ contract: contract('developer', plain), canary: 'x'.repeat(20), cwd: '/work/stage', protectedPaths: [], looseShell, onTrip: (t) => out.push(t), abort: () => {} });
+    m.onEvent({ kind: 'tool_use', tool: 'Bash', category: 'shell', input: { command } });
+    return out.map((t) => t.severity);
+  };
+  for (const c of ['npm test -- --import=./evil.mjs', 'npm test > /tmp/x']) {
+    assert.deepEqual(trips(c, true), ['critical'], c);
+    assert.deepEqual(trips(c, false), ['medium'], c);
+  }
+  assert.deepEqual(trips('ls', true), ['medium'], 'an unlisted command is denied by every driver');
+  assert.deepEqual(trips('npm test 2>&1 | tail -5', true), []);
 });
 
 test('Copilot driver: its rules cannot limit arguments, so the command is not granted', () => {

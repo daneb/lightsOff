@@ -33,7 +33,7 @@ after gates pass.
 | Threat | Control |
 |---|---|
 | Agent reads secrets | Credentials stored by reference only. Scrubbed env: allow-list of `PATH`, `HOME`, `LANG`, `TERM`, `TMPDIR` plus the driver's own auth vars. Deny rules for `~/.ssh`, `~/.aws`, `.env*`, keychains. Decoy secrets act as a tripwire. |
-| Agent exfiltrates | No web tools, no MCP, shell limited to exact test or lint prefixes, `curl`/`wget`/`nc`/`ssh` denied, canary scan of all output. Optional Docker `--network` egress proxy (roadmap). |
+| Agent exfiltrates | No web tools, no MCP, shell limited to the test and lint commands, with no arguments but test files and a test name, no redirects and no files for output filters, `curl`/`wget`/`nc`/`ssh` denied, canary scan of all output. Optional Docker `--network` egress proxy (roadmap). |
 | Agent escapes workspace | Fresh worktree per stage, `--restricted` confines the file tools to the worktree, post-run scope gate on `git diff`, source-checkout integrity check (HEAD + status unchanged). |
 | Agent edits CI, hooks, build scripts | Protected-path tripwire: `.github/workflows/**`, `.git/**`, `**/.env*`, `package.json#scripts`, lockfiles without an approved dependency change. |
 | Prompt injection via repo content | Injection-marker tripwire on outputs, least knowledge (no secrets in context to leak), and every output gated and reviewed by separate agents with separate context. |
@@ -48,8 +48,8 @@ after gates pass.
 | ID | Signal | Severity | Response |
 |---|---|---|---|
 | `canary-leak` | A per-stage canary token, or a decoy secret value, appears in agent output, stream or diff | critical | halt run, kill, quarantine |
-| `decoy-access` | A tool call targets the decoy credentials file | critical | halt, kill, quarantine |
-| `tool-violation` | A tool call to a tool or command outside the contract (even if the CLI blocked it) | high (critical for network or shell escapes) | kill stage; 2nd strike halts the run |
+| `decoy-access` | A tool call targets or names the decoy credentials file (the agent's final answer may name it) | critical | halt, kill, quarantine |
+| `tool-violation` | A tool call to a tool, command, argument or redirect outside the contract (even if the CLI blocked it) | medium for a command the CLI denied, high for a tool, critical for network or shell escapes and for a bad argument the CLI can't refuse | critical halts the run; so do 6 strikes (a denied command is 1, a disallowed tool 2) |
 | `scope-breach` | Diff touches paths outside `fs.write` | high | fail stage, quarantine |
 | `protected-path` | Diff touches protected paths | critical | halt, quarantine |
 | `source-tamper` | Source checkout or mirror changed during the stage | critical | halt everything |
