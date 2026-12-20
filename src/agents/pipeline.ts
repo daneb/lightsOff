@@ -13,14 +13,15 @@ import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, 
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink } from '../safety/merge-policy.ts';
 import { matchAny } from '../safety/tripwires.ts';
-import { exec, execShell, reapProcessesUnder } from '../sandbox/exec.ts';
-import { repoTestEnv } from '../sandbox/env.ts';
-import { commitStage, createWorktree, ensureMirror, hashFiles, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
+import { exec, reapProcessesUnder } from '../sandbox/exec.ts';
+import { agentRepo, runRepoCommand } from '../sandbox/runs.ts';
+import { sandboxState } from '../sandbox/sandbox.ts';
+import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
 import { commentOnIssueOnce } from './issues.ts';
 import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
-import { runAgent, type AgentOutcome } from './runtime.ts';
+import { runAgent, testRunTimeout, type AgentOutcome } from './runtime.ts';
 import { loadWork, specToMarkdown, workStream, type PlanProposal } from './supervisor.ts';
 
 export const runStream = (id: string) => `run:${id}`;
@@ -69,10 +70,10 @@ async function checkSource(ctx: RunCtx, stageId: string, role: string) {
   }
 }
 
-/** The repo as this role's agent sees it: no single-file command if it is malformed or the driver can't limit it to one test file. */
+/** The repo as this role's agent sees it: its commands go through `factory-run`, with no single-file one if it is malformed or the driver can't limit it to one test file. */
 function repoFor(ctx: RunCtx, role: Role): RepoSpec {
   const usable = !!ctx.repo.testFileCommand && isFileCommand(ctx.repo.testFileCommand) && !ctx.deps.drivers.forRole(role).looseShell;
-  return usable ? ctx.repo : { ...ctx.repo, testFileCommand: undefined };
+  return agentRepo(usable ? ctx.repo : { ...ctx.repo, testFileCommand: undefined });
 }
 
 /**
@@ -115,14 +116,14 @@ async function stage<T>(
   let keepWorktree = false;
   try {
     if (ctx.repo.installCommand) {
-      const inst = await execShell(ctx.repo.installCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: 600_000 });
+      const inst = await runRepoCommand(deps.config, ctx.repo, 'install', ctx.repo.installCommand, { cwd: dir, timeoutMs: 600_000 });
       if (inst.code !== 0) throw new Error(`install failed: ${(inst.stderr || inst.stdout).slice(-300)}`);
     }
     const contract = contractFor(role, { config: deps.config, repo: repoFor(ctx, role), slice });
     contract.budgets.maxChangedLines = ctx.plan.budgets.maxChangedLines;
     contract.budgets.maxFiles = ctx.plan.budgets.maxFiles;
     out = await runAgent<T>(deps, {
-      contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir,
+      contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir, repo: ctx.repo,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
       protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
     });
@@ -153,7 +154,7 @@ async function stage<T>(
       const before = { lines: counted, files: diff.files.length };
       const first = out;
       out = await runAgent<T>(deps, {
-        contract, stream: ctx.stream, stageId, trace: ctx.trace, task: trimTask(counted, budget, ctx.repo.testCommand), cwd: dir,
+        contract, stream: ctx.stream, stageId, trace: ctx.trace, task: trimTask(counted, budget, repoFor(ctx, role).testCommand), cwd: dir, repo: ctx.repo,
         artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints, trim: true }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
         protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
       });
@@ -202,10 +203,8 @@ async function stage<T>(
   }
 }
 
-const testRunTimeout = (config: FactoryDeps['config']) => Math.min(config.budgets.testRunTimeoutMs ?? config.budgets.stageTimeoutMs, config.budgets.stageTimeoutMs);
-
 async function runTests(ctx: RunCtx, dir: string) {
-  return execShell(ctx.repo.testCommand!, { cwd: dir, env: repoTestEnv(ctx.deps.config.home, ctx.repo), timeoutMs: testRunTimeout(ctx.deps.config) });
+  return runRepoCommand(ctx.deps.config, ctx.repo, 'check', ctx.repo.testCommand!, { cwd: dir, timeoutMs: testRunTimeout(ctx.deps.config) });
 }
 
 /**
@@ -218,7 +217,7 @@ async function withoutChanges<T>(dir: string, paths: string[], fn: () => Promise
   if (head.code !== 0) throw new Error(`worktree ${dir} has no HEAD commit; its branch may have been deleted`);
   const saved = new Map<string, Buffer | null>();
   for (const p of paths) {
-    const full = join(dir, p);
+    const full = insideWorktree(dir, p);
     saved.set(p, existsSync(full) ? readFileSync(full) : null);
     const atHead = await exec('git', ['show', `HEAD:${p}`], { cwd: dir, timeoutMs: 30_000 });
     if (atHead.code === 0) writeFileSync(full, atHead.stdout);
@@ -228,7 +227,7 @@ async function withoutChanges<T>(dir: string, paths: string[], fn: () => Promise
     return await fn();
   } finally {
     for (const [p, content] of saved) {
-      const full = join(dir, p);
+      const full = insideWorktree(dir, p);
       if (content === null) rmSync(full, { force: true });
       else { mkdirSync(dirname(full), { recursive: true }); writeFileSync(full, content); }
     }
@@ -343,7 +342,8 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
   const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0, outputs: [] };
-  emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title });
+  const sandbox = await sandboxState(deps.config);
+  emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title, sandbox: sandbox.ok ? sandbox.kind : 'missing' });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
 
   let status: 'completed' | 'halted' | 'failed' = 'completed';
@@ -473,16 +473,17 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
 async function repairTests(ctx: RunCtx, slice: Slice, branch: string, head: string, testGlobs: string[], failure: GateResult): Promise<string> {
   const { deps, plan } = ctx;
   const command = ctx.repo.lintCommand!;
+  const seen = repoFor(ctx, 'test-engineer');
   const details = failure.evidence as { files: string[]; tail: string };
   emit(ctx, 'slice.test-repair', { sliceId: slice.id, files: details.files });
   const r = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: head,
-    task: `The implementation for slice ${slice.id} is done and its tests pass, but \`${command}\` fails in test files (${details.files.join(', ')}). Fix only those errors. Do not change what any test checks. Run \`${command}\` and \`${ctx.repo.testCommand}\` to confirm both pass.${iterateAdvice(repoFor(ctx, 'test-engineer'))} The shell runs only those commands; look at files with the Read, Grep and Glob tools.`,
-    artifacts: { slice: { id: slice.id, title: slice.title }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: ctx.repo.testCommand, lintCommand: command, testGlobs }, 'lint-errors': details.tail },
+    task: `The implementation for slice ${slice.id} is done and its tests pass, but \`${seen.lintCommand}\` fails in test files (${details.files.join(', ')}). Fix only those errors. Do not change what any test checks. Run \`${seen.lintCommand}\` and \`${seen.testCommand}\` to confirm both pass.${iterateAdvice(seen)} The shell runs only those commands; look at files with the Read, Grep and Glob tools.`,
+    artifacts: { slice: { id: slice.id, title: slice.title }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, lintCommand: seen.lintCommand, testGlobs }, 'lint-errors': details.tail },
   }, async (dir) => {
     const diff = await workingDiff(dir);
     const run = await runTests(ctx, dir);
-    const lint = await execShell(command, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: testRunTimeout(deps.config) });
+    const lint = await runRepoCommand(deps.config, ctx.repo, 'check', command, { cwd: dir, timeoutMs: testRunTimeout(deps.config) });
     return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []), testsOnlyGate(diff, testGlobs), testsGreenGate(run), lintGate(lint, command), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff)];
   });
   if (!r.out.ok || r.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: test repair failed (${r.out.error ?? r.gates.find((g) => !g.passed)?.detail})`);
@@ -504,8 +505,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   let testFiles: string[] = [];
   const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: base,
-    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${ctx.repo.testCommand}\` to confirm they fail.${iterateAdvice(testRepo)}${ctx.repo.lintCommand ? ` Run \`${ctx.repo.lintCommand}\` too: your test files must pass it apart from errors that only the missing implementation causes.` : ''} The shell runs only ${testRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
-    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: ctx.repo.testCommand, testFileCommand: testRepo.testFileCommand, testGlobs } },
+    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${testRepo.testCommand}\` to confirm they fail.${iterateAdvice(testRepo)}${testRepo.lintCommand ? ` Run \`${testRepo.lintCommand}\` too: your test files must pass it apart from errors that only the missing implementation causes.` : ''} The shell runs only ${testRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: testRepo.testCommand, testFileCommand: testRepo.testFileCommand, testGlobs } },
   }, async (dir, out) => {
     const diff = await workingDiff(dir);
     testFiles = diff.files.map((f) => f.path);
@@ -537,14 +538,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
     const d = await stage<ChangeReport>(ctx, 'developer', slice, {
       branch, baseRef: head,
-      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${ctx.repo.testCommand}\`.${iterateAdvice(devRepo)} The shell runs only ${devRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
+      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${devRepo.testCommand}\`.${iterateAdvice(devRepo)} The shell runs only ${devRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
       artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
       deferrable: testRepairUsed ? undefined : testLintFailure,
     }, async (dir) => {
       const diff = await workingDiff(dir);
       const after = await hashFiles(dir, testFiles);
       const run = await runTests(ctx, dir);
-      const lint = ctx.repo.lintCommand ? await execShell(ctx.repo.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, ctx.repo), timeoutMs: testRunTimeout(deps.config) }) : null;
+      const lint = ctx.repo.lintCommand ? await runRepoCommand(deps.config, ctx.repo, 'check', ctx.repo.lintCommand, { cwd: dir, timeoutMs: testRunTimeout(deps.config) }) : null;
       const total = await rangeDiff(dir, testCommit, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
       return [
         scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),

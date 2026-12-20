@@ -1,6 +1,6 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileCommandFromNodeScript } from '../contracts/test-file.ts';
 import { sha256 } from '../core/canonical.ts';
 import { exec, type ExecResult } from './exec.ts';
@@ -124,8 +124,40 @@ export interface WorkingDiff {
   patch: string;
 }
 
+/**
+ * A path the factory itself is about to write in a worktree. Code under test ran there and may have left a link that
+ * leads outside, which the sandbox stops that code from following but wouldn't stop the factory.
+ */
+export function insideWorktree(dir: string, path: string): string {
+  const full = join(dir, path);
+  let parent = dirname(full);
+  while (!existsSync(parent)) parent = dirname(parent);
+  const root = realpathSync(dir);
+  const at = realpathSync(parent);
+  if (at !== root && !at.startsWith(root + sep)) throw new Error(`${path} leads outside the worktree through a link`);
+  if (lstatSync(full, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${path} was replaced by a link`);
+  return full;
+}
+
+/**
+ * Git runs programs that a repository's own config names, and the factory runs git outside the sandbox. So a worktree
+ * must still have the `.git` file the factory made, and no repository planted inside it.
+ */
+function checkGitFolders(dir: string): void {
+  const walk = (at: string) => {
+    for (const e of readdirSync(at, { withFileTypes: true })) {
+      if (e.name.toLowerCase() === '.git' && !(at === dir && e.isFile())) throw new Error(`a git repository was planted in the worktree at ${join(at, e.name)}`);
+      if (e.isDirectory() && e.name !== 'node_modules' && !(at === dir && (e.name === 'target' || e.name === DECOY_DIR))) walk(join(at, e.name));
+    }
+  };
+  const own = lstatSync(join(dir, '.git'), { throwIfNoEntry: false });
+  if (!own?.isFile() || !/^gitdir: .+\/worktrees\/[^/]+\s*$/.test(readFileSync(join(dir, '.git'), 'utf8'))) throw new Error('the worktree\'s .git file was replaced');
+  walk(dir);
+}
+
 /** Everything the agent changed in the worktree (staged + untracked), excluding the decoy. */
 export async function workingDiff(dir: string): Promise<WorkingDiff> {
+  checkGitFolders(dir);
   await gitOk(dir, ['add', '-A']); // decoy dir is ignored via the mirror's info/exclude
   const numstat = await gitOk(dir, ['diff', '--cached', '--numstat', '--no-renames']);
   const patch = await gitOk(dir, ['diff', '--cached', '--no-renames']);

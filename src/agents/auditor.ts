@@ -65,7 +65,7 @@ function draftReport(c: ReturnType<typeof complianceFor>): AuditReport {
   ];
   const recommendations: string[] = [];
   if (m.reviewLoops > 0) recommendations.push('Review loops occurred: tighten acceptance criteria or give the developer the reviewer checklist up front.');
-  if (k.tripwires > 0) recommendations.push('Investigate quarantined workspaces; consider the Docker sandbox profile for this repo.');
+  if (k.tripwires > 0) recommendations.push('Investigate quarantined workspaces; check what the agent tried before you run this repo again.');
   if (m.status !== 'completed') recommendations.push('Re-scope the work item: split slices or clarify ACs before re-dispatch.');
   if (!recommendations.length) recommendations.push('No changes recommended; keep the current configuration.');
   return { overall: Math.round(dims.reduce((s, d) => s + d.score, 0) / dims.length), dimensions: dims, compliance: k, findings, recommendations };

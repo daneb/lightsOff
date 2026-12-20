@@ -10,6 +10,7 @@ import { Factory } from '../src/agents/orchestrator.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
 
 const ROOT = join(import.meta.dirname, '..');
+const hasBun = spawnSync('bun', ['--version']).status === 0;
 const hasCargo = spawnSync('cargo', ['--version']).status === 0;
 
 const REQUEST = `Add a slugify(text) function to textkit so consumers stop re-implementing URL slugs.
@@ -19,7 +20,7 @@ const REQUEST = `Add a slugify(text) function to textkit so consumers stop re-im
 Non-goals: transliteration. Constraint: no new dependencies.`;
 
 /** Set up a demo repo of `kind`, verify it, run the slugify work item, and return what happened. */
-async function runOn(kind: 'rust' | 'npm-deps') {
+async function runOn(kind: 'rust' | 'npm-deps' | 'bun') {
   const base = mkdtempSync(join(tmpdir(), `lightsoff-${kind}-`));
   const repo = join(base, 'textkit');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo, kind], { stdio: 'ignore' });
@@ -54,6 +55,12 @@ test('rust: a Cargo crate verifies and goes through the full pipeline', { skip: 
   assert.match(red.detail, /implementation does not exist yet/);
   assert.deepEqual(changed.sort(), ['src/lib.rs', 'src/slugify.rs', 'tests/slugify.rs']);
   assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }), '', 'user checkout untouched');
+});
+
+test('bun: a repo with a bun.lock installs with bun and runs its tests through it', { skip: (!hasBun && 'bun not installed') || (!!process.env.FACTORY_SANDBOXED && 'Bun must list parent folders, which the outer sandbox hides'), timeout: 120_000 }, async () => {
+  const { setup, changed } = await runOn('bun');
+  assert.ok(setup.probes.some((p) => p.id === 'repo-install' && p.ok && /bun install --frozen-lockfile/.test(p.detail)), JSON.stringify(setup.probes));
+  assert.deepEqual(changed.sort(), ['src/index.js', 'src/slugify.js', 'test/slugify.test.js']);
 });
 
 test('npm: a repo with a package-lock installs with npm ci and keeps node_modules out of the branch', { timeout: 120_000 }, async () => {

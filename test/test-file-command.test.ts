@@ -280,7 +280,7 @@ test('pipeline: agents are told to iterate on one file; a manifest value wins an
   assert.equal(r.testFileCommand, 'false {file}');
   assert.equal(run.status, 'completed', run.haltReason);
   for (const role of ['test-engineer', 'developer']) {
-    assert.match(prompts[role], /one test file at a time with `false \{file\}`/, role);
+    assert.match(prompts[role], /one test file at a time with `factory-run test-file \{file\}`/, role);
     assert.match(prompts[role], /full suite only once, at the end/, role);
   }
 });

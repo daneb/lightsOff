@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { FactoryConfig } from '../core/config.ts';
 import type { AgentContract } from '../contracts/contract.ts';
 import { FILE_SLOT } from '../contracts/test-file.ts';
@@ -60,6 +62,21 @@ export class CopilotDriver implements Driver {
     this.#cfg = cfg;
   }
 
+  access(env: NodeJS.ProcessEnv, tmp: string) {
+    const home = homedir();
+    const config = env.COPILOT_HOME ?? join(env.XDG_CONFIG_HOME ?? home, '.copilot');
+    return {
+      bin: this.#cfg.bin,
+      hosts: ['api.github.com', 'github.com', 'api.githubcopilot.com', '*.githubcopilot.com'],
+      // Its own login only. Without one the CLI would use the user's `gh` token, which no agent may have.
+      read: [join(config, 'config.json'), join(home, 'Library', 'Keychains')],
+      // Logs and session state only: its config can name MCP servers to start, outside any sandbox.
+      write: [join(config, 'logs'), join(config, 'session-state')],
+      // It unpacks its own program into a cache; the shared one would be a way to change what the user runs later.
+      env: { COPILOT_CACHE_HOME: join(tmp, 'copilot'), XDG_CACHE_HOME: join(tmp, 'cache') },
+    };
+  }
+
   async probe() {
     const v = await exec(this.#cfg.bin, ['--version'], { cwd: process.cwd(), timeoutMs: 15_000 });
     if (v.code !== 0) return { installed: false, authenticated: false, detail: `${this.#cfg.bin} not found` };
@@ -79,7 +96,7 @@ export class CopilotDriver implements Driver {
     let text = '';
     const emit = (e: DriverEvent) => req.onEvent(e);
 
-    const res = await exec(this.#cfg.bin, args, {
+    const res = await req.exec(this.#cfg.bin, args, {
       cwd: req.cwd,
       env: req.env,
       timeoutMs: req.contract.budgets.timeoutMs,

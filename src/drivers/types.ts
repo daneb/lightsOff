@@ -1,6 +1,7 @@
 import type { DriverName } from '../core/config.ts';
 import type { IssuedContract } from '../contracts/contract.ts';
 import type { OutputKind } from '../contracts/schemas.ts';
+import type { exec } from '../sandbox/exec.ts';
 
 /** Driver-neutral event stream. Every adapter normalizes its CLI output into these. */
 export type DriverEvent =
@@ -13,6 +14,22 @@ export type DriverEvent =
 /** `answer` is the tool some CLIs use to return the final output; it does nothing else. */
 export type ToolCategory = 'read' | 'search' | 'edit' | 'write' | 'shell' | 'web' | 'mcp' | 'subagent' | 'answer' | 'other';
 
+/**
+ * What a driver's CLI needs from the factory's sandbox, beyond its worktree. Paths the CLI may write let code in the
+ * sandbox write them too, so never list one that configures programs (hooks, MCP servers, shell startup files).
+ */
+export interface DriverAccess {
+  /** `host`, `*.host` or `host:port`; without a port, HTTPS only. */
+  hosts: string[];
+  read: string[];
+  write: string[];
+  /** Points the CLI's caches at `tmp`, the run's private folder, instead of shared ones. */
+  env?: Record<string, string>;
+}
+
+/** Runs a program and captures its output, as `exec` in sandbox/exec.ts does. */
+export type Exec = typeof exec;
+
 export interface DriverRequest {
   contract: IssuedContract;
   systemPrompt: string;
@@ -22,6 +39,8 @@ export interface DriverRequest {
   outputJsonSchema: Record<string, unknown>;
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Starts the driver's CLI inside the factory's sandbox. A driver must start every process of a run with this. */
+  exec: Exec;
   signal: AbortSignal;
   onEvent: (event: DriverEvent) => void;
   /** Free-form inputs for the mock driver's deterministic simulation. */
@@ -42,6 +61,8 @@ export interface Driver {
   readonly name: DriverName;
   /** True when the CLI can't limit the arguments of an allowed command. Its agents aren't offered `testFileCommand`, and the tripwire halts them on a bad argument. */
   readonly looseShell?: boolean;
+  /** The CLI it starts and what that needs. Absent: the driver starts no process, and none would be let out. */
+  access?(env: NodeJS.ProcessEnv, tmp: string): DriverAccess & { bin: string };
   /** Is the CLI installed and logged in (SSO)? Used by Analyst probes. */
   probe(): Promise<{ installed: boolean; authenticated: boolean; version?: string; detail: string }>;
   run(req: DriverRequest): Promise<DriverResult>;
