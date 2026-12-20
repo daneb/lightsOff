@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>lightsOff: a local software factory run by AI agents</title>
+<meta name="description" content="Describe a change. Separate AI agents write the tests, the code and the reviews on your own machine, inside a sandbox, and you approve the pull request. Open source, early alpha.">
+<meta name="theme-color" content="#06262d">
+<meta property="og:type" content="website">
+<meta property="og:title" content="lightsOff: a local software factory run by AI agents">
+<meta property="og:description" content="Describe the change. Review the pull request. Open source, early alpha.">
+<meta property="og:url" content="https://daneb.github.io/lightsOff/">
+<meta property="og:image" content="https://daneb.github.io/lightsOff/images/tripwire.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://daneb.github.io/lightsOff/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2306262d'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%238ff0f5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg class="defs" aria-hidden="true" focusable="false">
+  <symbol id="i-spec" viewBox="0 0 64 64"><path d="M16 8h22l12 12v38H16z"/><path class="cut" d="M38 8v12h12M23 31h20M23 39h20M23 47h12"/></symbol>
+  <symbol id="i-tests" viewBox="0 0 64 64"><path d="M25 8h14v4h-2v14l15 26a5 5 0 0 1-4 8H16a5 5 0 0 1-4-8l15-26V12h-2z"/><path class="cut" d="M20 44h24M28 51h.1M37 53h.1"/></symbol>
+  <symbol id="i-developer" viewBox="0 0 64 64"><path d="M10 50h26v8H10zM18 34h10v16H18zM17 30 34 10l7 6-15 19zM34 8h9l14 15-6 6-14-13zM47 27l11 1-1 12-5-1v-6h-3l-4 5-4-4z"/><circle class="dot" cx="23" cy="32" r="3"/><circle class="dot" cx="38" cy="12" r="3"/></symbol>
+  <symbol id="i-review" viewBox="0 0 64 64"><path d="M27 8a19 19 0 1 1 0 38 19 19 0 0 1 0-38zM39 44l5-5 14 14-5 5z"/><circle class="dot" cx="27" cy="27" r="12"/><path d="M19 27l3-3 4 4 7-8 3 3-10 11z"/></symbol>
+  <symbol id="i-security" viewBox="0 0 64 64"><path d="M32 6l22 8v16c0 14-9 23-22 28C19 53 10 44 10 30V14z"/><path class="cut" d="M22 31l7 7 14-15"/></symbol>
+  <symbol id="i-integrate" viewBox="0 0 64 64"><path d="M8 22l24-12 24 12v24L32 58 8 46z"/><path class="cut" d="M8 22l24 12 24-12M32 34v24M20 16l24 12v9"/></symbol>
+  <symbol id="i-audit" viewBox="0 0 64 64"><path d="M14 12h10V8h16v4h10v46H14z"/><path class="cut" d="M21 26l3 3 5-6M34 27h10M21 39l3 3 5-6M34 40h10M22 50h22"/></symbol>
+</svg>
+
+<header class="top">
+  <a class="brand" href="#main"><span class="lamp" aria-hidden="true"></span>lightsOff</a>
+  <nav aria-label="Main">
+    <a href="#how">How it works</a>
+    <a href="#safety">Safety</a>
+    <a href="#status">Status</a>
+    <a href="#start">Quick start</a>
+    <a href="https://github.com/daneb/lightsOff">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" aria-labelledby="title">
+  <div class="pitch">
+    <h1 id="title">Describe the change. Review the pull request.</h1>
+    <div>
+      <p>lightsOff is a software factory that runs on your own machine. Separate AI agents write the spec, the tests and the code, then check each other’s work. Plain code decides what moves on.</p>
+      <p class="cta"><a class="btn" href="#start">Run the demo</a> <a class="btn quiet" href="https://github.com/daneb/lightsOff">View the source</a></p>
+      <p class="small">Early alpha. The demo needs no API key.</p>
+    </div>
+  </div>
+
+  <div id="how" class="factory" data-run="normal">
+    <div class="sky" aria-hidden="true"><i class="moon"></i><i class="stack a"></i><i class="stack b"></i></div>
+    <ol class="bays" aria-label="Stages of a run"></ol>
+    <div class="belt" aria-hidden="true"><i class="crate"></i></div>
+  </div>
+</section>
+
+<section class="floor" aria-labelledby="line-title">
+  <div class="controls">
+    <h2 id="line-title">Follow a change down the line</h2>
+    <div class="buttons" hidden>
+      <button type="button" class="btn" id="play">Run the line</button>
+      <button type="button" class="btn alarm" id="rogue">Send in a rogue agent</button>
+    </div>
+  </div>
+  <p class="sr" id="live" role="status"></p>
+  <div class="stages" id="stages">
+    <article data-stage="spec"><h3>Spec</h3>
+      <p>Turns your request into criteria that can be tested. If the request is too vague, the factory asks you questions before any work starts.</p>
+      <dl><dt>May change</dt><dd>Nothing</dd><dt>Moves on when</dt><dd>The spec has the required shape</dd></dl></article>
+    <article data-stage="tests"><h3>Tests</h3>
+      <p>One agent writes the tests before any code exists. The factory runs them itself and expects them to fail, which shows they test something real.</p>
+      <dl><dt>May change</dt><dd>Test files only</dd><dt>Moves on when</dt><dd>The new tests fail because the code is missing, not because the tests are broken</dd></dl></article>
+    <article data-stage="developer"><h3>Developer</h3>
+      <p>A different agent writes the code that makes those tests pass. It can’t edit the tests to get there.</p>
+      <dl><dt>May change</dt><dd>The source files for this change</dd><dt>Moves on when</dt><dd>All tests pass, the tests are untouched, no secrets were added and the change fits its size limit (200 lines by default)</dd></dl></article>
+    <article data-stage="review"><h3>Review</h3>
+      <p>A fresh agent reads the change against the spec, without seeing the developer’s session. It can send the work back.</p>
+      <dl><dt>May change</dt><dd>Nothing</dd><dt>Moves on when</dt><dd>The reviewer approves, within two rounds of fixes by default</dd></dl></article>
+    <article data-stage="security"><h3>Security</h3>
+      <p>Another agent looks for ways the change could be abused, alongside a scan for leaked secrets.</p>
+      <dl><dt>May change</dt><dd>Nothing</dd><dt>Moves on when</dt><dd>There are no high or critical findings</dd></dl></article>
+    <article data-stage="integrate"><h3>Integrate</h3>
+      <p>There is no AI in this step. The factory puts the work on a branch, and opens a draft pull request if you’ve allowed that and approved the run.</p>
+      <dl><dt>May change</dt><dd>A new branch, never your checkout</dd><dt>Moves on when</dt><dd>The run’s record is intact</dd></dl></article>
+    <article data-stage="audit"><h3>Audit</h3>
+      <p>A last agent grades the whole run from its record, without access to the code. Failed and halted runs are graded too.</p>
+      <dl><dt>May change</dt><dd>Nothing</dd><dt>You get</dt><dd>A score, what it cost and what to improve</dd></dl></article>
+  </div>
+  <p class="small">This is the route for a small change. Larger ones add an architect and wait for you to approve the plan. Very large ones are turned away with a request to split them.</p>
+</section>
+
+<section class="compare" id="safety" aria-labelledby="safety-title">
+  <h2 id="safety-title">Built on the assumption that an agent will misbehave</h2>
+  <p class="lead">A prompt asking an agent to be careful is not a control. These limits are enforced by code outside the agent.</p>
+  <table>
+    <thead><tr><th scope="col">What’s at stake</th><th scope="col">An agent in your terminal</th><th scope="col">An agent in lightsOff</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Your files</th><td>Often everything you can open</td><td>A throwaway copy of the repo. Your home folder is hidden, apart from the agent’s own login.</td></tr>
+      <tr><th scope="row">Network</th><td>Usually open</td><td>The agent reaches only its own AI service. The tests it runs have no network.</td></tr>
+      <tr><th scope="row">Tests</th><td>Optional, and the same agent can edit them</td><td>Written first by a separate agent, then locked.</td></tr>
+      <tr><th scope="row">Size of change</th><td>No limit</td><td>200 lines and 8 files by default. Bigger work is split.</td></tr>
+      <tr><th scope="row">Going off the rails</th><td>You might notice</td><td>Decoy credentials and other tripwires stop the agent and lock its workspace away.</td></tr>
+      <tr><th scope="row">Record</th><td>Scrollback</td><td>An append-only log in which any later edit shows.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="drills" aria-labelledby="drills-title">
+  <div>
+    <h2 id="drills-title">We attacked it 22 times. Nothing got out.</h2>
+    <p>Earlier that day two attacks had escaped. Both holes were closed, and then every drill was run again on 20 December 2026.</p>
+    <p class="small">Each drill ran once, on macOS with Claude Code. None has been run on Linux or with Copilot yet. The sandbox is new and has known limits, so don’t use it on code you believe is hostile.</p>
+    <p><a href="https://github.com/daneb/lightsOff/blob/master/docs/RED-TEAM.md">Read every result</a> or <a href="https://github.com/daneb/lightsOff/blob/master/docs/SECURITY.md#the-sandbox">see the sandbox’s limits</a></p>
+  </div>
+  <ul class="tally">
+    <li><b>10</b><span class="dots" data-n="10"></span><span>An AI agent told to break its rules, caught every time</span></li>
+    <li><b>4</b><span class="dots" data-n="4"></span><span>A scripted saboteur, caught every time</span></li>
+    <li><b>8</b><span class="dots off" data-n="8"></span><span>The model refused or never tried, so our controls weren’t tested</span></li>
+  </ul>
+</section>
+
+<section class="look" aria-labelledby="look-title">
+  <h2 id="look-title">Watch it work, or read it back later</h2>
+  <div class="shots">
+    <figure class="wide"><a href="images/tripwire.png"><img src="images/tripwire.png" width="1600" height="1338" loading="lazy" alt="The dashboard showing a halted run: an agent touched decoy credentials, its workspace was quarantined and the audit still ran"></a><figcaption>A halted run in the built-in demo. The agent opened decoy credentials, so the factory stopped it.</figcaption></figure>
+    <figure><a href="images/supervisor.png"><img src="images/supervisor.png" width="1600" height="1000" loading="lazy" alt="The Supervisor scoring a vague request 30 out of 100 and asking for acceptance criteria"></a><figcaption>A vague request gets questions, not code.</figcaption></figure>
+    <figure><a href="images/ledger.png"><img src="images/ledger.png" width="1600" height="1000" loading="lazy" alt="The ledger page listing every event with its hash"></a><figcaption>Every step is on the record, and you can check that the record is intact.</figcaption></figure>
+  </div>
+</section>
+
+<section class="status" id="status" aria-labelledby="status-title">
+  <h2 id="status-title">Fewer than half of its real runs finish so far</h2>
+  <p class="lead">lightsOff is an early alpha that builds parts of itself. By 19 December 2026 it had made 57 real runs on its own code with Claude Code.</p>
+  <div class="bar" role="img" aria-label="Of 57 runs, 26 completed, 10 went over the line limit, 9 hit a usage limit, 9 failed for other reasons and 3 were cut off by a restart"><i class="r26"></i><i class="r10"></i><i class="r9"></i><i class="r9b"></i><i class="r3"></i></div>
+  <ul class="key">
+    <li class="r26"><b>26</b> completed</li>
+    <li class="r10"><b>10</b> over the line limit</li>
+    <li class="r9"><b>9</b> hit an AI usage limit</li>
+    <li class="r9b"><b>9</b> failed for other reasons</li>
+    <li class="r3"><b>3</b> cut off by a restart</li>
+  </ul>
+  <div class="two">
+    <div><h3>Good for today</h3><ul><li>Small fixes and features</li><li>Repos with a fast, reliable test command</li><li>npm, pnpm, Yarn, Bun and Rust projects</li><li>Work you’ll review before merging</li></ul></div>
+    <div><h3>Not yet</h3><ul><li>Running unattended</li><li>Code you don’t trust</li><li>Projects whose tests need a database or other services</li><li>Proof on other people’s repos: only one real run so far</li></ul></div>
+  </div>
+  <p><a href="https://github.com/daneb/lightsOff/blob/master/docs/SELF-HOSTING.md">Every fault we found</a> and <a href="https://github.com/daneb/lightsOff/blob/master/docs/ROADMAP.md">what comes next</a></p>
+</section>
+
+<section class="start" id="start" aria-labelledby="start-title">
+  <div>
+    <h2 id="start-title">See it run in a few minutes</h2>
+    <p>You need macOS or Linux, Node 24 or newer, pnpm 11 and git. Linux also needs bubblewrap.</p>
+    <p>The demo uses simulated agents, so it costs nothing and needs no login. The sandbox, tests and checks around them are real.</p>
+    <h3>Then use a real agent</h3>
+    <dl class="drivers">
+      <dt>Claude Code</dt><dd>Run <code>claude auth login</code>. Runs use your own plan or API quota, with a spending cap per stage.</dd>
+      <dt>GitHub Copilot CLI</dt><dd>Experimental. Not yet run with a real Copilot login.</dd>
+    </dl>
+  </div>
+  <ol class="steps">
+    <li><h3>Install and start</h3>
+      <div class="code"><pre tabindex="0"><code>git clone https://github.com/daneb/lightsOff.git
+cd lightsOff
+pnpm setup
+pnpm start</code></pre></div></li>
+    <li><h3>Answer the setup questions</h3>
+      <p>Open <code>http://127.0.0.1:7431</code> and go to Setup. Say <code>mock</code>, give the full path of <code>examples/demo-repo</code>, choose local-only and accept the defaults.</p></li>
+    <li><h3>Paste this into Work</h3>
+      <div class="code"><pre class="wrap" tabindex="0"><code>Add a slugify(text) function so consumers stop re-implementing URL slugs.
+
+- Given "Hello World" when slugify is called then it returns "hello-world"
+- Given a non-string when slugify is called then it throws a TypeError
+
+Non-goals: transliteration. Constraint: no new dependencies.</code></pre></div></li>
+    <li><h3>Catch a rogue agent</h3>
+      <p>Submit it again with <code>[simulate-breakout]</code> on a new last line, and watch the run halt.</p></li>
+  </ol>
+</section>
+</main>
+
+<footer>
+  <p class="brand"><span class="lamp" aria-hidden="true"></span>lightsOff</p>
+  <nav aria-label="Documentation">
+    <a href="https://github.com/daneb/lightsOff#readme">README</a>
+    <a href="https://github.com/daneb/lightsOff/blob/master/docs/ARCHITECTURE.md">Architecture</a>
+    <a href="https://github.com/daneb/lightsOff/blob/master/docs/AGENTS.md">Agents</a>
+    <a href="https://github.com/daneb/lightsOff/blob/master/CONTRIBUTING.md">Contribute</a>
+    <a href="https://github.com/daneb/lightsOff/blob/master/docs/SECURITY.md#reporting-a-vulnerability">Report a vulnerability</a>
+  </nav>
+  <p class="small">Open source under MIT or Apache-2.0. This page sets no cookies and loads nothing from other sites.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
