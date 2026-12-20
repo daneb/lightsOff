@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +27,31 @@ const REGISTRIES = [
 
 /** Short on purpose: socket files in a temp folder have a length limit of about 100 characters. Inside a sandbox only its own temp folder is writable. */
 const runFolder = () => realpathSync(mkdtempSync(join(process.env[SANDBOX_MARK] ? tmpdir() : '/tmp', 'lo-')));
+
+/** Give the owner full access to every folder under `dir`, so its contents can be deleted. Never follows a symlink out of it. */
+function unlockFolders(dir: string): void {
+  const st = lstatSync(dir);
+  if (!st.isDirectory()) return;
+  if ((st.mode & 0o700) !== 0o700) chmodSync(dir, (st.mode & 0o777) | 0o700);
+  for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) unlockFolders(join(dir, e.name));
+}
+
+/**
+ * Delete a run's folder. Code under test may leave read-only folders in it, which can't be emptied as they are.
+ * Never throws: this runs after the command, and an error here would replace its result.
+ */
+function removeRunFolder(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    try {
+      unlockFolders(dir);
+      rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      console.error(`[lightsOff] could not delete the temporary folder ${dir}: ${String(err)}`);
+    }
+  }
+}
 
 const proxyEnv = (port: number): NodeJS.ProcessEnv => {
   const url = `http://127.0.0.1:${port}`;
@@ -91,7 +116,7 @@ export async function runRepoCommand(config: Config, repo: Pick<RepoSpec, 'id' |
     return res;
   } finally {
     opened?.gateway.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeRunFolder(dir);
   }
 }
 
@@ -159,7 +184,7 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
   const access = driver.access?.(opts.env, tmp);
   const stop = new AbortController();
   const token = randomBytes(24).toString('hex');
-  const remove = () => rmSync(dir, { recursive: true, force: true });
+  const remove = () => removeRunFolder(dir);
   try {
     const handle = async (argv: string[], res: ServerResponse, gone: AbortSignal) => {
       const command = brokeredCommand(argv, commands!, opts.contract);
