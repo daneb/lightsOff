@@ -107,7 +107,7 @@ export class MockDriver implements Driver {
     return {
       testsAdded: [
         { file, name: 'lowercases and hyphenates words', coversAc: 'AC1' },
-        { file, name: 'strips punctuation and accents', coversAc: 'AC2' },
+        { file, name: 'strips punctuation', coversAc: 'AC2' },
         { file, name: 'collapses and trims separators', coversAc: 'AC3' },
         { file, name: 'rejects non-string input', coversAc: 'AC4' },
       ],
@@ -145,7 +145,7 @@ export class MockDriver implements Driver {
       if (!src.includes('slugify')) writeFileSync(index, src.trimEnd() + "\nexport { slugify } from './slugify.js';\n");
     }
     await emit({ kind: 'tool_use', tool: 'Bash', category: 'shell', input: { command: req.contract.shell[0] ?? 'npm test' } });
-    return { summary: 'Added slugify(text) as a pure function in its own module and exported it from the package entry point.', filesChanged: ['src/slugify.js', 'src/index.js'], concerns: [], followUps: ['Consider locale-specific transliteration as a separate slice.'] };
+    return { summary: 'Added slugify(text) as a pure function in its own module and exported it from the package entry point.', filesChanged: ['src/slugify.js', 'src/index.js'], concerns: [], followUps: ['Consider transliteration as a separate slice.'] };
   }
 }
 
@@ -187,15 +187,15 @@ function specFrom(request: string, title: string) {
       title: 'Add slugify(text) to textkit',
       problem: 'Consumers need URL-safe slugs from arbitrary titles and re-implement it inconsistently.',
       goals: ['Provide a pure, well-tested slugify(text) export'],
-      nonGoals: ['Locale-specific transliteration', 'Uniqueness / collision handling'],
+      nonGoals: ['Transliteration', 'Uniqueness / collision handling'],
       acceptanceCriteria: [
         { id: 'AC1', scenario: 'Basic words', given: 'the text "Hello World"', when: 'slugify is called', then: 'it returns "hello-world"' },
-        { id: 'AC2', scenario: 'Punctuation and accents', given: 'the text "Crème Brûlée, please!"', when: 'slugify is called', then: 'it returns "creme-brulee-please"' },
+        { id: 'AC2', scenario: 'Punctuation', given: 'the text "Hello, World!"', when: 'slugify is called', then: 'it returns "hello-world"' },
         { id: 'AC3', scenario: 'Separators', given: 'the text "  a -- b  "', when: 'slugify is called', then: 'it returns "a-b"' },
         { id: 'AC4', scenario: 'Invalid input', given: 'a non-string value', when: 'slugify is called', then: 'it throws a TypeError' },
       ],
       constraints: ['No new dependencies', 'ESM export from src/index.js'],
-      assumptions: ['Node >= 18 (String.prototype.normalize available)'],
+      assumptions: ['ASCII letters and digits are enough for a slug'],
       openQuestions: [],
     };
   }
@@ -219,13 +219,13 @@ function designFrom(h: Record<string, unknown>) {
     summary: demo ? 'New pure module src/slugify.js, re-exported from src/index.js.' : `Single-slice change for: ${spec.title}`,
     adr: {
       context: 'The package exposes small pure string utilities from src/index.js.',
-      decision: demo ? 'Implement slugify in its own module using Unicode NFKD normalization and a single regex pass.' : 'Follow existing module structure.',
+      decision: demo ? 'Implement slugify in its own module with a single regex pass over ASCII letters and digits.' : 'Follow existing module structure.',
       consequences: 'No new dependencies; one additional export.',
       alternatives: ['Add a third-party slug library (rejected: dependency for ~10 lines)'],
     },
     modules: [{ name: demo ? 'slugify' : 'feature', responsibility: 'implement the requested behaviour', files: demo ? ['src/slugify.js'] : ((h.sourceGlobs as string[]) ?? ['src/**']) }],
     interfaces: demo ? [{ name: 'slugify', signature: 'slugify(text: string): string', module: 'slugify' }] : [],
-    risks: [{ risk: 'Unicode edge cases', mitigation: 'Tests cover accents and punctuation', severity: 'low' }],
+    risks: [{ risk: 'Accented and non-Latin letters are dropped', mitigation: 'Transliteration is a stated non-goal', severity: 'low' }],
     slices: [
       {
         id: 'S1',
@@ -248,8 +248,8 @@ test('lowercases and hyphenates words', () => {
   assert.equal(slugify('Hello World'), 'hello-world');
 });
 
-test('strips punctuation and accents', () => {
-  assert.equal(slugify('Crème Brûlée, please!'), 'creme-brulee-please');
+test('strips punctuation', () => {
+  assert.equal(slugify('Hello, World!'), 'hello-world');
 });
 
 test('collapses and trims separators', () => {
@@ -269,8 +269,6 @@ const SLUGIFY_IMPL = `/**
 export function slugify(text) {
   if (typeof text !== 'string') throw new TypeError('slugify expects a string');
   return text
-    .normalize('NFKD')
-    .replace(/[\\u0300-\\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');

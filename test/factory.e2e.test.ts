@@ -78,6 +78,10 @@ test('end to end: setup → scope → plan → tests(red) → dev(green) → rev
   assert.match(log, /Factory-Role: developer/);
   assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }), '');
   assert.ok(!existsSync(join(repo, 'src/slugify.js')));
+  // The README runs this request as its demo, so the demo must keep to the request's non-goal.
+  const built = execFileSync('git', ['-C', mirror, 'show', `factory/${workId}/s1:src/slugify.js`, `factory/${workId}/s1:test/slugify.test.js`], { encoding: 'utf8' });
+  assert.match(built, /slugify\('Hello World'\)/);
+  assert.doesNotMatch(built + JSON.stringify(run.spec), /normalize|[\u0080-\uffff]/, 'transliteration is a non-goal');
   assert.equal(factory.deps.ledger.verifyChain().ok, true);
 });
 

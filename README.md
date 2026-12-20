@@ -4,8 +4,8 @@
 
 ### The local dark software factory
 
-**Describe the change. Go do something else.**<br>
-A supervised team of AI agents ships it: test-first, least-privilege, in small PRs, with every step on an immutable ledger.
+**Describe the change. Review the pull request.**<br>
+A supervised team of AI agents builds it: test-first, least-privilege, in small PRs, with every step on an immutable ledger.
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-22d3ee)](#license)
 [![Node ≥ 24](https://img.shields.io/badge/node-%E2%89%A5%2024-34d399)](#quick-start-60-seconds-no-api-key)
@@ -21,11 +21,15 @@ A supervised team of AI agents ships it: test-first, least-privilege, in small P
 
 ---
 
-## Sit back. The factory builds.
+## You describe it. The factory builds it.
 
 A *dark factory* runs with the lights off: no one on the floor, because the line is trustworthy enough
-not to need watching. lightsOff applies that idea to software. You bring intent and a repo. The factory
-brings the process a careful senior team would follow, and it enforces that process with code, not prompts.
+not to need watching. lightsOff is working towards that for software. It isn't there yet: this is an
+early alpha, fewer than half of its real runs have completed, and you should stay nearby and review what
+it builds ([Status](#status)).
+
+You bring intent and a repo. The factory brings the process a careful senior team would follow, and it
+enforces that process with code, not prompts.
 
 * An **Analyst** maps your environment once, and proves it: SSO, repo access, a clean clone and a **green baseline**.
 * A **Supervisor** won't dispatch vague work. It scores scope readiness, sizes the change and asks precise questions.
@@ -256,4 +260,4 @@ A few build-only packages pulled in by Vite use other permissive licenses (ISC, 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in lightsOff by you
 shall be dual-licensed as above, without any additional terms or conditions.
 
-<div align="center"><br><sub>Built for teams who want to delegate to AI agents <i>and</i> sleep at night.</sub></div>
+<div align="center"><br><sub>Built for teams who want to delegate to AI agents <i>and</i> see exactly what they did.</sub></div>
