@@ -67,7 +67,7 @@ function Repositories({ s }: { s: any }) {
           <div key={r.id} className="probe">
             <span className={`dot ${st.tone}`} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div><strong>{r.id}</strong> <span className="xs dim">{st.label}</span></div>
+              <div><strong>{r.id}</strong> <span className="xs dim">{st.label}</span>{r.localNetwork && <> <Badge tone="amber">local network allowed</Badge></>}</div>
               <div className="xs dim mono" style={{ overflowWrap: 'anywhere' }}>{r.location}{r.testCommand ? `  ·  ${r.testCommand}` : ''}</div>
             </div>
             <button className="btn ghost" disabled={probing} title={`Remove ${r.id}`} aria-label={`Remove ${r.id}`} onClick={() => remove(r.id)}>Remove</button>

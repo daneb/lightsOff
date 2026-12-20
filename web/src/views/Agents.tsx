@@ -16,7 +16,7 @@ export function Agents({ state }: { state: any }) {
           <Badge tone="sky">{cfg?.pipeline.maxReviewLoops} review loops</Badge>
           <Badge tone="amber">plan approval ≥ {cfg?.pipeline.planApprovalFrom}</Badge>
           <Badge tone="amber">PR approval {cfg?.pipeline.prApproval ? 'on' : 'off'}</Badge>
-          <Badge tone="muted">sandbox {cfg?.sandbox.mode}</Badge>
+          <Badge tone={cfg?.sandbox.mode === 'none' ? 'red' : 'green'}>sandbox {cfg?.sandbox.mode === 'none' ? 'OFF: code runs as you' : 'on'}</Badge>
         </div>
         <div className="xs dim">Protected paths: {cfg?.protectedPaths.map((p: string) => <code key={p}>{p}</code>)}</div>
       </Panel>

@@ -39,7 +39,8 @@ to end and builds parts of itself, but fewer than half of those runs completed (
 * Repos that need services to test (databases, queues, containers).
 * Rust changes that need unit tests inside source files (`#[cfg(test)]` modules): the test engineer
   only writes integration tests under `tests/`, so private functions can't be tested first.
-* Untrusted code. There is no Docker sandbox yet, so the driver CLI runs as your user.
+* Hostile code. Agents and everything they run are in an OS sandbox, but it is new and has
+  [known limits](SECURITY.md#the-sandbox).
 * Unattended or scheduled runs, or anything that pushes without you watching.
 
 ## 3. Known gaps (prioritised)
@@ -63,7 +64,7 @@ to end and builds parts of itself, but fewer than half of those runs completed (
 
 Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 
-* **Code under test runs unsandboxed**, with network access, before anyone reviews it (see 4.1).
+* ~~**Code under test runs unsandboxed**, with network access, before anyone reviews it.~~ **Fixed** (see 4.1).
 * ~~**The allowed test command takes any arguments**~~, ~~**`decoy-access` halts honest work**~~ and ~~**the shell
   tripwire ignores redirects and filter arguments**~~. **Fixed.**
 
@@ -76,7 +77,8 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
    until a human approves the design, and the design must list STRIDE risks.
 6. **Copilot driver unverified.** Run one stage for real and fix the flag mapping.
 7. **Per-stage reinstall is slow.** Every worktree runs the install command again (see 3.10).
-8. **SECURITY.md refers to a "Docker profile" that doesn't exist yet** (see 4.1).
+8. ~~**Code under test runs unsandboxed**, with network access, and SECURITY.md refers to a "Docker profile" that
+   doesn't exist.~~ **Fixed.** Repo commands and driver CLIs run in an OS sandbox (see 4.1).
 
 **P2: quality of life**
 
@@ -97,7 +99,11 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 
 ### Then: harden
 
-1. **Docker sandbox profile** with an egress-allowlist proxy (driver API only) per stage.
+1. ~~**Sandbox** with an egress-allowlist proxy (driver API only) per stage.~~ **Done**, with `sandbox-exec` on macOS
+   and `bwrap` on Linux instead of Docker, so it needs no image per stack and works with Keychain logins. Covered: every
+   install, test and lint run, and the whole driver CLI, for any driver. Not covered: macOS repos that opt in to
+   `localNetwork`, CPU, memory and disk use, and the model API, which an agent's CLI must reach. Still to do: rerun
+   the other red-team drills, and a full Copilot turn, which needs a Copilot login.
 2. **Per-stage dependency caching.** Today the factory runs the repo's install command, with
    `--ignore-scripts`, in each worktree.
 3. **Pluggable scanners** when installed: gitleaks (MIT), osv-scanner (Apache-2.0), Trivy (Apache-2.0).

@@ -39,7 +39,19 @@ export interface FactoryConfig {
   /** Follow-ups from runs that reach integration are filed as GitHub issues; `fileFollowUps[repoId] = false` opts a repo out. */
   issues: { fileFollowUps: Record<string, boolean> };
   telemetry: { otlpEndpoint?: string; serviceName: string };
-  sandbox: { mode: 'worktree' | 'docker'; dockerImage?: string };
+  /**
+   * `os` (default): repo commands and agent CLIs run in the OS sandbox (src/sandbox/sandbox.ts), and nothing runs if
+   * there is none. `none`: no sandbox; code under test runs as you. Extra hosts and paths widen it for every repo.
+   */
+  sandbox: {
+    mode: 'os' | 'none';
+    /** More package registries the install command may reach. */
+    installHosts: string[];
+    /** More hosts a driver's CLI may reach, e.g. a company model gateway. */
+    driverHosts: Partial<Record<DriverName, string[]>>;
+    /** More folders sandboxed commands may read, e.g. a toolchain in an unusual place. */
+    readPaths: string[];
+  };
 }
 
 export const DEFAULT_CONFIG: FactoryConfig = {
@@ -70,7 +82,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
   autoMerge: { repos: {}, ciTimeoutMs: 30 * 60_000, noChecksGraceMs: 3 * 60_000 },
   issues: { fileFollowUps: {} },
   telemetry: { serviceName: 'lightsoff' },
-  sandbox: { mode: 'worktree' },
+  sandbox: { mode: 'os', installHosts: [], driverHosts: {}, readPaths: [] },
 };
 
 function merge<T>(base: T, override: unknown): T {
@@ -87,6 +99,8 @@ export function loadConfig(root = process.cwd(), overrides: Partial<FactoryConfi
   const file = resolve(root, 'factory.config.json');
   const fromFile = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const cfg = merge(merge(DEFAULT_CONFIG, fromFile), overrides);
+  // Older configs say 'worktree' or 'docker'. Neither ever sandboxed anything, so both now mean the default.
+  if ((cfg.sandbox.mode as string) !== 'none') cfg.sandbox.mode = 'os';
   cfg.home = resolve(root, process.env.FACTORY_HOME ?? cfg.home);
   const port = process.env.FACTORY_PORT ?? process.env.PORT;
   if (port) cfg.server.port = Number(port);

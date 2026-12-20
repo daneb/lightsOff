@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { FactoryConfig } from '../core/config.ts';
 import type { AgentContract } from '../contracts/contract.ts';
@@ -87,6 +88,20 @@ export class ClaudeCodeDriver implements Driver {
     this.#cfg = cfg;
   }
 
+  access(env: NodeJS.ProcessEnv, tmp: string) {
+    const home = homedir();
+    const config = env.CLAUDE_CONFIG_DIR ?? join(home, '.claude');
+    const hosts = ['api.anthropic.com', 'platform.claude.com', 'console.anthropic.com'];
+    // Not the whole config folder: it holds the transcripts of the user's other projects.
+    const read = [join(config, '.credentials.json'), join(config, '.claude.json'), join(home, '.claude.json'), join(home, 'Library', 'Keychains')];
+    if (env.ANTHROPIC_BASE_URL) { const u = new URL(env.ANTHROPIC_BASE_URL); hosts.push(`${u.hostname}:${u.port || (u.protocol === 'http:' ? 80 : 443)}`); }
+    if (env.CLAUDE_CODE_USE_BEDROCK) { hosts.push('*.amazonaws.com'); read.push(join(home, '.aws')); }
+    if (env.CLAUDE_CODE_USE_VERTEX) { hosts.push('*.googleapis.com'); read.push(join(home, '.config', 'gcloud')); }
+    if (env.CLAUDE_CODE_USE_FOUNDRY) hosts.push('*.azure.com', 'login.microsoftonline.com');
+    // Only the login file is writable (the CLI renews it). Settings there can name programs to run, outside any sandbox.
+    return { bin: this.#cfg.bin, hosts, read, write: [join(config, '.credentials.json')], env: { CLAUDE_CODE_TMPDIR: tmp } };
+  }
+
   async probe() {
     const v = await exec(this.#cfg.bin, ['--version'], { cwd: process.cwd(), timeoutMs: 15_000 });
     if (v.code !== 0) return { installed: false, authenticated: false, detail: `${this.#cfg.bin} not found` };
@@ -111,7 +126,7 @@ export class ClaudeCodeDriver implements Driver {
     const toolNames = new Map<string, string>();
 
     const emit = (e: DriverEvent) => req.onEvent(e);
-    const res = await exec(this.#cfg.bin, args, {
+    const res = await req.exec(this.#cfg.bin, args, {
       cwd: req.cwd,
       env: req.env,
       input: req.prompt, // prompt via stdin: never visible in `ps`

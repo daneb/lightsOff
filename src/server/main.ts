@@ -15,6 +15,7 @@ import { listBacklog, triageBacklog } from '../agents/backlog.ts';
 import { readIssue, type Gh, type IssueRequest } from '../agents/issues.ts';
 import { githubRepo } from '../safety/merge-policy.ts';
 import { exec } from '../sandbox/exec.ts';
+import { sandboxState } from '../sandbox/sandbox.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -178,6 +179,7 @@ if (import.meta.main) {
   server.listen(config.server.port, config.server.host, () => {
     const head = factory.deps.ledger.head;
     console.log(`\n  lightsOff dark factory  →  http://${config.server.host}:${config.server.port}`);
-    console.log(`  ledger: ${config.home}/ledger.db  (${head.seq} events, head ${head.hash.slice(0, 12)}…, chain ${chainOk ? 'intact' : 'BROKEN: read-only'})\n`);
+    console.log(`  ledger: ${config.home}/ledger.db  (${head.seq} events, head ${head.hash.slice(0, 12)}…, chain ${chainOk ? 'intact' : 'BROKEN: read-only'})`);
+    void sandboxState(config).then((s) => console.log(`  sandbox: ${s.ok ? s.detail : `MISSING. ${s.detail}`}\n`));
   });
 }

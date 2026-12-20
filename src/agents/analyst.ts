@@ -6,8 +6,10 @@ import { contractFor } from '../contracts/roles.ts';
 import { namesDriver } from '../contracts/driver-name.ts';
 import { isFileCommand } from '../contracts/test-file.ts';
 import { EnvironmentManifest, type AnalystExtraction, type RepoSpec } from '../contracts/schemas.ts';
-import { exec, execShell } from '../sandbox/exec.ts';
-import { repoTestEnv, testEnv } from '../sandbox/env.ts';
+import { exec } from '../sandbox/exec.ts';
+import { testEnv } from '../sandbox/env.ts';
+import { runRepoCommand } from '../sandbox/runs.ts';
+import { sandboxState } from '../sandbox/sandbox.ts';
 import { redactSecrets } from '../safety/scanners.ts';
 import { createWorktree, defaultBranch, detectProfile, ensureMirror, isRemote, removeWorktree, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
@@ -247,6 +249,22 @@ function recordProbe(deps: FactoryDeps, p: Probe): Probe {
   return p;
 }
 
+const LOCAL_NETWORK_NOTE = process.platform === 'darwin'
+  ? '`localNetwork` is on: the tests of this repo can reach every server on this machine, not only the ones they start'
+  : '`localNetwork` is on, and changes nothing on Linux: each run has its own private loopback';
+
+/** Why a suite that passes outside may fail in the sandbox, when its output points that way. */
+export function sandboxHint(repo: Pick<RepoSpec, 'localNetwork'>, output: string): string {
+  const blocked = /\bE(PERM|ACCES)\b|operation not permitted|permission denied/i.test(output);
+  if (process.platform === 'darwin' && !repo.localNetwork && blocked && /\b(listen|bind|connect)\b|127\.0\.0\.1|localhost|::1/i.test(output)) {
+    return ' The sandbox blocks local connections, and these tests seem to start a server. To allow them, set `"localNetwork": true` on this repo in the manifest. On macOS its tests can then reach every server on this machine, not only their own.';
+  }
+  if (blocked || /\b(ENOTFOUND|EAI_AGAIN|ENETUNREACH)\b|could not resolve host/i.test(output)) {
+    return ' Tests run in a sandbox with no network and no files outside the worktree, which may be why. For a toolchain in an unusual folder, add it to `sandbox.readPaths` in factory.config.json.';
+  }
+  return '';
+}
+
 const LS_REMOTE_HINT = 'Check that the URL names one repository (owner/repo) and that gh, SSH or your credential helper can read it.';
 
 /** Deterministic verification of every manifest claim. */
@@ -254,6 +272,9 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
   const { draft } = currentDraft(deps);
   deps.ledger.append({ stream: STREAM, type: 'env.probe.started', actor: 'factory:probe', payload: { repos: draft.repos.length } });
   const probes: Probe[] = [];
+
+  const sandbox = await sandboxState(deps.config);
+  probes.push(recordProbe(deps, { id: 'sandbox', target: 'this machine', ok: sandbox.ok, required: true, detail: sandbox.detail }));
 
   const driver = deps.drivers.get(draft.driver.name);
   const dp = await driver.probe();
@@ -266,7 +287,8 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
   }
 
   const verifiedRepos: RepoSpec[] = [];
-  for (const repo of draft.repos) {
+  // Nothing of a repo runs without a sandbox, so there is nothing more to verify.
+  for (const repo of sandbox.ok ? draft.repos : []) {
     const checked = checkRepoLocation(repo.location);
     if (!checked.ok) {
       probes.push(recordProbe(deps, { id: 'repo-access', target: repo.id, ok: false, required: true, detail: `${checked.error.replace(/\.$/, '')}. Remove it from the Repositories panel.` }));
@@ -308,7 +330,7 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
       if (enriched.testCommand) {
         let installed = true;
         if (enriched.installCommand) {
-          const inst = await execShell(enriched.installCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: 600_000 });
+          const inst = await runRepoCommand(deps.config, enriched, 'install', enriched.installCommand, { cwd: dir, timeoutMs: 600_000 });
           installed = inst.code === 0;
           probes.push(recordProbe(deps, { id: 'repo-install', target: repo.id, ok: inst.code === 0, required: true, detail: inst.code === 0 ? `\`${enriched.installCommand}\` ok` : `\`${enriched.installCommand}\` failed (exit ${inst.code}). Set \`installCommand\` in the manifest if this isn't how the repo installs.`, ...(inst.code === 0 ? {} : { output: outputTail(inst.stderr + '\n' + inst.stdout) }) }));
         }
@@ -316,16 +338,18 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
           // Tests can't mean anything without dependencies; don't bury the real problem under test noise.
           probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: false, required: true, detail: 'skipped: dependencies did not install' }));
         } else {
-          const t = await execShell(enriched.testCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: deps.config.budgets.stageTimeoutMs });
+          const t = await runRepoCommand(deps.config, enriched, 'check', enriched.testCommand, { cwd: dir, timeoutMs: deps.config.budgets.stageTimeoutMs });
           const green = t.code === 0;
-          probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: green, required: true, detail: green ? `baseline green in ${t.durationMs}ms` : `\`${enriched.testCommand}\` failed (exit ${t.code}) on a clean checkout of ${branch}. The factory needs a green baseline.`, ...(green ? {} : { output: outputTail(t.stdout + '\n' + t.stderr) }) }));
+          const hint = !green && sandbox.ok && sandbox.kind !== 'off' ? sandboxHint(enriched, `${t.stdout}\n${t.stderr}`) : '';
+          probes.push(recordProbe(deps, { id: 'baseline-tests', target: repo.id, ok: green, required: true, detail: green ? `baseline green in ${t.durationMs}ms` : `\`${enriched.testCommand}\` failed (exit ${t.code}) on a clean checkout of ${branch}. The factory needs a green baseline.${hint}`, ...(green ? {} : { output: outputTail(t.stdout + '\n' + t.stderr) }) }));
           if (green && enriched.lintCommand) {
             // A lint or typecheck command becomes a developer gate only if a clean checkout already passes it.
-            const l = await execShell(enriched.lintCommand, { cwd: dir, env: repoTestEnv(deps.config.home, enriched), timeoutMs: deps.config.budgets.stageTimeoutMs });
+            const l = await runRepoCommand(deps.config, enriched, 'check', enriched.lintCommand, { cwd: dir, timeoutMs: deps.config.budgets.stageTimeoutMs });
             const clean = l.code === 0;
             probes.push(recordProbe(deps, { id: 'baseline-lint', target: repo.id, ok: clean, required: false, detail: clean ? `\`${enriched.lintCommand}\` clean on ${branch}; enforced as a gate` : `\`${enriched.lintCommand}\` fails on a clean checkout of ${branch} (exit ${l.code}), so it isn't used as a gate. Fix the baseline to enable it.`, ...(clean ? {} : { output: outputTail(l.stdout + '\n' + l.stderr) }) }));
             if (!clean) enriched.lintCommand = undefined;
           }
+          if (green && enriched.localNetwork) probes.push(recordProbe(deps, { id: 'local-network', target: repo.id, ok: true, required: false, detail: LOCAL_NETWORK_NOTE }));
           if (green) verifiedRepos.push(enriched);
         }
       }

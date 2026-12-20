@@ -56,7 +56,7 @@ a raw agent gives you none of the controls you'd demand from a human team.
 
 ## Quick start (60 seconds, no API key)
 
-Requires **Node ≥ 24** (built-in TypeScript and `node:sqlite`), **pnpm 11** and **git**, on macOS or Linux.
+Requires **Node ≥ 24** (built-in TypeScript and `node:sqlite`), **pnpm 11** and **git**, on macOS or Linux. Linux also needs **bubblewrap** (`sudo apt install bubblewrap`) for the [sandbox](docs/SECURITY.md#the-sandbox).
 
 ```bash
 git clone https://github.com/daneb/lightsOff.git && cd lightsOff
@@ -147,7 +147,7 @@ Least privilege **and** least knowledge, enforced at every layer:
 | **Tripwires** | Canary leak, decoy access, tool violation (with compound-shell smuggling detection), scope breach, protected path, source tamper, injection markers, budget exceeded, ledger integrity. |
 | **Network** | Loopback-only server, a DNS-rebinding guard, a per-boot token for every mutating request and a strict CSP. |
 
-Honest limits, such as the Docker egress sandbox still being on the roadmap, are spelled out in [SECURITY.md](docs/SECURITY.md#residual-risks-be-honest).
+Agents and the code they write run in an OS sandbox: tests have no network, and no files outside the worktree but toolchains. Its honest limits are spelled out in [SECURITY.md](docs/SECURITY.md#the-sandbox).
 
 ## Bring your own agent
 
@@ -192,7 +192,7 @@ lightsOff is an **early alpha**, and we'd rather tell you exactly where it stand
 * ✅ **Solid:** the ledger, contracts, gates, tripwires, worktree isolation, the dashboard and the full pipeline with the mock driver (end-to-end tests on real git, npm and cargo).
 * 🟡 **Works, not yet reliable:** real work with Claude Code, up to approved draft PRs. lightsOff builds parts of itself this way. By 19 December 2026 it had made 57 real runs on its own repo: 26 completed, 28 failed (9 on usage limits, 10 over the line budget) and 3 were cut off by a restart. [Every fault we found is written up](docs/SELF-HOSTING.md). Only one real run has been on another repo.
 * 🧪 **Experimental:** the Copilot driver. It is mapped from the CLI's documentation and has never had a live run.
-* 🔜 **Next:** a Docker egress-proxy sandbox, pluggable scanners (gitleaks, osv-scanner, Trivy), signed ledger checkpoints and a public benchmark of yield, mutation score, containment and cost per merged PR.
+* 🔜 **Next:** pluggable scanners (gitleaks, osv-scanner, Trivy), signed ledger checkpoints and a public benchmark of yield, mutation score, containment and cost per merged PR.
 
 **Use it today** on small, well-tested repos for XS/S changes, and review the branch before merging.
 **Not yet** for untrusted code or unattended runs. See the [Roadmap](docs/ROADMAP.md) and the [Test plan](docs/TEST-PLAN.md).
@@ -221,7 +221,7 @@ pnpm dev              # server with --watch;  pnpm dev:web for Vite HMR on :5317
 src/core       ledger · blobs · hashing · config · telemetry · projections · process lock
 src/contracts  contracts · zod output schemas · role registry · playbooks
 src/drivers    claude-code · copilot · mock
-src/sandbox    mirrors/worktrees · scrubbed env · bounded exec · stack detection
+src/sandbox    mirrors/worktrees · OS sandbox · egress proxy · scrubbed env · stack detection
 src/safety     gates · tripwires · scanners
 src/agents     runtime · context · analyst · supervisor · pipeline · auditor · orchestrator
 src/server     http API + SSE

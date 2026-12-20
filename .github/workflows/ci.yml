@@ -25,6 +25,9 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
+      # The sandbox the factory runs repo code in. Ubuntu's AppArmor blocks it until it is told otherwise.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test

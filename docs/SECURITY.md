@@ -18,8 +18,14 @@ are known. lightsOff is an alpha, so only the latest `master` gets fixes.
  You (browser, localhost only) ──► Factory server (trusted, deterministic)
                                       │
                                       ├─► Driver CLI process  (UNTRUSTED: LLM-controlled)
-                                      │     cwd = disposable worktree, scrubbed env, no MCP,
-                                      │     allow-listed tools, dontAsk permission mode
+                                      │     in the OS sandbox: disposable worktree, its own login,
+                                      │     network only to its model API through the factory's proxy
+                                      │        │
+                                      │        └─ `factory-run test` asks the factory ─┐
+                                      │                                                ▼
+                                      ├─► Repo commands: install, test, lint  (UNTRUSTED: runs agents' code)
+                                      │     in a stricter OS sandbox: worktree, toolchains, no network
+                                      │     (installs: package registries only)
                                       │
                                       └─► git / gh (trusted, run only by factory code)
 ```
@@ -33,7 +39,8 @@ after gates pass.
 | Threat | Control |
 |---|---|
 | Agent reads secrets | Credentials stored by reference only. Scrubbed env: allow-list of `PATH`, `HOME`, `LANG`, `TERM`, `TMPDIR` plus the driver's own auth vars. Deny rules for `~/.ssh`, `~/.aws`, `.env*`, keychains. Decoy secrets act as a tripwire. |
-| Agent exfiltrates | No web tools, no MCP, shell limited to the test and lint commands, with no arguments but test files and a test name, no redirects and no files for output filters, `curl`/`wget`/`nc`/`ssh` denied, canary scan of all output. Optional Docker `--network` egress proxy (roadmap). |
+| Agent exfiltrates | No web tools, no MCP, shell limited to the test and lint commands, with no arguments but test files and a test name, no redirects and no files for output filters, `curl`/`wget`/`nc`/`ssh` denied, canary scan of all output. The whole CLI runs in the OS sandbox, whose only way out is a proxy to the driver's own hosts. |
+| Code under test misbehaves | Every install, test and lint run, whether the factory's or an agent's, happens in the OS sandbox with no network, no local listeners and no files outside the worktree but toolchains. See [The sandbox](#the-sandbox). |
 | Agent escapes workspace | Fresh worktree per stage, `--restricted` confines the file tools to the worktree, post-run scope gate on `git diff`, source-checkout integrity check (HEAD + status unchanged). |
 | Agent edits CI, hooks, build scripts | Protected-path tripwire: `.github/workflows/**`, `.git/**`, `**/.env*`, `package.json#scripts`, lockfiles without an approved dependency change. |
 | Prompt injection via repo content | Injection-marker tripwire on outputs, least knowledge (no secrets in context to leak), and every output gated and reviewed by separate agents with separate context. |
@@ -42,6 +49,43 @@ after gates pass.
 | Ledger tampering | Append-only triggers, hash chain verified on startup and at integration, blobs `0444`, chain head shown in the UI. |
 | Over-scoped PRs | Diff budget gate (lines and files), slicing at plan time, XL work refused. |
 | UI abuse | Server binds to `127.0.0.1` only. Every mutating request needs the per-install token set on the session cookie. |
+
+## The sandbox
+
+The factory has its own sandbox. It is the same for every driver and doesn't use or trust a driver's own. It is
+`sandbox-exec` on macOS and `bwrap` (bubblewrap) on Linux. On first use the factory tries to break out of it, and
+**if it is missing or doesn't hold, nothing runs**: setup fails with what to install. The only way to run without
+it is `"sandbox": { "mode": "none" }` in `factory.config.json`. That is recorded with every run, and shown in
+setup and on the Agents page.
+
+| | Repo commands (install, test, lint) | Driver CLI (the agent) |
+|---|---|---|
+| **Network** | None, not even DNS or `127.0.0.1`. Installs reach package registries through the factory's proxy | Only the hosts the driver declares, through the factory's proxy |
+| **Reads** | The worktree, the system, toolchains, the repo's git data in the factory's mirror | The worktree, the system, toolchains, the CLI and its login |
+| **Writes** | The worktree except `.git`, a private temp folder, the repo's Rust build cache | The worktree except `.git`, a private temp folder, the login file or session logs the driver declares |
+| **Home folder** | One per repo, owned by the factory. Installs write it, tests only read it | The user's, hidden apart from the above |
+
+Agents run `factory-run test`, `factory-run test-file <file>` and `factory-run lint` instead of the repo's own
+commands. The factory checks the request against the contract and runs the real command in the repo sandbox, so
+tests an agent starts can't reach its model API or its login either.
+
+What the sandbox doesn't cover:
+
+* **Repos with `localNetwork: true`.** Some suites start a server and connect to it. On macOS the sandbox can't tell
+  that server from any other on this machine, so this setting lets the repo's tests reach **all** of them. Set it only
+  for repos you trust. Linux runs have a private loopback and don't need it.
+* **An agent's own CLI** can read its login and talk to its model API, because it has to. Its tool rules are what keep
+  the agent from using that for anything else.
+* **Install commands** can send data to the allowed registries, GitHub included. Package scripts are off by default
+  (`--ignore-scripts`), but a repo's `.pnpmfile.cjs` or Yarn plugins still run.
+* **Names, not contents.** On macOS, code can check whether a path it already knows exists. Bun also has to list the
+  folders above the worktree.
+* **The Rust build cache** is shared by one repo's runs, so code under test could change what a later gate run builds.
+* **Kernel bugs, and using up CPU, memory or disk.** Time and output are capped; the rest isn't. Apple calls
+  `sandbox-exec` deprecated, though it still ships and is tested on first use. For code you believe is hostile, use a VM.
+
+`sandbox.installHosts`, `sandbox.driverHosts` and `sandbox.readPaths` in `factory.config.json` add registries, model
+gateways and toolchain folders, for every repo.
 
 ## Tripwires
 
@@ -62,13 +106,11 @@ tripwire event stores the evidence hash. Halted runs need a human acknowledgemen
 
 ## Residual risks (be honest)
 
-* Without the Docker profile, the driver CLI runs as your user. Tool restrictions are enforced by
-  the CLI itself, with post-hoc gates and tripwires behind them. The Docker profile is on the
-  [roadmap](ROADMAP.md) and doesn't exist yet, so don't point the factory at untrusted repos.
-* The driver needs network access to its own API, so network isolation is at the tool level unless
-  an egress proxy is configured.
+* The sandbox has limits, listed under [The sandbox](#the-sandbox). It is new and only the drills in
+  [TEST-PLAN.md](TEST-PLAN.md) have attacked it, so don't point the factory at hostile repos yet.
+* The factory itself runs as your user, outside the sandbox, and reads what agents leave behind. It refuses
+  planted git repositories and links that lead out of the worktree before it touches them.
 * Tripwires detect. They don't prevent everything. The ledger makes every action attributable.
 * Rust builds run by the factory share one target directory per repo (`.factory/cache/<repo>/`), so
-  dependencies compile once. Agents' own `cargo` runs stay in their worktree, and a write outside
-  the worktree trips scope-breach, but a build script (`build.rs`) in the repo runs code during
-  `cargo test` either way. That's the same trust you give a repo by building it.
+  dependencies compile once. Agents' own `cargo` runs stay in their worktree. A build script (`build.rs`) runs
+  code during `cargo test` either way, inside the sandbox.

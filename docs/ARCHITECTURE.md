@@ -36,7 +36,7 @@
  │  ┌──────┴──────────┬─────────────────┬──────────────┐                                     │
  │  │ Claude Code CLI │ Copilot CLI     │ Mock (sim)   │                                     │
  │  └─────────────────┴─────────────────┴──────────────┘                                     │
- │  Sandbox: factory-owned mirror ► per-stage git worktree ► scrubbed env ► (optional Docker) │
+ │  Sandbox: factory-owned mirror ► per-stage git worktree ► scrubbed env ► OS sandbox       │
  │  Ledger: SQLite append-only, hash-chained, UPDATE/DELETE blocked by triggers ► CAS blobs  │
  └──────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -123,7 +123,7 @@ export OTLP/HTTP JSON to a local collector (Jaeger, Grafana Tempo/Alloy, both Ap
 src/core       ledger, blobs, canonical hashing, events, config, projections
 src/contracts  agent contracts, output schemas (zod → JSON Schema), role registry, playbooks
 src/drivers    driver interface; claude-code, copilot, mock adapters
-src/sandbox    mirrors, worktrees, scrubbed env, bounded process execution
+src/sandbox    mirrors, worktrees, scrubbed env, bounded process execution, OS sandbox, egress proxy, factory-run
 src/safety     gates, tripwires, scanners
 src/agents     runtime, least-knowledge context, analyst, supervisor, pipeline, auditor, queue
 src/server     HTTP API, SSE stream, static UI

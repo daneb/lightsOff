@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Creates a tiny, green-baseline library the factory can work on offline.
 #   make-demo-repo.sh [dest] [kind]
-#   kind: node (default), npm-deps (npm + package-lock + a local dependency), rust (Cargo crate)
+#   kind: node (default), npm-deps (npm + package-lock + a local dependency), bun (the same with bun.lock), rust (Cargo crate)
 set -euo pipefail
 DEST="${1:-$(cd "$(dirname "$0")/.." && pwd)/examples/demo-repo}"
 KIND="${2:-node}"
@@ -101,7 +101,7 @@ cat > README.md <<'EOF'
 Small string utilities. Demo target for the lightsOff dark factory.
 EOF
 
-if [ "$KIND" = "npm-deps" ]; then
+if [ "$KIND" = "npm-deps" ] || [ "$KIND" = "bun" ]; then
   # A real `npm ci` path: a committed package-lock and a local (file:) dependency, so it works
   # offline. The tests import the dependency, so the baseline is only green if install ran.
   mkdir -p vendor/helper
@@ -130,7 +130,11 @@ test('dev dependency is installed', () => {
   assert.equal(shout('hi'), 'hi!');
 });
 EOF
-  npm install --ignore-scripts --no-audit --no-fund --offline --silent >/dev/null
+  if [ "$KIND" = "bun" ]; then
+    bun install --ignore-scripts --silent >/dev/null
+  else
+    npm install --ignore-scripts --no-audit --no-fund --offline --silent >/dev/null
+  fi
   rm -rf node_modules
 fi
 commit

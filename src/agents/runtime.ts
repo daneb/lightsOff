@@ -9,6 +9,8 @@ import type { DriverEvent } from '../drivers/types.ts';
 import { schemaGate, type GateResult } from '../safety/gates.ts';
 import { TripwireMonitor, type Trip } from '../safety/tripwires.ts';
 import { scrubbedEnv } from '../sandbox/env.ts';
+import { openAgentSandbox } from '../sandbox/runs.ts';
+import type { RepoSpec } from '../contracts/schemas.ts';
 import { plantDecoy } from '../sandbox/workspace.ts';
 import { buildContext, type Artifacts } from './context.ts';
 import type { FactoryDeps } from './deps.ts';
@@ -22,6 +24,8 @@ export interface AgentInvocation {
   artifacts: Artifacts;
   /** Stage worktree. Omit for no-tool agents: they get an empty scratch directory. */
   cwd?: string;
+  /** The repo whose commands the agent may run through `factory-run`, with its real commands. */
+  repo?: RepoSpec;
   hints?: Record<string, unknown>;
   issuedFor: IssuedContract['issuedFor'];
   /** Paths the protected-path tripwire guards; defaults to the factory-wide list. */
@@ -43,6 +47,9 @@ export interface AgentOutcome<T = unknown> {
   usage: { inputTokens: number; outputTokens: number; costUsd: number; turns: number };
   durationMs: number;
 }
+
+/** How long one run of the repo's test or lint command may take, for the factory and for agents. */
+export const testRunTimeout = (config: FactoryDeps['config']) => Math.min(config.budgets.testRunTimeoutMs ?? config.budgets.stageTimeoutMs, config.budgets.stageTimeoutMs);
 
 /**
  * Run one agent under one contract. Every step is written to the ledger:
@@ -99,6 +106,15 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     }
   };
 
+  const denied = new Set<string>();
+  const sandbox = await openAgentSandbox(config, driver, {
+    contract, cwd, env: scrubbedEnv(driver.name, canary), repo: inv.repo, commandTimeoutMs: testRunTimeout(config),
+    onDenied: (target) => {
+      if (denied.size >= 50 || denied.has(target)) return;
+      denied.add(target);
+      telemetry.event(inv.stream, span, 'sandbox.blocked', { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId, target: target.slice(0, 200) });
+    },
+  });
   const result = await driver.run({
     contract,
     systemPrompt: systemPromptFor(role, summarize(contract)),
@@ -106,11 +122,12 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     outputKind: contract.output,
     outputJsonSchema: jsonSchemaFor(contract.output),
     cwd,
-    env: scrubbedEnv(driver.name, canary),
+    env: sandbox.env,
+    exec: sandbox.exec,
     signal: inv.signal ? AbortSignal.any([abort.signal, inv.signal]) : abort.signal,
     onEvent,
     hints: inv.hints,
-  });
+  }).finally(() => sandbox.close());
   if (inv.signal?.aborted) {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
     throw new Error('run cancelled');

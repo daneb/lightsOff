@@ -22,6 +22,7 @@ export const RepoSpec = z.object({
   sourceGlobs: z.array(z.string()).optional(),
   testGlobs: z.array(z.string()).optional(),
   protectedPaths: z.array(z.string()).optional(),
+  localNetwork: z.boolean().optional().describe('the tests connect to servers they start on this machine. On macOS this lets them reach every local server, not only their own'),
 });
 
 export const EnvironmentManifest = z.object({
