@@ -1,5 +1,6 @@
 node_modules/
 .factory/
 web/dist/
+_site/
 examples/demo-repo/
 *.log
