@@ -61,7 +61,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     default: 'manifest',
     perRole: {},
     claudeCode: { bin: 'claude', maxUsdPerStage: 2 },
-    copilot: { bin: 'copilot', maxCreditsPerStage: 20 },
+    copilot: { bin: 'copilot', maxCreditsPerStage: 30 },
   },
   budgets: { maxChangedLines: 200, maxFiles: 8, stageTimeoutMs: 15 * 60_000, testRunTimeoutMs: 5 * 60_000, maxOutputBytes: 2_000_000 },
   pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true, designApprovalFrom: 'L' },

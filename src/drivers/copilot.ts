@@ -4,10 +4,17 @@ import type { FactoryConfig } from '../core/config.ts';
 import type { AgentContract } from '../contracts/contract.ts';
 import { FILE_SLOT } from '../contracts/test-file.ts';
 import { exec } from '../sandbox/exec.ts';
+import { RUNNER } from '../sandbox/runs.ts';
 import { extractJson, type Driver, type DriverEvent, type DriverRequest, type DriverResult, type ToolCategory } from './types.ts';
+
+/** The CLI's own names for what a contract allows. The model sees no other tool. */
+const TOOLS: Partial<Record<string, string[]>> = {
+  read: ['view'], search: ['grep', 'glob'], edit: ['edit'], write: ['create'], shell: ['bash', 'read_bash', 'stop_bash'],
+};
 
 function categorize(tool: string): ToolCategory {
   const t = tool.toLowerCase();
+  if (/^(read|stop|list)_(bash|powershell)$/.test(t)) return 'other'; // follows a command already judged
   if (t.includes('mcp') || t.includes('github-mcp')) return 'mcp';
   if (/(shell|bash|powershell|exec)/.test(t)) return 'shell';
   if (/(fetch|url|web|browse)/.test(t)) return 'web';
@@ -36,12 +43,15 @@ export function copilotArgs(contract: AgentContract, cwd: string, prompt: string
     '--max-ai-credits', String(maxCredits),
   ];
   const a = contract.tools.allow;
+  // An empty list would mean every tool.
+  args.push(`--available-tools=${a.flatMap((t) => TOOLS[t] ?? []).join(',') || 'none'}`);
   if (a.includes('edit') || a.includes('write')) for (const g of contract.fs.write) args.push('--allow-tool', `write(${g})`);
   if (a.includes('shell')) {
     for (const cmd of contract.shell) {
       if (cmd.includes(FILE_SLOT)) continue; // can't be limited to one file here (looseShell)
       const [bin, sub] = cmd.trim().split(/\s+/);
-      args.push('--allow-tool', sub && !sub.startsWith('-') ? `shell(${bin} ${sub})` : `shell(${bin})`);
+      // The CLI knows the subcommands of common tools only. The factory checks every factory-run request itself.
+      args.push('--allow-tool', bin !== RUNNER && sub && !sub.startsWith('-') ? `shell(${bin} ${sub})` : `shell(${bin})`);
     }
   }
   for (const d of ['git', 'gh', 'curl', 'wget', 'ssh', 'scp', 'nc', 'sudo', 'npm install', 'pnpm add', 'pip install', 'env', 'printenv']) {
@@ -73,7 +83,8 @@ export class CopilotDriver implements Driver {
       // Logs and session state only: its config can name MCP servers to start, outside any sandbox.
       write: [join(config, 'logs'), join(config, 'session-state')],
       // It unpacks its own program into a cache; the shared one would be a way to change what the user runs later.
-      env: { COPILOT_CACHE_HOME: join(tmp, 'copilot'), XDG_CACHE_HOME: join(tmp, 'cache') },
+      // Without the last one it replaces the factory's environment for commands with the user's login shell's.
+      env: { COPILOT_CACHE_HOME: join(tmp, 'copilot'), XDG_CACHE_HOME: join(tmp, 'cache'), COPILOT_DISABLE_LOGIN_SHELL_ENV: '1' },
     };
   }
 
@@ -94,6 +105,8 @@ export class CopilotDriver implements Driver {
     const args = copilotArgs(req.contract, req.cwd, prompt, this.#cfg.maxCreditsPerStage, this.#cfg.model);
     const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 };
     let text = '';
+    let failure = '';
+    const toolNames = new Map<string, string>();
     const emit = (e: DriverEvent) => req.onEvent(e);
 
     const res = await req.exec(this.#cfg.bin, args, {
@@ -112,8 +125,31 @@ export class CopilotDriver implements Driver {
           text += line + '\n';
           return;
         }
-        // Tolerant normalization of Copilot's JSONL events.
         const type = String(msg.type ?? msg.event ?? '');
+        // Current CLIs (seen in 1.0.114) nest every event under `data`. Only these matter: `user.message` repeats the
+        // prompt, whose JSON schema must not be taken for the answer.
+        if (msg.data && typeof msg.data === 'object') {
+          const d = msg.data;
+          if (type === 'tool.execution_start') {
+            toolNames.set(String(d.toolCallId), String(d.toolName));
+            emit({ kind: 'tool_use', tool: String(d.toolName), category: categorize(String(d.toolName)), input: d.arguments ?? {} });
+          } else if (type === 'tool.execution_complete') {
+            emit({ kind: 'tool_result', tool: toolNames.get(String(d.toolCallId)), isError: d.success === false, text: String(d.result?.content ?? d.error?.message ?? '').slice(0, 4000) });
+          } else if (type === 'assistant.message') {
+            usage.turns++;
+            usage.outputTokens += Number(d.outputTokens ?? 0);
+            if (d.content) {
+              text += `${d.content}\n`;
+              emit({ kind: 'text', text: String(d.content) });
+            }
+            emit({ kind: 'usage', inputTokens: 0, outputTokens: Number(d.outputTokens ?? 0), model: d.model });
+          } else if (type === 'session.error') {
+            failure = String(d.message ?? 'session error').slice(0, 500);
+            emit({ kind: 'log', level: 'error', text: failure });
+          }
+          return;
+        }
+        // Older CLIs: flat events, read tolerantly.
         const tool = msg.toolName ?? msg.tool?.name ?? msg.name;
         if (/tool/.test(type) && tool && !/result|complete/.test(type)) {
           emit({ kind: 'tool_use', tool: String(tool), category: categorize(String(tool)), input: msg.arguments ?? msg.input ?? msg.tool?.arguments ?? {} });
@@ -136,7 +172,7 @@ export class CopilotDriver implements Driver {
     const ok = res.code === 0 && output !== undefined && !res.timedOut && !res.aborted;
     return {
       ok, output, rawText: text, exitCode: res.code, timedOut: res.timedOut, usage,
-      error: ok ? undefined : res.timedOut ? 'timeout' : res.aborted ? 'aborted by tripwire' : res.stderr.slice(-500) || 'no JSON output',
+      error: ok ? undefined : res.timedOut ? 'timeout' : res.aborted ? 'aborted by tripwire' : failure || res.stderr.slice(-500) || 'no JSON output',
     };
   }
 }

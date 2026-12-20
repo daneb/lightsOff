@@ -87,6 +87,10 @@ What the sandbox doesn't cover:
 `sandbox.installHosts`, `sandbox.driverHosts` and `sandbox.readPaths` in `factory.config.json` add registries, model
 gateways and toolchain folders, for every repo.
 
+Installs don't read your own `~/.npmrc`, so a private registry's address and login have to be given to the factory: add
+its host to `sandbox.installHosts`, and put an `.npmrc` in the repo's own home, `<factory home>/cache/<repo id>/home`.
+That repo's tests can read it, but have no network to send it over.
+
 ## Tripwires
 
 | ID | Signal | Severity | Response |

@@ -15,7 +15,7 @@ import type { Driver } from '../src/drivers/types.ts';
 import { ClaudeCodeDriver } from '../src/drivers/claude-code.ts';
 import { CopilotDriver } from '../src/drivers/copilot.ts';
 import { hostAllowed } from '../src/sandbox/gateway.ts';
-import { agentRepo, brokeredCommand, runRepoCommand } from '../src/sandbox/runs.ts';
+import { agentRepo, brokeredCommand, openAgentSandbox, runRepoCommand } from '../src/sandbox/runs.ts';
 import { sandboxState } from '../src/sandbox/sandbox.ts';
 import { insideWorktree, workingDiff } from '../src/sandbox/workspace.ts';
 
@@ -260,4 +260,16 @@ test('older sandbox settings mean the default, never "off"', (t) => {
     writeFileSync(join(root, 'factory.config.json'), JSON.stringify({ sandbox: { mode } }));
     assert.equal(loadConfig(root).sandbox.mode, want, mode);
   }
+});
+
+test("an agent's CLI can read the company certificate it is told to load, and nothing beside it", opts, async (t) => {
+  const w = await world(t);
+  const pem = join(w.base, 'corp.pem');
+  writeFileSync(pem, 'CERT');
+  const contract = contractFor('reviewer', { config: w.config, repo: agentRepo(repo) });
+  const sandbox = await openAgentSandbox(w.config, new CopilotDriver(w.config.drivers.copilot), { contract, cwd: w.dir, env: { ...process.env, NODE_EXTRA_CA_CERTS: pem }, commandTimeoutMs: 1000 });
+  t.after(() => sandbox.close());
+  const read = (file: string) => sandbox.exec('/bin/cat', [file], { cwd: w.dir, env: sandbox.env, timeoutMs: 10_000, maxOutputBytes: 1000 });
+  assert.equal((await read(pem)).stdout.trim(), 'CERT');
+  assert.notEqual((await read(join(w.base, 'secret.txt'))).code, 0);
 });

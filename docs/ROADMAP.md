@@ -20,7 +20,7 @@ to end and builds parts of itself, but fewer than half of those runs completed (
 | Pipeline with real Claude Code | **Works, not yet reliable** | 57 runs on this repo and 1 on another; see [SELF-HOSTING.md](SELF-HOSTING.md) |
 | Architect / M-track slicing with a real model | Works | Multi-slice M and L runs on this repo |
 | Push / draft-PR path | Works | 35 of 35 pushes and 34 of 35 PRs succeeded; the failure was a repo with no GitHub remote |
-| Copilot driver | **Untested** | Flags are mapped from docs; no live run |
+| Copilot driver | **Partly tested** | CLI 1.0.114 completes a stage in the sandbox against a fake local model; no run with a Copilot login |
 | Dashboard | Works | Verified in the browser against mock runs |
 | Repo stacks: npm, Rust, Bun ([STACKS.md](STACKS.md)) | Works with mock | Full-pipeline e2e on an npm repo with `npm ci` and on a Rust crate with real `cargo`; a real Bun monorepo verified |
 
@@ -75,7 +75,8 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 5. ~~**The L-track design-approval and threat-model step is documented but not implemented.**~~
    **Done** (#22, #23, #24), built by the factory itself. An L-track run pauses after the architect
    until a human approves the design, and the design must list STRIDE risks.
-6. **Copilot driver unverified.** Run one stage for real and fix the flag mapping.
+6. **Copilot driver: no run with a real login.** The real CLI, driven by a fake local model, completes a stage, and a
+   `curl` halts it. Run one stage with a Copilot login, then the red-team drills.
 7. **Per-stage reinstall is slow.** Every worktree runs the install command again (see 3.10).
 8. ~~**Code under test runs unsandboxed**, with network access, and SECURITY.md refers to a "Docker profile" that
    doesn't exist.~~ **Fixed.** Repo commands and driver CLIs run in an OS sandbox (see 4.1).

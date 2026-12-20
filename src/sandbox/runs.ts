@@ -106,7 +106,7 @@ function gitFolders(cwd: string): string[] {
 // ── Agents ────────────────────────────────────────────────────────────────────────
 
 /** The command agents run the repo's own commands with, on their PATH. */
-const RUNNER = 'factory-run';
+export const RUNNER = 'factory-run';
 const NAMES = { test: 'testCommand', 'test-file': 'testFileCommand', lint: 'lintCommand' } as const;
 
 /**
@@ -195,7 +195,8 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
     const policy: SandboxPolicy | undefined = wrapped ? {
       level: 'driver', cwd: opts.cwd, tmp,
       // The factory's own code: factory-run, and a guard a driver may hook into its CLI.
-      read: [bin, join(import.meta.dirname, '..'), join(import.meta.dirname, '..', '..', 'package.json'), ...programPaths(access!.bin, opts.env), ...access!.read, ...config.sandbox.readPaths],
+      // A company's TLS-inspecting proxy needs its certificate, which the CLI is already told to load.
+      read: [...(opts.env.NODE_EXTRA_CA_CERTS ? [opts.env.NODE_EXTRA_CA_CERTS] : []), bin, join(import.meta.dirname, '..'), join(import.meta.dirname, '..', '..', 'package.json'), ...programPaths(access!.bin, opts.env), ...access!.read, ...config.sandbox.readPaths],
       write: access!.write.filter((p) => existsSync(p)),
       gateway: { port, socket },
     } : undefined;

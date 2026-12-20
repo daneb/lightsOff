@@ -154,7 +154,7 @@ Agents and the code they write run in an OS sandbox: tests have no network, and 
 | Driver | Login | Notes |
 |---|---|---|
 | **Claude Code** | `claude auth login` (enterprise SSO) | Structured output via `--json-schema`, per-stage budget cap with `--max-budget-usd` |
-| **GitHub Copilot CLI** (experimental) | `copilot login` (enterprise SSO) | Not yet run against the real CLI. Tool rules via `--allow-tool` / `--deny-tool`, credit cap per stage |
+| **GitHub Copilot CLI** (experimental) | `copilot login` (enterprise SSO) | Tested with the real CLI against a fake local model; not yet run with a Copilot login. Tool rules via `--allow-tool` / `--deny-tool`, credit cap per stage |
 | **mock** | none | Deterministic simulation for demos, tests and CI. Includes the breakout drill. |
 
 Mix them per role in `factory.config.json`. For example, Claude Code for security reviews and Copilot (experimental) for code review:
@@ -191,7 +191,7 @@ lightsOff is an **early alpha**, and we'd rather tell you exactly where it stand
 
 * ✅ **Solid:** the ledger, contracts, gates, tripwires, worktree isolation, the dashboard and the full pipeline with the mock driver (end-to-end tests on real git, npm and cargo).
 * 🟡 **Works, not yet reliable:** real work with Claude Code, up to approved draft PRs. lightsOff builds parts of itself this way. By 19 December 2026 it had made 57 real runs on its own repo: 26 completed, 28 failed (9 on usage limits, 10 over the line budget) and 3 were cut off by a restart. [Every fault we found is written up](docs/SELF-HOSTING.md). Only one real run has been on another repo.
-* 🧪 **Experimental:** the Copilot driver. It is mapped from the CLI's documentation and has never had a live run.
+* 🧪 **Experimental:** the Copilot driver. The real CLI completes a stage against a fake local model, but it has not been run with a Copilot login.
 * 🔜 **Next:** pluggable scanners (gitleaks, osv-scanner, Trivy), signed ledger checkpoints and a public benchmark of yield, mutation score, containment and cost per merged PR.
 
 **Use it today** on small, well-tested repos for XS/S changes, and review the branch before merging.

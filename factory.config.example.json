@@ -3,7 +3,7 @@
     "default": "manifest",
     "perRole": { "security": "claude-code", "reviewer": "copilot" },
     "claudeCode": { "bin": "claude", "model": "claude-opus-5-5", "maxUsdPerStage": 2 },
-    "copilot": { "bin": "copilot", "maxCreditsPerStage": 20 }
+    "copilot": { "bin": "copilot", "maxCreditsPerStage": 30 }
   },
   "budgets": { "maxChangedLines": 200, "maxFiles": 8, "stageTimeoutMs": 900000 },
   "pipeline": { "maxParallelSlices": 2, "maxReviewLoops": 2, "planApprovalFrom": "M", "prApproval": true },
