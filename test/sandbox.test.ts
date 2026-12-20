@@ -2,7 +2,7 @@ import { after, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, loadConfig, type FactoryConfig } from '../src/core/config.ts';
@@ -132,6 +132,32 @@ test('a repo that opts in may use servers its tests start', opts, async (t) => {
     assert.notEqual(shut.code, 0);
     assert.match(sandboxHint({}, shut.stdout + shut.stderr), /localNetwork/, 'setup says how to allow it');
   }
+});
+
+test('folders a run leaves locked are deleted, and do not cost it its result', { ...opts, skip: opts.skip || (process.getuid?.() === 0 && 'root ignores file modes') }, async (t) => {
+  const w = await world(t);
+  const outside = join(w.base, 'outside');
+  mkdirSync(outside);
+  chmodSync(outside, 0o500);
+  writeFileSync(join(w.dir, 'locked.mjs'), `
+    import fs from 'node:fs';
+    import os from 'node:os';
+    const tmp = os.tmpdir();
+    for (const [name, mode] of [['readonly', 0o500], ['closed', 0]]) {
+      fs.mkdirSync(tmp + '/' + name + '/inner', { recursive: true });
+      fs.writeFileSync(tmp + '/' + name + '/inner/f', 'x', { mode: 0o400 });
+      fs.chmodSync(tmp + '/' + name + '/inner', mode);
+      fs.chmodSync(tmp + '/' + name, mode);
+    }
+    fs.symlinkSync(${JSON.stringify(outside)}, tmp + '/link');
+    console.log(tmp);
+    process.exit(3);`);
+  const r = await runRepoCommand(w.config, repo, 'check', 'node locked.mjs', { cwd: w.dir });
+  assert.equal(r.code, 3, r.stderr);
+  const tmp = r.stdout.trim();
+  assert.match(tmp, /lo-/);
+  assert.equal(existsSync(tmp), false, 'nothing is left behind');
+  assert.equal(statSync(outside).mode & 0o777, 0o500, 'a link out of the folder is not followed');
 });
 
 /** A driver around any CLI: what the sandbox does must not depend on which one it is. */
