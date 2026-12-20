@@ -61,6 +61,12 @@ to end and builds parts of itself, but fewer than half of those runs completed (
 3. ~~**No full end-to-end run with a real driver.**~~ **Done.** lightsOff ran its own roadmap items on
    Claude Code end to end; see [SELF-HOSTING.md](SELF-HOSTING.md).
 
+Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
+
+* **Code under test runs unsandboxed**, with network access, before anyone reviews it (see 4.1).
+* ~~**The allowed test command takes any arguments**~~, ~~**`decoy-access` halts honest work**~~ and ~~**the shell
+  tripwire ignores redirects and filter arguments**~~. **Fixed.**
+
 **P1: needed for everyday use**
 
 4. ~~**No resume after a restart.**~~ **Done** (#13, #19), built by the factory itself. An abandoned

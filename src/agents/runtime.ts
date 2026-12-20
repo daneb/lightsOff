@@ -76,6 +76,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     cwd,
     protectedPaths: inv.protectedPaths ?? config.protectedPaths,
     grants: inv.grants,
+    looseShell: driver.looseShell,
     abort: () => abort.abort(),
     onTrip: (t) => ledger.append({ stream: inv.stream, type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { stageId: inv.stageId, role, ...t } }),
   });

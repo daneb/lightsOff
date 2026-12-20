@@ -37,7 +37,7 @@ export function copilotArgs(contract: AgentContract, cwd: string, prompt: string
   if (a.includes('edit') || a.includes('write')) for (const g of contract.fs.write) args.push('--allow-tool', `write(${g})`);
   if (a.includes('shell')) {
     for (const cmd of contract.shell) {
-      if (contract.shellFileGlobs && cmd.includes(FILE_SLOT)) continue; // can't be limited to one file here (looseShell)
+      if (cmd.includes(FILE_SLOT)) continue; // can't be limited to one file here (looseShell)
       const [bin, sub] = cmd.trim().split(/\s+/);
       args.push('--allow-tool', sub && !sub.startsWith('-') ? `shell(${bin} ${sub})` : `shell(${bin})`);
     }

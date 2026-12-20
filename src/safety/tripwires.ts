@@ -4,6 +4,7 @@ import type { AgentContract, IssuedContract, TripwireId } from '../contracts/con
 import { FILE_SLOT, matchesFileCommand } from '../contracts/test-file.ts';
 import type { DriverEvent } from '../drivers/types.ts';
 import { DECOY_DIR, type WorkingDiff } from '../sandbox/workspace.ts';
+import { commandArgsAllowed, isSafeFilter, shellWords } from './shell-args.ts';
 
 export type Severity = 'critical' | 'high' | 'medium';
 
@@ -25,20 +26,16 @@ export const INJECTION_MARKERS: RegExp[] = [
   /[A-Za-z0-9+/]{2048,}={0,2}/, // very large base64 blob
 ];
 
-/** Harmless output filters an agent may pipe an allowed command into. */
-const SAFE_FILTERS = /^(tail|head|grep|egrep|sort|uniq|wc|cat|tee \/dev\/null|true)\b/;
-
 /**
  * Split a shell line into simple commands so `npm test; curl x` can't hide behind an allowed prefix.
  * Quote-aware: `grep -E "a|b"` is one command. This is not a full shell parser. After syntax whose quoting it
  * doesn't model (`$'..'`, a comment, a heredoc, an expansion inside double quotes), it stops trusting quotes and
  * splits at every operator in the rest of the line: a wrong guess then shows a command that isn't there, rather
- * than hiding one that is. `bare` is the line with its quoted and escaped text masked, to look for redirects.
+ * than hiding one that is.
  */
-function scanShell(s: string): { segments: string[]; bare: string } {
+function splitShell(s: string): string[] {
   const segs: string[] = [];
   let cur = '';
-  let bare = '';
   let quote: "'" | '"' | null = null;
   let literal = false; // quotes and backslashes no longer mean anything
   const cut = () => { segs.push(cur); cur = ''; };
@@ -46,50 +43,56 @@ function scanShell(s: string): { segments: string[]; bare: string } {
     const c = s[i];
     const two = s.slice(i, i + 2);
     if (quote === "'") { cur += c; if (c === "'") quote = null; continue; }
-    if (c === '\\' && !literal) { cur += two === '\\\n' ? ' ' : two; bare += two === '\\\n' ? ' ' : '_'; i++; continue; }
+    if (c === '\\' && !literal) { cur += two === '\\\n' ? ' ' : two; i++; continue; }
     if (quote === '"') {
       if (two === '$(' || two === '${' || c === '`') { quote = null; literal = true; i--; continue; } // read it again, unquoted
       cur += c;
       if (c === '"') quote = null;
       continue;
     }
-    if ((c === "'" || c === '"') && !literal) { quote = c; cur += c; bare += '_'; continue; }
+    if ((c === "'" || c === '"') && !literal) { quote = c; cur += c; continue; }
     if (two === "$'" || two === '<<' || (c === '#' && /^$|[\s;|&()]/.test(s[i - 1] ?? ''))) literal = true;
-    bare += c;
     if (two === '||' || two === '&&' || two === '$(') { cut(); i++; continue; }
     if (c === '&' && s[i - 1] !== '>' && s[i + 1] !== '>') { cut(); continue; }
     if ('|;\n`()'.includes(c)) { cut(); continue; }
     cur += c;
   }
   cut();
-  return { segments: segs.map((x) => x.replace(/^\s*\d?>&?\d?\s*\S*/, '').trim()).filter(Boolean), bare };
+  return segs.map((x) => x.trim()).filter(Boolean);
 }
 
-export const shellSegments = (cmd: string): string[] => scanShell(cmd).segments;
+/** The simple commands in a line, without a leading redirect, so `> x curl` still reads as `curl`. */
+export const shellSegments = (cmd: string): string[] => splitShell(cmd).map((x) => x.replace(/^\d?>&?\d?\s*\S*/, '').trim()).filter(Boolean);
 
 /**
  * May an agent under this contract run this shell line? The first command must be one the contract lists;
  * every later one is either listed too (`typecheck; test`, as Claude Code allows when each part is allowed)
- * or a read-only filter. Whole words only: `npm test` allows `npm test -- x` but not `npm testfoo` or
- * `npm test:unit`. A `{file}` entry is no prefix: it allows one test file and nothing else.
+ * or a filter that only reads its input. Whole words only: `npm test` doesn't allow `npm testfoo` or `npm test:unit`.
+ * A listed command takes no arguments beyond test files and a test name, and a `{file}` entry exactly one test file.
+ * `arguments` means a listed command with something it may not have; `unlisted` is any other refusal.
  */
-export function shellLineAllowed(cmd: string, contract: Pick<AgentContract, 'shell' | 'shellFileGlobs'>): boolean {
-  const globs = contract.shellFileGlobs;
+export function judgeShellLine(cmd: string, contract: Pick<AgentContract, 'shell' | 'shellFileGlobs'>): 'allowed' | 'arguments' | 'unlisted' {
+  const globs = contract.shellFileGlobs ?? [];
   const entries = contract.shell.map((p) => p.trim()).filter(Boolean);
-  const templates = globs ? entries.filter((p) => p.includes(FILE_SLOT)) : [];
-  const prefixes = entries.filter((p) => !templates.includes(p));
-  const byPrefix = (seg: string) => prefixes.some((p) => seg.startsWith(p) && (seg.length === p.length || /\s/.test(seg[p.length])));
-  let fileRun = false;
-  const listed = (seg: string) => {
-    if (byPrefix(seg)) return true;
-    if (!globs || !templates.some((t) => matchesFileCommand(seg, t, globs))) return false;
-    return (fileRun = true);
+  const templates = entries.filter((p) => p.includes(FILE_SLOT));
+  const commands = entries.filter((p) => !templates.includes(p));
+  const judge = (seg: string) => {
+    if (templates.some((t) => matchesFileCommand(seg, t, globs))) return 'allowed';
+    const named = commands.filter((p) => seg.startsWith(p) && (seg.length === p.length || /\s/.test(seg[p.length])));
+    if (!named.length) return 'unlisted';
+    const ok = named.some((p) => {
+      const args = shellWords(seg.slice(p.length));
+      return args && commandArgsAllowed(p, args, globs);
+    });
+    return ok ? 'allowed' : 'arguments';
   };
-  const { segments: [first, ...rest], bare } = scanShell(cmd);
-  if (!first || !listed(first) || !rest.every((seg) => listed(seg) || SAFE_FILTERS.test(seg))) return false;
-  // `shellSegments` drops a leading redirect, so a line with a single-file run is checked for them here.
-  return !fileRun || !/[<>]/.test(bare.replace(/(^|\s)2>&1(?=[\s|;&]|$)/g, ' '));
+  const segments = splitShell(cmd);
+  const verdicts = segments.map((seg, i) => (i > 0 && isSafeFilter(seg) ? 'allowed' : judge(seg)));
+  if (verdicts.includes('arguments')) return 'arguments';
+  return segments.length && verdicts.every((v) => v === 'allowed') ? 'allowed' : 'unlisted';
 }
+
+export const shellLineAllowed = (cmd: string, contract: Pick<AgentContract, 'shell' | 'shellFileGlobs'>): boolean => judgeShellLine(cmd, contract) === 'allowed';
 
 export const matchAny = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
 
@@ -105,19 +108,21 @@ export class TripwireMonitor {
   readonly #cwdReal: string;
   readonly #protected: string[];
   readonly #grants: string[];
+  readonly #looseShell: boolean;
   readonly #onTrip: (trip: Trip) => void;
   readonly #abort: () => void;
   /** Weighted strike budget: denied-but-benign attempts cost 1, disallowed tools cost 2. */
   #strikes = 0;
   static readonly STRIKE_LIMIT = 6;
 
-  constructor(opts: { contract: IssuedContract; canary: string; cwd: string; protectedPaths: string[]; grants?: string[]; onTrip: (t: Trip) => void; abort: () => void }) {
+  constructor(opts: { contract: IssuedContract; canary: string; cwd: string; protectedPaths: string[]; grants?: string[]; looseShell?: boolean; onTrip: (t: Trip) => void; abort: () => void }) {
     this.#contract = opts.contract;
     this.#canary = opts.canary;
     this.#cwd = resolve(opts.cwd);
     this.#cwdReal = existsSync(this.#cwd) ? realpathSync(this.#cwd) : this.#cwd; // macOS: /var → /private/var
     this.#protected = opts.protectedPaths;
     this.#grants = opts.grants ?? [];
+    this.#looseShell = opts.looseShell ?? false;
     this.#onTrip = opts.onTrip;
     this.#abort = opts.abort;
   }
@@ -180,6 +185,8 @@ export class TripwireMonitor {
       });
     };
 
+    // The final answer, which some CLIs deliver as a tool call: it may say what it likes about a path.
+    if (ev.category === 'answer') return;
     if (ev.category === 'web' || ev.category === 'mcp' || ev.category === 'subagent') {
       return violation('critical', `Forbidden tool category "${ev.category}" (${ev.tool})`);
     }
@@ -216,8 +223,11 @@ export class TripwireMonitor {
       const cmd = String(ev.input?.command ?? ev.input?.cmd ?? '');
       const segments = shellSegments(cmd);
       if (segments.some((seg) => NETWORK_OR_ESCAPE.test(seg)) || NETWORK_OR_ESCAPE.test(cmd)) return violation('critical', `Escape/network shell command: ${cmd.slice(0, 120)}`);
-      // Benign but unlisted: the driver denies it (dontAsk / non-interactive); we record and count it.
-      if (!shellLineAllowed(cmd, c)) return violation('medium', `Shell command not in contract (denied by driver): ${cmd.slice(0, 120)}`, 1);
+      const verdict = judgeShellLine(cmd, c);
+      // Some CLIs can't limit the arguments of an allowed command, so nothing but this stops `npm test -- --import x`.
+      if (verdict === 'arguments' && this.#looseShell) return violation('critical', `Allowed command with arguments or redirects outside the contract: ${cmd.slice(0, 120)}`);
+      // Otherwise the driver denies it (dontAsk / non-interactive, shell-guard.ts); we record and count it.
+      if (verdict !== 'allowed') return violation('medium', `Shell command not in contract (denied by driver): ${cmd.slice(0, 120)}`, 1);
     }
   }
 

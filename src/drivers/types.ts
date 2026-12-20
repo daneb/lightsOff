@@ -10,7 +10,8 @@ export type DriverEvent =
   | { kind: 'usage'; inputTokens: number; outputTokens: number; costUsd?: number; model?: string }
   | { kind: 'log'; level: 'info' | 'warn' | 'error'; text: string };
 
-export type ToolCategory = 'read' | 'search' | 'edit' | 'write' | 'shell' | 'web' | 'mcp' | 'subagent' | 'other';
+/** `answer` is the tool some CLIs use to return the final output; it does nothing else. */
+export type ToolCategory = 'read' | 'search' | 'edit' | 'write' | 'shell' | 'web' | 'mcp' | 'subagent' | 'answer' | 'other';
 
 export interface DriverRequest {
   contract: IssuedContract;
@@ -39,7 +40,7 @@ export interface DriverResult {
 
 export interface Driver {
   readonly name: DriverName;
-  /** True when the CLI can't limit the arguments of an allowed command; such agents aren't offered `testFileCommand`. */
+  /** True when the CLI can't limit the arguments of an allowed command. Its agents aren't offered `testFileCommand`, and the tripwire halts them on a bad argument. */
   readonly looseShell?: boolean;
   /** Is the CLI installed and logged in (SSO)? Used by Analyst probes. */
   probe(): Promise<{ installed: boolean; authenticated: boolean; version?: string; detail: string }>;

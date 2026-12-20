@@ -24,8 +24,8 @@ interface AgentContract {
   output: OutputKind;         // exactly one typed output
   tools: { allow: string[]; deny: string[] };   // least privilege, mapped per driver
   fs: { read: string[]; write: string[] };      // globs, relative to the stage worktree
-  shell: string[];            // exact allowed command prefixes (e.g. the repo's test command)
-  shellFileGlobs?: string[];  // set when shell has a `{file}` entry: exactly one test file matching these, no other arguments
+  shell: string[];            // the commands it may run, e.g. the repo's test command; no arguments but test files and a test name
+  shellFileGlobs?: string[];  // which test files those commands take; a `{file}` entry takes exactly one
   network: 'none' | 'driver-only';
   budgets: { maxTurns; timeoutMs; maxUsd; maxOutputBytes; maxChangedLines; maxFiles };
   gates: GateId[];            // deterministic checks before hand-off
@@ -119,7 +119,7 @@ denied), scrubbed environment, a fresh worktree, armed tripwires.
 |---|---|---|
 | tools.allow | `--tools`, `--allowedTools` | `--available-tools`, `--allow-tool` |
 | tools.deny | `--disallowedTools` | `--deny-tool` (always wins) |
-| shell | `Bash(<cmd> *)` allow rules | `shell(<cmd>:*)` allow rules |
+| shell | `Bash(<cmd> *)` allow rules, and a hook (`shell-guard.ts`) that refuses any line the contract doesn't allow | `shell(<cmd>)` allow rules, which can't limit arguments: a bad argument or redirect halts the run instead |
 | shell `{file}` entry | allow rule plus a Bash `PreToolUse` hook (`src/drivers/shell-guard.ts`) that blocks anything but one test file | not granted: rules can't limit arguments |
 | fs.write | `Edit(<glob>)` / `Write(<glob>)` rules + post-hoc scope gate | `write(<glob>)` rules + post-hoc scope gate |
 | no MCP | `--strict-mcp-config --mcp-config '{"mcpServers":{}}'` | `--disable-builtin-mcps`, no additional config |

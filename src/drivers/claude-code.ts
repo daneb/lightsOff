@@ -11,6 +11,7 @@ const TOOL_CATEGORY: Record<string, ToolCategory> = {
   Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Write: 'write',
   Bash: 'shell', BashOutput: 'shell', KillShell: 'shell', PowerShell: 'shell',
   WebFetch: 'web', WebSearch: 'web', Task: 'subagent', Agent: 'subagent',
+  StructuredOutput: 'answer',
 };
 
 export function categorize(tool: string): ToolCategory {
@@ -46,8 +47,8 @@ export function claudeArgs(contract: AgentContract, schema: Record<string, unkno
   if (a.includes('shell') && contract.shell.length) {
     tools.add('Bash');
     for (const cmd of contract.shell) {
-      // The rule for a single-file command is wide; shell-guard.ts narrows it to one test file.
-      if (contract.shellFileGlobs && cmd.includes(FILE_SLOT)) allow.push(`Bash(${cmd.slice(0, cmd.indexOf(FILE_SLOT))}*)`);
+      // These rules are wide (any arguments); shell-guard.ts narrows them to what the contract means.
+      if (cmd.includes(FILE_SLOT)) allow.push(`Bash(${cmd.slice(0, cmd.indexOf(FILE_SLOT))}*)`);
       else allow.push(`Bash(${cmd})`, `Bash(${cmd} *)`);
     }
   }
@@ -73,7 +74,7 @@ export function claudeArgs(contract: AgentContract, schema: Record<string, unkno
   ];
   if (allow.length) args.push('--allowedTools', ...allow);
   args.push('--disallowedTools', ...deny);
-  if (tools.has('Bash') && contract.shellFileGlobs) args.push('--settings', shellGuardSettings(contract));
+  if (tools.has('Bash')) args.push('--settings', shellGuardSettings(contract));
   if (model) args.push('--model', model);
   return args;
 }
