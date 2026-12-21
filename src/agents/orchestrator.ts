@@ -354,8 +354,9 @@ export class Factory {
     return handle;
   }
 
-  /** An ended run can be assessed once, unless it was abandoned on boot. */
+  /** An ended run can be assessed once, unless it was abandoned on boot or interrupted by a driver usage limit. */
   #assessable(run?: RunView): boolean {
+    if (run?.status === 'interrupted') return false;
     return !!run && ['completed', 'halted', 'failed', 'cancelled'].includes(run.status) && !run.abandonReason && !run.assessment;
   }
 

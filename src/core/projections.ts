@@ -1,13 +1,17 @@
 import type { LedgerEvent } from './ledger.ts';
 import type { Assessment } from './assessment.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
+import { usageLimit } from '../agents/quota.ts';
+
+/** True when a stage error or gate detail is a driver usage-limit message. */
+const isLimitText = (text: unknown): boolean => usageLimit(String(text ?? '')) !== null;
 
 /** Read models folded from the ledger. Rebuildable at any time; never the source of truth. */
 export interface StageView {
   stageId: string;
   role: string;
   sliceId: string | null;
-  status: 'running' | 'passed' | 'failed' | 'halted';
+  status: 'running' | 'passed' | 'failed' | 'halted' | 'interrupted';
   startedAt: string;
   endedAt?: string;
   driver?: string;
@@ -31,7 +35,9 @@ export interface RunView {
   title: string;
   repoId: string;
   track: string;
-  status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed' | 'cancelled';
+  status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed' | 'cancelled' | 'interrupted';
+  /** Folded from a truthy `run.failed.usageLimit`: the run was stopped by a driver usage limit. */
+  usageLimit?: { resetAt: string; stated: string | null };
   startedAt: string;
   endedAt?: string;
   traceId: string;
@@ -114,7 +120,7 @@ export interface FactoryState {
   };
   works: Record<string, WorkView>;
   runs: Record<string, RunView>;
-  kpis: { runs: number; completed: number; halted: number; failed: number; tripwires: number; gatesPassed: number; gatesFailed: number; avgPrLines: number; prs: number; costUsd: number; events: number };
+  kpis: { runs: number; completed: number; halted: number; failed: number; interrupted: number; tripwires: number; gatesPassed: number; gatesFailed: number; avgPrLines: number; prs: number; costUsd: number; events: number };
 }
 
 export function emptyState(): FactoryState {
@@ -123,13 +129,15 @@ export function emptyState(): FactoryState {
     setup: { status: 'not-started', step: 0, messages: [], probes: [] },
     works: {},
     runs: {},
-    kpis: { runs: 0, completed: 0, halted: 0, failed: 0, tripwires: 0, gatesPassed: 0, gatesFailed: 0, avgPrLines: 0, prs: 0, costUsd: 0, events: 0 },
+    kpis: { runs: 0, completed: 0, halted: 0, failed: 0, interrupted: 0, tripwires: 0, gatesPassed: 0, gatesFailed: 0, avgPrLines: 0, prs: 0, costUsd: 0, events: 0 },
   };
 }
 
 export class Projector {
   state = emptyState();
   #prLines: number[] = [];
+  /** Per run: failed gates whose detail is a usage-limit message, taken back out of gatesFailed if the run turns out interrupted. */
+  #limitGates = new Map<string, number>();
 
   applyAll(events: LedgerEvent[]): this {
     for (const e of events) this.apply(e);
@@ -227,7 +235,11 @@ export class Projector {
         case 'gate.evaluated': {
           const st = stage(p.stageId);
           if (st) st.gates.push({ gate: p.gate, passed: p.passed, detail: p.detail });
-          if (p.passed) s.kpis.gatesPassed++; else s.kpis.gatesFailed++;
+          if (p.passed) { s.kpis.gatesPassed++; break; }
+          if (!isLimitText(p.detail)) { s.kpis.gatesFailed++; break; }
+          if (r.usageLimit) break;
+          s.kpis.gatesFailed++;
+          this.#limitGates.set(id, (this.#limitGates.get(id) ?? 0) + 1);
           break;
         }
         case 'tripwire.tripped': {
@@ -241,7 +253,7 @@ export class Projector {
         case 'stage.failed': {
           const st = stage(p.stageId);
           if (st) {
-            st.status = e.type === 'stage.completed' ? 'passed' : p.halted ? 'halted' : 'failed';
+            st.status = e.type === 'stage.completed' ? 'passed' : p.halted ? 'halted' : r.usageLimit && isLimitText(p.error) ? 'interrupted' : 'failed';
             st.endedAt = e.ts; st.error = p.error; st.diff = p.diff;
           }
           r.changedLines = developerChangedLines(r.stages);
@@ -269,7 +281,10 @@ export class Projector {
         case 'integration.merged': r.merge = { ...mergeOf(r), status: 'merged' }; break;
         case 'integration.merge-skipped': r.merge = { ...mergeOf(r), status: 'skipped', detail: p.detail }; break;
         case 'run.halted': r.haltReason = p.reason; break;
-        case 'run.failed': r.haltReason = p.error; break;
+        case 'run.failed':
+          r.haltReason = p.error;
+          if (p.usageLimit) this.#interrupt(r, p.usageLimit);
+          break;
         case 'run.acknowledged': r.acknowledged = true; break;
         case 'run.superseded': r.supersededBy = p.byRunId; break;
         case 'audit.report': r.audit = p.report; break;
@@ -280,6 +295,7 @@ export class Projector {
         case 'run.abandoned':
         case 'run.cancelled':
           r.status = e.type === 'run.abandoned' ? 'failed' : e.type === 'run.cancelled' ? 'cancelled' : p.status;
+          if (e.type === 'run.completed' && r.status === 'failed' && r.usageLimit) r.status = 'interrupted';
           r.endedAt = e.ts;
           if (e.type === 'run.completed') r.durationMs = Date.parse(e.ts) - Date.parse(r.startedAt);
           if (e.type === 'run.abandoned') r.abandonReason = p.reason;
@@ -288,9 +304,18 @@ export class Projector {
           for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';
           if (r.status === 'completed') s.kpis.completed++;
           else if (r.status === 'halted') s.kpis.halted++;
+          else if (r.status === 'interrupted') s.kpis.interrupted++;
           else s.kpis.failed++;
           break;
       }
     }
+  }
+
+  /** Mark a run as stopped by a driver usage limit; only the factory's own `run.failed.usageLimit` triggers this. */
+  #interrupt(r: RunView, limit: { resetAt: string; stated?: string | null }): void {
+    r.usageLimit = { resetAt: limit.resetAt, stated: limit.stated ?? null };
+    this.state.kpis.gatesFailed -= this.#limitGates.get(r.id) ?? 0;
+    this.#limitGates.delete(r.id);
+    for (const st of r.stages) if (st.status === 'failed' && isLimitText(st.error)) st.status = 'interrupted';
   }
 }
