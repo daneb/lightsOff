@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { assess, complexityScore, createWork, estimateTouchedFiles, proposePlan, referencedPaths, scopeRubric, workStream } from '../src/agents/supervisor.ts';
 import * as configMod from '../src/core/config.ts';
 import { DEFAULT_CONFIG } from '../src/core/config.ts';
+import type { Spec } from '../src/contracts/schemas.ts';
 import { createDeps } from '../src/agents/deps.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
 
@@ -277,4 +278,112 @@ test('spec writer task: spec drafting and the run\'s spec stage both use the sha
   const uses = pipelineSource.match(/task:[^\n]*\bSPEC_WRITER_TASK\b/g) ?? [];
   assert.equal(uses.length, 2, 'expected both spec-writer tasks to be built from SPEC_WRITER_TASK');
   assert.ok(!pipelineSource.includes("task: 'Write a testable specification"), 'no spec-writer task should use an inline literal');
+// ── Negated clauses and fenced code length ───────────────────────────────────────
+const T = { timeout: 10_000 };
+const BUILD_FILES = ['Cargo.toml', 'pyproject.toml', 'package.json', 'pnpm-lock.yaml', 'Cargo.lock', 'src/lib.rs', 'crates/a/Cargo.toml', 'py/pyproject.toml', 'web/package.json'];
+const negated = (text: string) => complexityScore(text, undefined, { files: BUILD_FILES, maxFiles: 1 }).factors.map((f) => f.name);
+
+test('negation: "No new dependencies." adds no factor', T, () => {
+  assert.deepEqual(negated('No new dependencies.'), []);
+});
+
+test('negation: "Don\'t change Cargo.toml, pyproject.toml or the lockfiles." adds no factor', T, () => {
+  assert.deepEqual(negated("Don't change Cargo.toml, pyproject.toml or the lockfiles."), []);
+});
+
+test('negation: "Leave the build and lock files as they are." adds no factor', T, () => {
+  assert.deepEqual(negated('Leave the build and lock files as they are.'), []);
+});
+
+test('negation: "Do not modify package.json or pnpm-lock.yaml." adds no factor', T, () => {
+  assert.deepEqual(negated('Do not modify package.json or pnpm-lock.yaml.'), []);
+});
+
+test('negation: paths named in a negated clause are not in the touched-file estimate', T, () => {
+  const t = estimateTouchedFiles('Do not modify package.json or pnpm-lock.yaml.', BUILD_FILES);
+  assert.deepEqual([...t.existing, ...t.added], []);
+});
+
+test('negation: a negated clause naming files in many directories adds no cross-module factor', T, () => {
+  assert.deepEqual(negated('Never touch crates/a/Cargo.toml, py/pyproject.toml or web/package.json.'), []);
+});
+
+test('negation: a negated list item after a list marker adds no factor', T, () => {
+  assert.deepEqual(negated('- Avoid new dependencies\n* NEVER edit Cargo.toml or package.json\n1. without a new dependency'), []);
+});
+
+test('negation: a negated clause after an ordinary clause is ignored, the ordinary clause still counts', T, () => {
+  assert.deepEqual(factorNames('Add SSO login. No new dependencies.'), ['authentication / session']);
+});
+
+test('negation: a clause with a negation word later on still adds new dependency', T, () => {
+  assert.ok(factorNames('Add a new dependency on zod; no other changes.').includes('new dependency'));
+});
+
+test('negation: a clause with "never" later on still adds concurrency', T, () => {
+  assert.ok(factorNames('Fix the race where the lock is never released.').includes('concurrency'));
+});
+
+test('negation: ordinary clauses still count every named file and add the files factor', T, () => {
+  const files = ['src/auth/session.ts', 'src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+  const text = 'Update src/auth/session.ts and src/a.ts and src/b.ts and src/c.ts and src/d.ts.';
+  assert.equal(estimateTouchedFiles(text, files).existing.length, 5);
+  assert.ok(complexityScore(text, undefined, { files, maxFiles: 8 }).factors.some((f) => f.name === 'touches many files'));
+});
+
+test('long request: a closed fenced code block does not count towards the length', T, () => {
+  const text = `Port the helper below to Rust.\n\n\`\`\`\n${'x = 1\n'.repeat(800)}\`\`\`\n`;
+  assert.ok(text.length > 4000);
+  assert.ok(!factorNames(text).includes('long request'), JSON.stringify(factorNames(text)));
+});
+
+test('long request: prose over 4000 characters still adds long request with weight 1', T, () => {
+  const text = 'Add a slugify helper that trims the input. '.repeat(100);
+  const f = complexityScore(text, undefined, { files: [] }).factors.find((x) => x.name === 'long request');
+  assert.equal(f?.weight, 1);
+});
+
+const PORT_FILES = ['src/lib.rs', 'Cargo.toml', 'pyproject.toml', 'tests/test_module.py'];
+const PORT_REQUEST = `Port three functions from the Python reference to Rust in src/lib.rs.
+
+clamp(x, lo, hi):
+| x | lo | hi | result |
+| 5 | 0 | 3 | 3 |
+| -1 | 0 | 3 | 0 |
+
+lerp(a, b, t):
+| a | b | t | result |
+| 0 | 10 | 0.5 | 5 |
+| 2 | 4 | 0 | 2 |
+
+sign(x):
+| x | result |
+| -3 | -1 |
+| 0 | 0 |
+
+Reference:
+\`\`\`python
+${'def clamp(x, lo, hi):\n    return max(lo, min(x, hi))\n'.repeat(48)}\`\`\`
+
+Use only the crates the build already has; leave the build and lock files as they are. Don't change Cargo.toml or pyproject.toml.`;
+const PORT_SPEC: Spec = {
+  title: 'Port helpers', problem: 'port', goals: [], nonGoals: [], constraints: [], assumptions: [], openQuestions: [],
+  acceptanceCriteria: [
+    { id: 'AC1', scenario: 'clamp', given: 'x above hi', when: 'clamp runs', then: 'it returns hi' },
+    { id: 'AC2', scenario: 'lerp', given: 'a, b and t', when: 'lerp runs', then: 'it interpolates' },
+    { id: 'AC3', scenario: 'sign', given: 'a number', when: 'sign runs', then: 'it returns its sign' },
+  ],
+};
+const OVERSIZE = ['new dependency', 'concurrency', 'touches many files', 'cross-module', 'long request'];
+
+test('port-style request without a spec sizes XS or S with no oversizing factor', T, () => {
+  const c = complexityScore(PORT_REQUEST, undefined, { files: PORT_FILES });
+  assert.ok(['XS', 'S'].includes(c.track), c.track);
+  assert.deepEqual(c.factors.filter((f) => OVERSIZE.includes(f.name)), []);
+});
+
+test('port-style request with a one-criterion-per-behaviour spec sizes XS or S with no oversizing factor', T, () => {
+  const c = complexityScore(PORT_REQUEST, PORT_SPEC, { files: PORT_FILES });
+  assert.ok(['XS', 'S'].includes(c.track), c.track);
+  assert.deepEqual(c.factors.filter((f) => OVERSIZE.includes(f.name)), []);
 });

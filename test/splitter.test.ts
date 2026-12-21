@@ -14,7 +14,7 @@ import { acceptSpec, assess, createWork, loadWork, workStream } from '../src/age
 import { proposeSplit } from '../src/agents/splitter.ts';
 const T = { timeout: 30_000 };
 const REQUEST = 'Add a slugify(text) function to textkit so consumers stop re-implementing URL slugs.\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.';
-const RISKS = 'This changes the login session, the encryption of stored data, payment billing, a database migration and admin permissions.';
+const RISKS = 'This changes the login session, the encryption of stored data, payment billing, a database migration and admin permissions. It also adds a new dependency on zod.';
 const XL = `${REQUEST}\n\n${RISKS}`;
 const s = (id: string, title: string, dependsOn: string[] = [], estimatedLines = 40): Slice => ({ id, title, acceptanceCriteria: [`${id}-ac`], sourcePaths: [`src/${id}.ts`], testPaths: ['test/**'], estimatedLines, dependsOn });
 const THREE = [s('s1', 'Alpha'), s('s2', 'Beta'), s('s3', 'Gamma', ['s1'])];

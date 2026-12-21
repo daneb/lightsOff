@@ -37,7 +37,7 @@ async function setup(tweak: (c: FactoryConfig) => void = () => {}, driver: MockD
 }
 const REQUEST = 'Add a slugify(text) function to textkit so consumers stop re-implementing URL slugs.\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.';
 /** Track M (new dependency 1 + migration 2 + session 2), so the plan includes the architect. */
-const M_REQUEST = `${REQUEST}\n\nLeave the database migration notes and the session docs as they are.`;
+const M_REQUEST = `${REQUEST}\n\nThis adds a new dependency on zod and changes the database schema and the login session.`;
 async function until(pred: () => boolean, what: string, ms = 60_000) {
   for (const end = Date.now() + ms; !pred(); await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) throw new Error(`timeout waiting for ${what}`);
 }

@@ -13,7 +13,7 @@ import type { Slice } from '../src/contracts/schemas.ts';
 import { Factory } from '../src/agents/orchestrator.ts';
 import { proposeSplit } from '../src/agents/splitter.ts';
 const T = { timeout: 10_000 };
-const XL = (mark: string) => `Add a slugify(text) function so consumers stop re-implementing URL slugs (${mark}).\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.\n\nThis changes the login session, the encryption of stored data, payment billing, a database migration and admin permissions.`;
+const XL = (mark: string) => `Add a slugify(text) function so consumers stop re-implementing URL slugs (${mark}).\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.\n\nThis changes the login session, the encryption of stored data, payment billing, a database migration and admin permissions. It also adds a new dependency on zod.`;
 const s = (id: string, dependsOn: string[] = []): Slice => ({ id, title: `T${id}`, acceptanceCriteria: [`${id}-ac`], sourcePaths: [`src/${id}.ts`], testPaths: ['test/**'], estimatedLines: 40, dependsOn });
 class Gate extends MockDriver {
   calls: string[] = []; fail = false; #open = false; #waiting: (() => void)[] = []; constructor() { super(0); }
