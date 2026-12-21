@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import * as pipelineMod from '../src/agents/pipeline.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assess, complexityScore, createWork, estimateTouchedFiles, proposePlan, referencedPaths, scopeRubric, workStream } from '../src/agents/supervisor.ts';
@@ -259,4 +260,21 @@ test('complexity: the setup-probe remediation request is not over-sized by depen
   const names = factorNames('Add remediation hints for failed setup probes: if Claude Code is missing, tell the user to install Claude Code; if the probe fails with permission denied, suggest checking the folder owner.');
   assert.ok(!names.includes('new dependency'), JSON.stringify(names));
   assert.ok(!names.includes('permissions / access control'), JSON.stringify(names));
+});
+
+const pipelineSource = readFileSync(join(import.meta.dirname, '..', 'src', 'agents', 'pipeline.ts'), 'utf8');
+
+test('spec writer task: the shared constant tells the Spec Writer to write one acceptance criterion per behaviour', { timeout: 10_000 }, () => {
+  assert.match(pipelineMod.SPEC_WRITER_TASK, /one acceptance criterion per behaviour/i);
+});
+
+test('spec writer task: the shared constant puts several examples of one behaviour in that criterion\'s then', { timeout: 10_000 }, () => {
+  assert.match(pipelineMod.SPEC_WRITER_TASK, /examples/i);
+  assert.match(pipelineMod.SPEC_WRITER_TASK, /`then`/);
+});
+
+test('spec writer task: spec drafting and the run\'s spec stage both use the shared constant', { timeout: 10_000 }, () => {
+  const uses = pipelineSource.match(/task:[^\n]*\bSPEC_WRITER_TASK\b/g) ?? [];
+  assert.equal(uses.length, 2, 'expected both spec-writer tasks to be built from SPEC_WRITER_TASK');
+  assert.ok(!pipelineSource.includes("task: 'Write a testable specification"), 'no spec-writer task should use an inline literal');
 });
