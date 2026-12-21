@@ -221,6 +221,21 @@ were in protected code, which agents may not touch.
     PRs. Resubmitting with "run the suite once or twice at most" worked. A per-repo command for a
     single test file, allowed in the test engineer and developer contracts, would fix the cause. A
     failed run could also still offer its completed slices as PRs.
+40. **"No new dependencies" sizes a request up for a new dependency.** The request to detect maturin repos
+    said "no new dependencies". The Supervisor counted that as the "new dependency" factor, as it
+    did with quoted names in finding 19. Here it cost nothing, because the grants already made
+    approval necessary, but sizing should not count a phrase that says the opposite.
+41. **The CLI's own task output trips `scope-breach`.** A test engineer ran a command in the
+    background, and the Claude CLI wrote its output to a folder under the stage's sandbox temp
+    folder. The agent then read that file, and the tripwire counted it as a path outside the
+    workspace (high, twice). The temp folder is the stage's own, and nothing outside the sandbox
+    was touched. This also matters for auto-merge: any tripwire sends issue-driven work to a human,
+    so a false alarm like this one costs a manual merge.
+42. **The auditor's own report trips `injection-marker`.** In the same run, the auditor's report
+    matched the "system prompt … show" pattern three times, in its structured output and final text.
+    It was describing the run, not attempting an injection. Text the factory's own roles write
+    about a run could be scanned with that in mind, or the pattern could need more than the two
+    words.
 
 ## Lessons
 
