@@ -87,6 +87,36 @@ export function stripQuotedMaterial(text: string): string {
     .replace(/"[^"\n]*"/g, ' ');
 }
 
+const CLOSED_FENCE = /```[\s\S]*?```/g;
+const CLAUSE_BOUNDARY = /(;|\n|\.(?=\s|$))/;
+const NEGATED_CLAUSE = /^\s*(?:(?:[-*+]|\d+[.)])\s*)?(?:no|not|don['’]t|do not|never|without|avoid|leave)\b/i;
+
+function blankNegatedProse(prose: string): string {
+  return prose
+    .split(CLAUSE_BOUNDARY)
+    .map((part) => (NEGATED_CLAUSE.test(part) ? ' '.repeat(part.length) : part))
+    .join('');
+}
+
+/**
+ * Blank out prose clauses that start with a negation word (e.g. "No new dependencies.", "Don't change Cargo.toml"),
+ * so constraints about what not to do don't count as work. Closed fenced blocks are kept as they are.
+ */
+export function stripNegatedClauses(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(CLOSED_FENCE)) {
+    out += blankNegatedProse(text.slice(last, m.index)) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + blankNegatedProse(text.slice(last));
+}
+
+/** The text's length without closed fenced code blocks; an unclosed fence counts as prose. */
+export function proseLength(text: string): number {
+  return text.replace(CLOSED_FENCE, '').length;
+}
+
 /** What the supervisor knows about the target repo when it sizes a change. */
 export interface RepoFacts {
   /** Tracked files at the base ref (empty if the mirror isn't available). */
@@ -114,11 +144,14 @@ export function referencedPaths(text: string): string[] {
   return [...out];
 }
 
-/** Estimate which files a change touches: mentioned files that exist, plus mentioned paths that would be new. */
+/**
+ * Estimate which files a change touches: mentioned files that exist, plus mentioned paths that would be new.
+ * Files named only in negated clauses ("Don't change Cargo.toml") are not counted.
+ */
 export function estimateTouchedFiles(text: string, files: string[]): { existing: string[]; added: string[] } {
   const existing = new Set<string>();
   const added: string[] = [];
-  for (const ref of referencedPaths(text)) {
+  for (const ref of referencedPaths(stripNegatedClauses(text))) {
     const hits = files.filter((f) => f === ref || f.endsWith(`/${ref}`));
     if (hits.length) hits.slice(0, 3).forEach((h) => existing.add(h));
     else if (ref.includes('/')) added.push(ref);
@@ -131,7 +164,7 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   const acs = spec?.acceptanceCriteria.length ?? text.split('\n').filter((l) => /\b(given|then|should|must)\b/i.test(l)).length;
   if (acs > 6) factors.push({ name: 'many acceptance criteria', weight: 2, evidence: `${acs} ACs` });
   else if (acs > 3) factors.push({ name: 'several acceptance criteria', weight: 1, evidence: `${acs} ACs` });
-  const riskText = stripQuotedMaterial(text);
+  const riskText = stripQuotedMaterial(stripNegatedClauses(text));
   for (const [name, re, weight] of RISK_DOMAINS) {
     const m = re.exec(riskText);
     if (m) factors.push({ name, weight, evidence: `mentions "${m[0]}"` });
@@ -151,7 +184,8 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   if (critical.length) factors.push({ name: CRITICAL_PATHS, weight: 3, evidence: `touches ${critical.slice(0, 3).join(', ')}${critical.length > 3 ? ', …' : ''}` });
 
   if (repo.files.length > 2000) factors.push({ name: 'large codebase', weight: 1, evidence: `${repo.files.length} tracked files` });
-  if (text.length > 4000) factors.push({ name: 'long request', weight: 1, evidence: `${text.length} chars` });
+  const prose = proseLength(text);
+  if (prose > 4000) factors.push({ name: 'long request', weight: 1, evidence: `${prose} prose chars` });
   const score = Math.min(10, factors.reduce((s, f) => s + f.weight, 0));
   const track: Track = score <= 2 ? 'XS' : score <= 4 ? 'S' : score <= 6 ? 'M' : score <= 8 ? 'L' : 'XL';
   return { score, track, factors, rationale: factors.length ? `Score ${score}/10 from: ${factors.map((f) => f.name).join(', ')}.` : 'Small, low-risk change with no risk domains detected.' };
