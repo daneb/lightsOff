@@ -250,6 +250,12 @@ export interface RepoProfile {
   fileCount: number;
 }
 
+/** A mixed Python/Rust repo built by maturin: a Cargo.toml plus a pyproject.toml naming maturin as its build backend. */
+function isMaturinRepo(dir: string, has: (f: string) => boolean): boolean {
+  if (!has('Cargo.toml') || !has('pyproject.toml')) return false;
+  return /^\s*build-backend\s*=\s*["']maturin["']/m.test(readFileSync(join(dir, 'pyproject.toml'), 'utf8'));
+}
+
 export function detectProfile(dir: string, files: string[]): RepoProfile {
   const stack: string[] = [];
   let testCommand: string | undefined;
@@ -282,6 +288,13 @@ export function detectProfile(dir: string, files: string[]): RepoProfile {
   }
   if (has('pyproject.toml') || has('setup.py')) {
     stack.push('python');
+    if (isMaturinRepo(dir, has)) {
+      // PyO3 extension: build it into the uv-managed venv offline, then run pytest from that venv.
+      stack.push('maturin');
+      const uvSync = files.includes('uv.lock') ? 'uv sync --locked --no-install-project' : 'uv sync --no-install-project';
+      installCommand ??= `${uvSync} && ${files.includes('Cargo.lock') ? 'cargo fetch --locked' : 'cargo fetch'}`;
+      testCommand ??= 'UV_OFFLINE=1 UV_NO_CACHE=1 CARGO_NET_OFFLINE=true .venv/bin/maturin develop --uv -q && .venv/bin/python -m pytest -q';
+    }
     testCommand ??= 'python -m pytest -q';
   }
   if (has('go.mod')) {
