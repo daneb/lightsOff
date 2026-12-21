@@ -40,6 +40,7 @@ export class Factory {
   readonly deps: FactoryDeps;
   readonly projector = new Projector();
   readonly #pendingPr = new Map<string, (ok: boolean) => void>();
+  readonly #intake = new Set<Promise<unknown>>();
   readonly #runs = new Map<string, RunHandle>();
   readonly #pendingDesign = new Map<string, (ok: boolean) => void>();
   readonly #queue: string[] = [];
@@ -90,7 +91,7 @@ export class Factory {
   /** Assess blocked works whose dependencies are all done, and retry splits interrupted by a stop. */
   #recoverSplits() {
     for (const w of Object.values(this.projector.state.works)) {
-      if (w.status === 'blocked' && this.#dependenciesDone(w.dependsOn ?? [])) void this.#assessAndMaybeDispatch(w.id);
+      if (w.status === 'blocked' && this.#dependenciesDone(w.dependsOn ?? [])) this.#background(this.#assessAndMaybeDispatch(w.id));
       else if (w.status === 'splitting') this.#startSplit(w.id);
     }
   }
@@ -107,7 +108,7 @@ export class Factory {
     for (const w of Object.values(this.projector.state.works)) {
       if (w.status !== 'blocked' || !w.dependsOn?.includes(ended.id)) continue;
       if (ended.status === 'done') {
-        if (this.#dependenciesDone(w.dependsOn)) void this.#assessAndMaybeDispatch(w.id);
+        if (this.#dependenciesDone(w.dependsOn)) this.#background(this.#assessAndMaybeDispatch(w.id));
       } else if (['failed', 'halted', 'rejected'].includes(ended.status)) {
         this.#say(w.id, `Still blocked: the work item it builds on, "${ended.title}" (${ended.id}), ended ${ended.status}.`);
       }
@@ -141,7 +142,7 @@ export class Factory {
     for (const item of ordered) {
       const on = item.dependsOn.map((k) => ids.get(k)!);
       if (on.length) this.deps.ledger.append({ stream: supervisor.workStream(ids.get(item.key)!), type: 'work.blocked', actor: 'agent:supervisor', payload: { on } });
-      else void this.#assessAndMaybeDispatch(ids.get(item.key)!);
+      else this.#background(this.#assessAndMaybeDispatch(ids.get(item.key)!));
     }
     return { ok: true, children };
   }
@@ -174,8 +175,8 @@ export class Factory {
   async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink }): Promise<string> {
     this.#guard();
     const id = supervisor.createWork(this.deps, input);
-    if (input.mode === 'spec') void this.draftSpec(id);
-    else void this.#assessAndMaybeDispatch(id);
+    if (input.mode === 'spec') this.#background(this.draftSpec(id));
+    else this.#background(this.#assessAndMaybeDispatch(id));
     return id;
   }
 
@@ -251,6 +252,15 @@ export class Factory {
   async #assessAndMaybeDispatch(workId: string) {
     const w = await supervisor.assess(this.deps, workId, this.manifest());
     this.#maybeDispatch(w);
+  }
+
+  /**
+   * Intake started in the background: a Supervisor assessment or a spec draft. idle() waits for it, so a caller never
+   * sees the factory idle before submitted work has been assessed. A rejection still surfaces, as before.
+   */
+  #background(work: Promise<unknown>): void {
+    const tracked: Promise<unknown> = work.finally(() => this.#intake.delete(tracked));
+    this.#intake.add(tracked);
   }
 
   #maybeDispatch(w: supervisor.WorkState) {
@@ -397,10 +407,10 @@ export class Factory {
     return { runId: handle.runId };
   }
 
-  /** Test helper: wait until no run or split is active and nothing is queued. */
+  /** Test helper: wait until no intake, run or split is active and nothing is queued. */
   async idle(timeoutMs = 120_000): Promise<void> {
     const until = Date.now() + timeoutMs;
-    while (this.#active > 0 || this.#queue.length > 0 || this.#splits.size > 0) {
+    while (this.#intake.size > 0 || this.#active > 0 || this.#queue.length > 0 || this.#splits.size > 0) {
       if (Date.now() > until) throw new Error('timeout waiting for factory to go idle');
       await new Promise((r) => setTimeout(r, 50));
     }

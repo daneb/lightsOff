@@ -43,7 +43,6 @@ test('a background process an agent leaves in its worktree is killed when the st
     await factory.setupAnswer('defaults are fine');
     assert.equal(factory.projector.state.setup.status, 'verified');
     const workId = await factory.submitWork({ title: 'slugify', request: `Add a slugify(text) function to textkit.\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration.`, mode: 'request' });
-    await new Promise((r) => setTimeout(r, 200));
     await factory.idle();
     assert.ok(leaked, 'the test engineer leaked a process');
     assert.equal(alive(leaked), false, 'killed with its stage');
