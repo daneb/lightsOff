@@ -84,6 +84,8 @@ export class Factory {
     }
     ledger.subscribe((e) => this.#onWorkEnded(e));
     this.#recoverSplits();
+    this.#closeOrphanedHold();
+    this.#recoverHeld();
     ledger.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: { chainEvents: chain.count, head: chain.head } });
     return { chainOk: true };
   }
@@ -94,6 +96,44 @@ export class Factory {
       if (w.status === 'blocked' && this.#dependenciesDone(w.dependsOn ?? [])) this.#background(this.#assessAndMaybeDispatch(w.id));
       else if (w.status === 'splitting') this.#startSplit(w.id);
     }
+  }
+
+  /** A hold recorded before the stop whose reset has passed is closed, so the ledger shows dispatch resumed. */
+  #closeOrphanedHold() {
+    const events = this.deps.ledger.all().filter((e) => e.stream === 'factory' && (e.type === 'factory.quota.held' || e.type === 'factory.quota.released'));
+    const last = events.at(-1);
+    if (last?.type !== 'factory.quota.held' || Date.parse((last.payload as { until: string }).until) > Date.now()) return;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [] } });
+  }
+
+  /** The usage-limit failure of a run that hasn't been resumed yet, with its ledger seq. */
+  #usageLimitFailure(runId: string): { seq: number; resetAt: string } | undefined {
+    const events = this.deps.ledger.stream(runStream(runId));
+    if (events.some((e) => e.type === 'run.superseded')) return undefined;
+    const failed = events.findLast((e) => e.type === 'run.failed');
+    const resetAt = (failed?.payload as { usageLimit?: { resetAt?: string } | null } | undefined)?.usageLimit?.resetAt;
+    return failed && resetAt ? { seq: failed.seq, resetAt } : undefined;
+  }
+
+  /** Requeue work held for a usage limit before the stop, in interruption order, under one hold until the latest reset. */
+  #recoverHeld() {
+    const recovered: { workId: string; runId: string; seq: number; resetAt: string }[] = [];
+    for (const w of Object.values(this.projector.state.works)) {
+      if (w.status !== 'waiting-quota') continue;
+      const runId = w.runIds.at(-1);
+      const failure = runId ? this.#usageLimitFailure(runId) : undefined;
+      if (runId && failure) recovered.push({ workId: w.id, runId, ...failure });
+      else this.#say(w.id, `"${w.title}" (${w.id}) can't be resumed automatically: ${runId ? `its last run ${runId} did not stop for a usage limit, or was already resumed` : 'it has no run to resume from'}.`);
+    }
+    if (!recovered.length) return;
+    recovered.sort((a, b) => a.seq - b.seq);
+    for (const r of recovered) {
+      this.#queue.push(r.workId);
+      this.#resumeFor.set(r.workId, r.runId);
+    }
+    const latest = recovered.reduce((a, b) => (Date.parse(b.resetAt) > Date.parse(a.resetAt) ? b : a));
+    if (Date.parse(latest.resetAt) > Date.now()) this.#holdUntil(latest.workId, latest.runId, latest.resetAt);
+    this.#pump();
   }
 
   #dependenciesDone(dependsOn: string[]): boolean {
@@ -298,10 +338,15 @@ export class Factory {
   }
 
   #hold(workId: string, runId: string, resetAt: string) {
-    const until = Date.parse(resetAt);
     // The interrupted work goes back to the front of the queue, once, and resumes from the interrupted run.
     if (!this.#queue.includes(workId)) this.#queue.unshift(workId);
     this.#resumeFor.set(workId, runId);
+    this.#holdUntil(workId, runId, resetAt);
+  }
+
+  /** Pause dispatch until resetAt, unless a hold at least as long is already in force. */
+  #holdUntil(workId: string, runId: string, resetAt: string) {
+    const until = Date.parse(resetAt);
     if (until <= this.#heldUntil) return;
     this.#heldUntil = until;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
@@ -389,7 +434,7 @@ export class Factory {
     return assessment;
   }
 
-  /** Start a new run for a run abandoned by a factory restart, reusing its spec, slices and still-valid slice heads. */
+  /** Start a new run for a run abandoned by a factory restart or stopped by a usage limit (lifting any hold), reusing its spec, slices and still-valid slice heads. */
   async resumeRun(runId: string): Promise<{ runId: string }> {
     this.#guard();
     const { runs, works } = this.projector.state;
@@ -397,14 +442,22 @@ export class Factory {
     if (!run) throw httpError(404, `unknown run ${runId}`);
     const events = this.deps.ledger.stream(runStream(runId));
     const abandoned = events.find((e) => e.type === 'run.abandoned')?.payload as { reason?: string } | undefined;
-    if (abandoned?.reason !== RESTART_REASON) throw httpError(400, `run ${runId} can't be resumed: only runs abandoned by a factory restart can be resumed (status: ${run.status})`);
+    const usageLimited = events.some((e) => e.type === 'run.failed' && (e.payload as { usageLimit?: unknown }).usageLimit);
+    if (abandoned?.reason !== RESTART_REASON && !usageLimited) throw httpError(400, `run ${runId} can't be resumed: only runs abandoned by a factory restart or stopped by a usage limit can be resumed (status: ${run.status})`);
     if (events.some((e) => e.type === 'run.superseded')) throw httpError(409, `run ${runId} was already resumed`);
     const active = works[run.workId]?.runIds.some((id) => runs[id]?.status === 'running' || runs[id]?.status === 'awaiting-approval');
     if (active) throw httpError(409, `work item ${run.workId} already has an active run`);
     const m = this.manifest();
     if (!m) throw httpError(409, 'no verified environment manifest');
+    // The work may be queued to resume from this same run; the operator's resume replaces that dispatch.
+    if (this.#resumeFor.get(run.workId) === runId) {
+      this.#resumeFor.delete(run.workId);
+      const queued = this.#queue.indexOf(run.workId);
+      if (queued >= 0) this.#queue.splice(queued, 1);
+    }
     const handle = this.#launch(run.workId, m, resumeFrom(this.deps, runId, run.costUsd));
     this.deps.ledger.append({ stream: runStream(runId), type: 'run.superseded', actor: 'factory', payload: { byRunId: handle.runId } });
+    if (usageLimited) this.releaseQuotaHold();
     return { runId: handle.runId };
   }
 
