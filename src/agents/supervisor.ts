@@ -21,9 +21,13 @@ export function specToMarkdown(spec: Spec): string {
     `## Problem\n${spec.problem}`,
     `## Goals\n${spec.goals.map((g) => `- ${g}`).join('\n')}`,
     `## Non-goals\n${spec.nonGoals.map((g) => `- ${g}`).join('\n') || '- (none)'}`,
-    `## Acceptance criteria\n${spec.acceptanceCriteria.map((a) => `- **${a.id}** ${a.scenario}: Given ${a.given}, When ${a.when}, Then ${a.then}`).join('\n')}`,
+    `## Acceptance criteria\n${spec.acceptanceCriteria.map(criterionLine).join('\n')}`,
     `## Constraints\n${spec.constraints.map((g) => `- ${g}`).join('\n') || '- (none)'}`,
   ].join('\n\n');
+}
+
+function criterionLine(a: Spec['acceptanceCriteria'][number]): string {
+  return `- **${a.id}** ${a.scenario}: Given ${a.given}, When ${a.when}, Then ${a.then}`;
 }
 
 export function scopeRubric(request: string, repo: RepoSpec | undefined, spec?: Spec): ScopeAssessment {
@@ -89,18 +93,35 @@ export function stripQuotedMaterial(text: string): string {
 
 const CLOSED_FENCE = /```[\s\S]*?```/g;
 const CLAUSE_BOUNDARY = /(;|\n|\.(?=\s|$))/;
-const NEGATED_CLAUSE = /^\s*(?:(?:[-*+]|\d+[.)])\s*)?(?:no|not|don['’]t|do not|never|without|avoid|leave)\b/i;
+const NEGATED_CLAUSE = /^\s*(?:(?:[-*+]|\d+[.)])\s*)?(?:[A-Za-z0-9-]+(?:\s+[A-Za-z0-9-]+)?\s*:\s*)?(?:no|not|don['’]t|do not|never|without|avoid|leave)\b/i;
+const STAYS_AS_IS = /\b(?:unchanged|untouched|no changes|not modified|as they are|keep working|still pass\w*)\b/i;
 
 function blankNegatedProse(prose: string): string {
   return prose
     .split(CLAUSE_BOUNDARY)
-    .map((part) => (NEGATED_CLAUSE.test(part) ? ' '.repeat(part.length) : part))
+    .map((part) => (NEGATED_CLAUSE.test(part) || STAYS_AS_IS.test(part) ? ' '.repeat(part.length) : part))
     .join('');
 }
 
 /**
- * Blank out prose clauses that start with a negation word (e.g. "No new dependencies.", "Don't change Cargo.toml"),
- * so constraints about what not to do don't count as work. Closed fenced blocks are kept as they are.
+ * Blank (same length) the rendered line of each acceptance criterion with a stays-as-is phrase in any field,
+ * so the criterion is judged whole even when its fields contain clause separators.
+ */
+export function blankStaysAsIsCriteria(text: string, spec?: Spec): string {
+  if (!spec) return text;
+  let out = text;
+  for (const a of spec.acceptanceCriteria) {
+    if (![a.scenario, a.given, a.when, a.then].some((f) => STAYS_AS_IS.test(f))) continue;
+    const line = criterionLine(a);
+    out = out.split(line).join(' '.repeat(line.length));
+  }
+  return out;
+}
+
+/**
+ * Blank out prose clauses that start with a negation word, optionally after a short label
+ * (e.g. "No new dependencies.", "Constraint: don't change Cargo.toml"), and clauses that say things stay as they are
+ * ("Keep Cargo.lock unchanged."), so they don't count as work. Closed fenced blocks are kept as they are.
  */
 export function stripNegatedClauses(text: string): string {
   let out = '';
@@ -164,13 +185,14 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   const acs = spec?.acceptanceCriteria.length ?? text.split('\n').filter((l) => /\b(given|then|should|must)\b/i.test(l)).length;
   if (acs > 6) factors.push({ name: 'many acceptance criteria', weight: 2, evidence: `${acs} ACs` });
   else if (acs > 3) factors.push({ name: 'several acceptance criteria', weight: 1, evidence: `${acs} ACs` });
-  const riskText = stripQuotedMaterial(stripNegatedClauses(text));
+  const scored = blankStaysAsIsCriteria(text, spec);
+  const riskText = stripQuotedMaterial(stripNegatedClauses(scored));
   for (const [name, re, weight] of RISK_DOMAINS) {
     const m = re.exec(riskText);
     if (m) factors.push({ name, weight, evidence: `mentions "${m[0]}"` });
   }
 
-  const touched = estimateTouchedFiles(text, repo.files);
+  const touched = estimateTouchedFiles(scored, repo.files);
   const estimate = touched.existing.length + touched.added.length;
   const budget = repo.maxFiles ?? Infinity;
   const touchedEvidence = `~${estimate} file(s): ${[...touched.existing, ...touched.added.map((a) => `${a} (new)`)].slice(0, 6).join(', ')}${estimate > 6 ? ', …' : ''}`;
