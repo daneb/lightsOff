@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import * as pipelineMod from '../src/agents/pipeline.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assess, complexityScore, createWork, estimateTouchedFiles, proposePlan, referencedPaths, scopeRubric, workStream } from '../src/agents/supervisor.ts';
+import { assess, complexityScore, createWork, estimateTouchedFiles, proposePlan, referencedPaths, scopeRubric, specToMarkdown, stripNegatedClauses, workStream } from '../src/agents/supervisor.ts';
 import * as configMod from '../src/core/config.ts';
 import { DEFAULT_CONFIG } from '../src/core/config.ts';
 import type { Spec } from '../src/contracts/schemas.ts';
@@ -388,4 +388,114 @@ test('port-style request with a one-criterion-per-behaviour spec sizes XS or S w
   const c = complexityScore(PORT_REQUEST, PORT_SPEC, { files: PORT_FILES });
   assert.ok(['XS', 'S'].includes(c.track), c.track);
   assert.deepEqual(c.factors.filter((f) => OVERSIZE.includes(f.name)), []);
+});
+
+// ── Stays-as-is clauses and label-prefixed negations ────────────────────────────
+const STAY_FILES = [...BUILD_FILES, 'uv.lock', 'src/queue.ts', 'tests/test_module.py', 'tests/test_ordinal.py'];
+const touchedBy = (text: string) => { const t = estimateTouchedFiles(text, STAY_FILES); return [...t.existing, ...t.added]; };
+const namesOn = (text: string) => complexityScore(text, undefined, { files: STAY_FILES }).factors.map((f) => f.name);
+
+test('stays as is: "Keep Cargo.lock and package.json unchanged." adds no factor', T, () => {
+  assert.deepEqual(namesOn('Keep Cargo.lock and package.json unchanged.'), []);
+});
+
+test('stays as is: "Keep Cargo.lock and package.json unchanged." touches no files', T, () => {
+  assert.deepEqual(touchedBy('Keep Cargo.lock and package.json unchanged.'), []);
+});
+
+test('stays as is: "... then they have no changes." adds no factor', T, () => {
+  assert.deepEqual(namesOn('Given the build files, when compared with main, then they have no changes.'), []);
+});
+
+test('stays as is: "Existing tests in tests/test_module.py still pass." touches no files and adds no factor', T, () => {
+  assert.deepEqual(touchedBy('Existing tests in tests/test_module.py still pass.'), []);
+  assert.deepEqual(namesOn('Existing tests in tests/test_module.py still pass.'), []);
+});
+
+test('stays as is: the phrases match case-insensitively', T, () => {
+  assert.deepEqual(touchedBy('Cargo.lock stays UNTOUCHED; uv.lock is Not Modified\npackage.json and Cargo.toml stay As They Are'), []);
+});
+
+test('stays as is: "keep working" drops the clause', T, () => {
+  assert.deepEqual(touchedBy('The helpers in tests/test_ordinal.py keep working.'), []);
+});
+
+test('stays as is: only the stays-as-is clause is dropped next to a work clause', T, () => {
+  const text = 'Change the lock timeout in src/queue.ts. Keep Cargo.lock and package.json unchanged.';
+  assert.ok(namesOn(text).includes('concurrency'));
+  assert.deepEqual(touchedBy(text), ['src/queue.ts']);
+});
+
+test('stays as is: a closed fenced block containing a stays-as-is phrase is kept as is', T, () => {
+  assert.deepEqual(touchedBy('```\nsrc/queue.ts unchanged\n```'), ['src/queue.ts']);
+});
+
+const STAY_ACS: Spec['acceptanceCriteria'] = [
+  { id: 'AC1', scenario: 'Build and lock files are untouched', given: 'the change is complete', when: 'Cargo.toml, Cargo.lock, pyproject.toml and uv.lock are compared with the base branch main', then: 'they have no changes' },
+  { id: 'AC2', scenario: 'Earlier ported functions keep working', given: 'the port is done', when: 'the existing tests (tests/test_module.py, tests/test_ordinal.py) are run', then: 'they all pass unchanged' },
+];
+const STAY_SPEC: Spec = { title: 'Port helpers', problem: 'port', goals: [], nonGoals: [], constraints: [], assumptions: [], openQuestions: [], acceptanceCriteria: STAY_ACS };
+
+test('acceptance criteria with a stays-as-is phrase are dropped whole: no concurrency factor', T, () => {
+  const c = complexityScore(specToMarkdown(STAY_SPEC), STAY_SPEC, { files: STAY_FILES });
+  assert.ok(!c.factors.some((f) => f.name === 'concurrency'), JSON.stringify(c.factors));
+});
+
+test('acceptance criteria with a stays-as-is phrase are dropped whole: none of their files are touched', T, () => {
+  assert.deepEqual(touchedBy(specToMarkdown(STAY_SPEC)), []);
+});
+
+test('acceptance criteria count still includes dropped criteria', T, () => {
+  const spec: Spec = { ...STAY_SPEC, acceptanceCriteria: [...STAY_ACS, ...PORT_SPEC.acceptanceCriteria] };
+  const c = complexityScore(specToMarkdown(spec), spec, { files: STAY_FILES });
+  assert.deepEqual(c.factors.find((f) => f.name === 'several acceptance criteria')?.evidence, '5 ACs');
+});
+
+test('label negation: "Constraint: no new dependencies." adds no new dependency factor', T, () => {
+  assert.ok(!namesOn('Constraint: no new dependencies.').includes('new dependency'));
+});
+
+test('label negation: stripNegatedClauses blanks "Constraint: no new dependencies."', T, () => {
+  assert.doesNotMatch(stripNegatedClauses('Constraint: no new dependencies.'), /dependenc/);
+});
+
+test('label negation: "Constraints: don\'t change Cargo.toml." does not touch Cargo.toml', T, () => {
+  assert.deepEqual(touchedBy("Constraints: don't change Cargo.toml."), []);
+});
+
+test('label negation: a list item "- Constraint: no new dependencies." is negated', T, () => {
+  assert.ok(!namesOn('- Constraint: no new dependencies.').includes('new dependency'));
+});
+
+test('label negation: a two-word label counts as a label', T, () => {
+  assert.ok(!namesOn('Hard constraint: no new dependencies.').includes('new dependency'));
+});
+
+test('label negation: a label of three or more words is scored as today', T, () => {
+  assert.ok(namesOn('Please note the following: no new dependencies.').includes('new dependency'));
+});
+
+test('work clauses: "Change the lock timeout in src/queue.ts." still adds concurrency and touches src/queue.ts', T, () => {
+  assert.ok(namesOn('Change the lock timeout in src/queue.ts.').includes('concurrency'));
+  assert.deepEqual(touchedBy('Change the lock timeout in src/queue.ts.'), ['src/queue.ts']);
+});
+
+test('work clauses: "Add a new dependency on zod." still adds new dependency', T, () => {
+  assert.ok(namesOn('Add a new dependency on zod.').includes('new dependency'));
+});
+
+test('work clauses: "Goal: add a new dependency on zod." still adds new dependency', T, () => {
+  assert.ok(namesOn('Goal: add a new dependency on zod.').includes('new dependency'));
+});
+
+test('accepted port spec with stays-as-is criteria sizes XS or S without concurrency, many files or cross-module', T, () => {
+  const spec: Spec = {
+    title: 'Port three small functions to Rust', problem: 'Port clamp, lerp and sign from the Python reference to src/lib.rs.',
+    goals: ['Port clamp, lerp and sign to src/lib.rs'], nonGoals: [], assumptions: [], openQuestions: [],
+    constraints: ['Do not modify build or lock files.'],
+    acceptanceCriteria: [...PORT_SPEC.acceptanceCriteria, ...STAY_ACS],
+  };
+  const c = complexityScore(specToMarkdown(spec), spec, { files: ['src/lib.rs', 'Cargo.toml', 'pyproject.toml', 'tests/test_module.py', 'tests/test_ordinal.py'] });
+  assert.ok(['XS', 'S'].includes(c.track), c.track);
+  assert.deepEqual(c.factors.filter((f) => ['concurrency', 'touches many files', 'cross-module'].includes(f.name)), []);
 });
