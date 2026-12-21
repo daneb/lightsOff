@@ -11,6 +11,7 @@ it. Every value can be overridden per repo in the manifest (`testCommand`, `test
 | yarn | `yarn.lock` | `yarn install --frozen-lockfile --ignore-scripts` (classic) or `--immutable --mode=skip-build` (Berry) | `yarn test` | as npm |
 | Bun | `bun.lock` / `bun.lockb` | `bun install --frozen-lockfile --ignore-scripts` | `bun run test`, or `bun test` | as npm |
 | Rust | `Cargo.toml` | `cargo fetch` (`--locked` when `Cargo.lock` is committed) | `cargo test` | `tests/` (integration tests, per crate in a workspace) |
+| maturin (PyO3) | `Cargo.toml` + `pyproject.toml` with `build-backend = "maturin"` | `uv sync --no-install-project && cargo fetch` (`uv sync --locked` when `uv.lock` is committed, `cargo fetch --locked` when `Cargo.lock` is) | `UV_OFFLINE=1 UV_NO_CACHE=1 CARGO_NET_OFFLINE=true .venv/bin/maturin develop --uv -q && .venv/bin/python -m pytest -q`; lint `cargo clippy` | as npm. Requires `uv` to be installed, with `maturin` a dev dependency |
 | Python, Go, Java | `pyproject.toml`, `go.mod`, `pom.xml` | none | `pytest`, `go test ./...`, `mvn test` | as npm |
 
 ## Behaviour common to all stacks
