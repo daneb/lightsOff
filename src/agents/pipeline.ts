@@ -8,7 +8,7 @@ import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
 import { isFileCommand } from '../contracts/test-file.ts';
-import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
+import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityFinding, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
 import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink } from '../safety/merge-policy.ts';
@@ -586,14 +586,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   const det = [...secretScan(prDiff.patch), ...riskyCodeScan(prDiff.patch)];
   const surface = surfaceDelta(prDiff.patch);
   emit(ctx, 'security.scan', { sliceId: slice.id, findings: det, surface });
-  ctx.securityFindings += det.length;
+  ctx.securityFindings += countSecurityFindings(det, []);
   const s = await stage<SecurityReport>(ctx, 'security', slice, {
     branch, baseRef: head, readOnly: true,
     task: `Threat-model and security-review slice ${slice.id}. Validate the deterministic findings and the surface-area delta.`,
     artifacts: { diff: prDiff.patch, 'surface-delta': surface, 'scanner-findings': det, slice: { id: slice.id, title: slice.title } },
     hints: { surface },
   }, async (_dir, out) => [securityGate(out.output!, det)]);
-  ctx.securityFindings += s.out.output?.findings.length ?? 0;
+  ctx.securityFindings += countSecurityFindings([], s.out.output?.findings ?? []);
   if (!s.out.ok || s.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: security gate failed (${s.out.error ?? s.gates.find((g) => !g.passed)?.detail})`);
 
   // e. Final PR-size gate on the whole slice branch: tests and implementation each get the line budget
@@ -606,6 +606,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
 
 async function diffFor(ctx: RunCtx, base: string, head: string) {
   return rangeDiff(ctx.mirror, base, head);
+}
+
+/**
+ * How many security findings a slice adds to the run's count (which gates auto-merge). Every deterministic scanner
+ * finding counts; security-agent findings count unless they are `info` (informational notes, not issues).
+ */
+export function countSecurityFindings(scannerFindings: SecurityFinding[], agentFindings: SecurityFinding[]): number {
+  return scannerFindings.length + agentFindings.filter((f) => f.severity !== 'info').length;
 }
 
 /**
