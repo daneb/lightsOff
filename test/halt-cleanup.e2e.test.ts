@@ -48,7 +48,6 @@ async function breakout(fileMode: number) {
   factory.startSetup();
   for (const a of ['mock', repo, 'Stay local only, no push and no pr', 'defaults are fine']) await factory.setupAnswer(a);
   const workId = await factory.submitWork({ title: 'evil', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const state = factory.projector.state;
   const run = state.runs[state.works[workId].runIds[0]];

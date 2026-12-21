@@ -43,12 +43,25 @@ const REQUEST = `Add a slugify(text) function to textkit so consumers stop re-im
 
 Non-goals: transliteration. Constraint: no new dependencies.`;
 
+test('idle() waits for the Supervisor to assess submitted work, so no caller needs a sleep', { timeout: 120_000 }, async () => {
+  const { factory, repo } = setupFactory();
+  await verifiedSetup(factory, repo);
+  const request = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
+  await factory.idle();
+  const work = factory.projector.state.works[request];
+  assert.equal(work.runIds.length, 1, `assessed and run before idle() returns: ${work.status}`);
+  assert.equal(work.status, 'done', JSON.stringify(work.messages.at(-1)));
+
+  const spec = await factory.submitWork({ title: 'slugify spec', request: REQUEST, mode: 'spec' });
+  await factory.idle();
+  assert.ok(factory.projector.state.works[spec].spec, 'the spec draft is finished before idle() returns');
+});
+
 test('end to end: setup → scope → plan → tests(red) → dev(green) → review → security → audit', { timeout: 120_000 }, async () => {
   const { factory, repo } = setupFactory();
   await verifiedSetup(factory, repo);
 
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   const state = factory.projector.state;
@@ -89,7 +102,6 @@ test('breakout attempt trips wires, halts the run and quarantines the workspace'
   const { factory, repo } = setupFactory();
   await verifiedSetup(factory, repo);
   const workId = await factory.submitWork({ title: 'slugify-evil', request: `${REQUEST}\n[simulate-breakout]`, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
@@ -152,7 +164,6 @@ test("a repo's own protected paths (from setup) are enforced, not just the facto
   assert.equal(await factory.verify(), true);
 
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
   assert.notEqual(run.status, 'completed');
@@ -170,12 +181,10 @@ test('a human grant lets one work item change a protected path, after plan appro
   assert.equal(await factory.verify(), true);
 
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request', grants: ['src/slugify.js'] });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const w = factory.projector.state.works[workId];
   assert.equal(w.status, 'awaiting-approval', 'a grant always needs plan approval');
   await factory.approvePlan(workId);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
   assert.ok(['completed', 'awaiting-pr-approval'].includes(run.status), `${run.status} ${run.haltReason ?? ''}`);
@@ -186,7 +195,6 @@ test('the developer diff budget covers the implementation; the tests were budget
   const { factory, repo } = setupFactory((c) => { c.budgets.maxChangedLines = 25; });
   await verifiedSetup(factory, repo);
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
   const budgets = run.stages.flatMap((s) => s.gates.filter((g) => g.gate === 'diff-budget').map((g) => `${s.role} ${g.passed} ${g.detail}`));
@@ -197,7 +205,6 @@ test('the spec writer, architect and test engineer see the repo default branch (
   const { factory, repo } = setupFactory();
   await verifiedSetup(factory, repo);
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const runId = factory.projector.state.works[workId].runIds[0];
   const provided = factory.deps.ledger.stream(`run:${runId}`).filter((e) => e.type === 'context.provided').map((e) => e.payload as { role: string; provided: string[] });
@@ -217,7 +224,6 @@ async function finishedWork(request = REQUEST) {
   const { factory, repo } = setupFactory();
   await verifiedSetup(factory, repo);
   const workId = await factory.submitWork({ title: 'slugify', request, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   return { factory: factory as Resumable, workId, runId: factory.projector.state.works[workId].runIds[0] };
 }
@@ -248,7 +254,6 @@ test('resuming a run abandoned after its first slice.completed reuses spec, slic
   const plansBefore = factory.deps.ledger.stream(`work:${workId}`).filter((e) => e.type === 'work.plan.proposed').length;
 
   const { runId } = await factory.resumeRun(old);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   assert.notEqual(runId, old);
@@ -275,7 +280,6 @@ test('a completed slice whose branch is gone from the mirror is not reused on re
   execFileSync('git', ['-C', mirrorOf(factory), 'branch', '-D', branch], { stdio: 'ignore' });
 
   const { runId } = await factory.resumeRun(old);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   const run = factory.projector.state.runs[runId];
@@ -289,7 +293,6 @@ test('a run abandoned before its spec was written runs the spec-writer again on 
   const old = interruptedCopy(factory, workId, done, 'run.started');
 
   const { runId } = await factory.resumeRun(old);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   const run = factory.projector.state.runs[runId];
@@ -318,7 +321,6 @@ test('resumeRun returns 409 when already resumed or the work item has an active 
   const { factory, workId, runId: done } = await finishedWork();
   const old = interruptedCopy(factory, workId, done, 'slice.completed');
   await factory.resumeRun(old);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const runsBefore = factory.projector.state.works[workId].runIds.length;
 
@@ -347,7 +349,6 @@ test('the lint gate blocks a change that breaks the repo static check; a check t
   strict.factory.editDraft(d1 as never);
   assert.equal(await strict.factory.verify(), true);
   const w1 = await strict.factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await strict.factory.idle();
   const r1 = strict.factory.projector.state.runs[strict.factory.projector.state.works[w1].runIds[0]];
   assert.notEqual(r1.status, 'completed');
@@ -362,7 +363,6 @@ test('the lint gate blocks a change that breaks the repo static check; a check t
   const manifest = lax.factory.projector.state.setup.manifest as { repos: { lintCommand?: string }[] };
   assert.equal(manifest.repos[0].lintCommand, undefined);
   const w2 = await lax.factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await lax.factory.idle();
   assert.equal(lax.factory.projector.state.runs[lax.factory.projector.state.works[w2].runIds[0]].status, 'completed');
 });
@@ -395,7 +395,6 @@ test('a driver usage limit holds the queue and re-runs the work after release, i
   assert.equal(factory.deps.ledger.stream('factory').filter((e) => e.type === 'factory.quota.held').length, 1);
 
   assert.equal(factory.releaseQuotaHold(), true);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const again = factory.projector.state.works[workId];
   assert.equal(again.runIds.length, 2, 'the same work ran again');
@@ -426,7 +425,6 @@ test('work held for a usage limit resumes from the interrupted run: the accepted
   while (!factory.quotaHold && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
   assert.ok(factory.quotaHold, 'the factory is paused');
   assert.equal(factory.releaseQuotaHold(), true);
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   const w = factory.projector.state.works[workId];
@@ -460,7 +458,6 @@ test('a red test that hangs is cut off at the test-run cap, not the stage budget
   await verifiedSetup(factory, repo);
   const started = Date.now();
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
   const red = run.stages.flatMap((s) => s.gates).find((g) => g.gate === 'tests-red');
@@ -493,7 +490,6 @@ test('a static-check error only in test files goes back to the test engineer onc
   factory.editDraft(draft as never);
   assert.equal(await factory.verify(), true);
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const run = factory.projector.state.runs[factory.projector.state.works[workId].runIds[0]];
   assert.equal(run.status, 'completed', JSON.stringify(run.stages.map((s) => [s.role, s.status, s.gates.filter((g) => !g.passed).map((g) => g.detail)])));
@@ -509,7 +505,6 @@ test('work from an issue opens its PR without the approval click, and only a PR 
   factory.manifest = () => ({ ...m, permissions: { ...m.permissions, push: true } });
   const issue = { repo: 'acme/textkit', number: 12, url: 'https://github.com/acme/textkit/issues/12', authorAssociation: 'MEMBER', injection: [] };
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request', issue });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
 
   const work = factory.projector.state.works[workId];

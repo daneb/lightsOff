@@ -33,7 +33,6 @@ async function runOn(kind: 'rust' | 'npm-deps' | 'bun') {
   assert.equal(setup.status, 'verified', JSON.stringify(setup.probes, null, 2));
 
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await new Promise((r) => setTimeout(r, 200));
   await factory.idle();
   const work = factory.projector.state.works[workId];
   const run = factory.projector.state.runs[work.runIds[0]];
