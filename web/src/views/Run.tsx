@@ -156,6 +156,12 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           )}
           {r.acknowledged && <div className="xs">Acknowledged.</div>}
         </div>
+      ) : r.status === 'interrupted' ? (
+        <div className="banner amber">
+          <strong>Interrupted: driver usage limit.</strong>
+          {r.usageLimit && <> Resets {r.usageLimit.stated ?? new Date(r.usageLimit?.resetAt).toLocaleString()}.</>}
+          {r.supersededBy && <> Superseded by <a href={`#runs/${r.supersededBy}`} onClick={(e) => { e.preventDefault(); go(`runs/${r.supersededBy}`); }}>{r.supersededBy}</a>.</>}
+        </div>
       ) : r.status === 'failed' && r.haltReason ? <div className="banner red"><strong>Run failed.</strong> {r.haltReason}</div> : null}
 
       {resumable && (
