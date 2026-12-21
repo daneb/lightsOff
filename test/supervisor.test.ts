@@ -278,6 +278,8 @@ test('spec writer task: spec drafting and the run\'s spec stage both use the sha
   const uses = pipelineSource.match(/task:[^\n]*\bSPEC_WRITER_TASK\b/g) ?? [];
   assert.equal(uses.length, 2, 'expected both spec-writer tasks to be built from SPEC_WRITER_TASK');
   assert.ok(!pipelineSource.includes("task: 'Write a testable specification"), 'no spec-writer task should use an inline literal');
+});
+
 // ── Negated clauses and fenced code length ───────────────────────────────────────
 const T = { timeout: 10_000 };
 const BUILD_FILES = ['Cargo.toml', 'pyproject.toml', 'package.json', 'pnpm-lock.yaml', 'Cargo.lock', 'src/lib.rs', 'crates/a/Cargo.toml', 'py/pyproject.toml', 'web/package.json'];
