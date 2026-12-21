@@ -26,6 +26,9 @@ import { loadWork, specToMarkdown, workStream, type PlanProposal } from './super
 
 export const runStream = (id: string) => `run:${id}`;
 
+export const ONE_AC_PER_BEHAVIOUR = 'Write one acceptance criterion per behaviour; put several examples of the same behaviour (such as a table of inputs and results) in that criterion\'s `then`, not one criterion each.';
+export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR;
+
 class Halt extends Error {}
 
 interface RunCtx {
@@ -249,7 +252,7 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
     const out = await runAgent<Spec>(deps, {
       contract: contractFor('spec-writer', { config: deps.config, repo }),
       stream: workStream(workId), stageId: newId('st_spec'), trace: { traceId: newTraceId(), spanId: newSpanId() }, cwd: dir,
-      task: 'Write a testable specification for this request. Do not design the solution.',
+      task: SPEC_WRITER_TASK,
       artifacts: { 'work-request': w.request, 'repo-map': repoMap(files) },
       hints: { request: w.request, title: w.title }, issuedFor: { workId },
     });
@@ -358,7 +361,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     if (!spec) {
       const s = await stage<Spec>(ctx, 'spec-writer', undefined, {
         branch: `${branchRoot}/spec`, baseRef, readOnly: true,
-        task: 'Write a testable specification for this request. Do not design the solution.',
+        task: SPEC_WRITER_TASK,
         artifacts: { 'work-request': w.request, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand } }, hints: { title: w.title },
       });
       if (!s.out.ok || !s.out.output) throw new Error(`spec stage failed: ${s.out.error}`);
