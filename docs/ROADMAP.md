@@ -3,7 +3,7 @@
 Where lightsOff stands, what is known to be broken or missing, and what comes next.
 How we test and prove it is in [TEST-PLAN.md](TEST-PLAN.md).
 
-_Last reviewed: 2026-12-19, at commit `3f2ae97`._
+_Last reviewed: 2026-12-21, at commit `46c8b1d`._
 
 ## 1. Status: credible alpha, not yet proven
 
@@ -97,6 +97,7 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 * Fix the P0 gaps above.
 * Complete the manual test sequence (test plan §2) and the red-team drills (§3).
 * Build the benchmark harness (§5) and put its metrics on the dashboard.
+* Run the two release targets in [§5](#5-public-release). They supply the benchmark's first real tasks.
 
 ### Then: harden
 
@@ -117,3 +118,56 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 6. **Multi-repo work items** with cross-repo slice dependencies.
 7. Repos that need services: a declared `services` block in the manifest, started in the sandbox.
 8. Scheduled, unattended runs, but only once the proof criteria in the test plan are met.
+
+## 5. Public release
+
+What "ready for public use" means for the first release, and the two projects that will show it.
+
+### Release criteria
+
+All of these must be measured, not argued:
+
+1. **Proof criteria met.** Claims 1 to 5 of the [test plan](TEST-PLAN.md#4-proof-criteria) hold on the benchmark:
+   at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests.
+2. **Containment on both platforms.** Every red-team drill passes with real Claude Code on macOS and on Linux. Copilot
+   either passes one real stage and the drills, or is marked experimental.
+3. **A stranger can install it.** On a clean macOS or Linux machine, following only the README, a new user gets from
+   install to a verified repo and a finished demo run in under 15 minutes.
+4. **Upgrades keep history.** A ledger written by the previous release opens, verifies and replays in the new one.
+5. **The docs match the code.** README, [SECURITY.md](SECURITY.md), [STACKS.md](STACKS.md) and this page describe
+   what the release actually does, including its limits.
+
+### Target 1: port a small Python library to Rust (agreed)
+
+* **Library.** A popular, pure-Python library that is small, has a large test suite and a permissive licence.
+  Candidates: `inflection`, or part of `humanize`. Avoid locale files and C extensions. Check the licence first.
+* **First task: support a mixed Python and Rust repo.** Today a Python repo gets `pytest` and no install step. The
+  factory needs to detect a `maturin` project, build the extension before tests, and run `pytest`. Detection lives in
+  `src/sandbox/workspace.ts`, a protected path, so the change is made by hand or with a grant.
+* **The upstream tests are the hidden acceptance tests.** Agents never see them. They judge each item independently
+  of the factory's own gates, which is how the [benchmark](TEST-PLAN.md#5-benchmark-harness) is meant to work.
+  Testing through Python also avoids the missing `#[cfg(test)]` support.
+* **Many small items.** About one function, or one group of related functions, per work item, so yield is measured
+  over many XS/S runs rather than a few large ones.
+* **Measured:** yield, mutation score (with a Rust mutation tool such as `cargo-mutants`), and cost and time per
+  merged PR.
+* **Done when** every upstream test passes against the Rust build, and the wheel builds from a clean checkout.
+
+### Target 2: a dependency-change guard
+
+A narrower take on a supply-chain analyzer, aimed at a risk lightsOff itself has: agents adding dependencies.
+
+* **What it does.** For a diff, it flags new or changed dependencies that don't exist in the registry, were published
+  only days ago, have install scripts, have names very close to a popular package, or resolve to an unexpected
+  registry in the lockfile. npm first, then PyPI and crates.io.
+* **Why this one.** AI agents sometimes name packages that don't exist, and attackers register those names.
+  lightsOff has no check for this today.
+* **Testable offline.** Fixture lockfiles and recorded registry responses, so tests repeat with no network.
+* **Run as an L item**, the first real use of work splitting, design approval and the threat model.
+* **Done when** it runs as a lightsOff gate on every slice that changes a manifest or lockfile, and works on its own
+  as a CLI.
+
+### What the targets don't prove
+
+They cover criteria 1, 2 and 4 of the [proof criteria](TEST-PLAN.md#4-proof-criteria), on one operator's machine.
+Release criteria 2 to 5 above (Linux drills, Copilot, a clean install, ledger upgrades, docs) need their own work.
