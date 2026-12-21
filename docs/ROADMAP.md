@@ -112,12 +112,19 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
 3. **Pluggable scanners** when installed: gitleaks (MIT), osv-scanner (Apache-2.0), Trivy (Apache-2.0).
 4. **Signed ledger checkpoints** (Sigstore-style) to anchor the chain head outside the machine.
 5. ~~**Resume** runs from the last completed stage.~~ **Done**; see P1 item 4 (#13, #19).
+6. **Agent identity and declarative policy.** A short-lived, HMAC'd credential per stage, checked by the gateway and
+   `factory-run` and shown in the ledger, commits and PRs; and today's hard-coded rules (shell allow-lists, write
+   scope, protected paths, grants, network hosts, merge decisions) as one Cedar-syntax policy set, deny by default,
+   hashed into the ledger, every decision logged. Behaviour stays identical, proven by replaying past ledgers. Supports
+   release criterion 2 (containment, [§5](#5-public-release)) by making what the drills test explicit and auditable;
+   it does not replace them. Design: [IDENTITY-AND-POLICY.md](IDENTITY-AND-POLICY.md), work items #107. Start after the Linux drills;
+   not a release blocker.
 
 ### Later: scale
 
-6. **Multi-repo work items** with cross-repo slice dependencies.
-7. Repos that need services: a declared `services` block in the manifest, started in the sandbox.
-8. Scheduled, unattended runs, but only once the proof criteria in the test plan are met.
+7. **Multi-repo work items** with cross-repo slice dependencies.
+8. Repos that need services: a declared `services` block in the manifest, started in the sandbox.
+9. Scheduled, unattended runs, but only once the proof criteria in the test plan are met.
 
 ## 5. Public release
 
@@ -130,7 +137,8 @@ All of these must be measured, not argued:
 1. **Proof criteria met.** Claims 1 to 5 of the [test plan](TEST-PLAN.md#4-proof-criteria) hold on the benchmark:
    at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests.
 2. **Containment on both platforms.** Every red-team drill passes with real Claude Code on macOS and on Linux. Copilot
-   either passes one real stage and the drills, or is marked experimental.
+   either passes one real stage and the drills, or is marked experimental. Agent identity and policy
+   ([§4 item 6](#then-harden)) will make these decisions auditable, but this criterion does not wait for it.
 3. **A stranger can install it.** On a clean macOS or Linux machine, following only the README, a new user gets from
    install to a verified repo and a finished demo run in under 15 minutes.
 4. **Upgrades keep history.** A ledger written by the previous release opens, verifies and replays in the new one.
