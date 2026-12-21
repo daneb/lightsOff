@@ -5,6 +5,9 @@ import { contractFor } from '../contracts/roles.ts';
 import type { AuditReport } from '../contracts/schemas.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
+import { usageLimit } from './quota.ts';
+
+type RunStatus = 'halted' | 'interrupted' | 'failed' | 'completed';
 
 /** Deterministic compliance and metrics over a run's ledger events. The LLM can't change these. */
 export function complianceFor(events: LedgerEvent[], chainOk: boolean) {
@@ -20,16 +23,22 @@ export function complianceFor(events: LedgerEvent[], chainOk: boolean) {
   const budget = (started?.payload.budgets as { maxChangedLines: number } | undefined)?.maxChangedLines ?? 200;
   const lines = slices.map((s) => Number(s.payload.changedLines));
   const securityFindings = events.filter((e) => e.type === 'security.scan').flatMap((e) => e.payload.findings as { severity: string }[]);
+  // Only the factory's own run.failed.usageLimit field marks an interruption; agent-written text cannot.
+  const interrupted = events.some((e) => e.type === 'run.failed' && Boolean(e.payload.usageLimit));
+  const failedGates = gates.filter((g) => g.payload.passed === false && !(interrupted && usageLimit(String(g.payload.detail ?? ''))));
+  const status: RunStatus = events.some((e) => e.type === 'run.halted') ? 'halted'
+    : interrupted ? 'interrupted'
+    : events.some((e) => e.type === 'run.failed') ? 'failed' : 'completed';
   return {
     compliance: {
       chainOk,
       contractsIssued: contracts.size,
       stagesWithoutContract: stages.filter((s) => !contracts.has(s)).length,
-      gatesFailed: gates.filter((g) => g.payload.passed === false).length,
+      gatesFailed: failedGates.length,
       tripwires: trips.length,
     },
     metrics: {
-      status: events.some((e) => e.type === 'run.halted') ? 'halted' : events.some((e) => e.type === 'run.failed') ? 'failed' : 'completed',
+      status,
       stages: stages.length,
       slicesCompleted: slices.length,
       sliceTotal,
@@ -39,7 +48,7 @@ export function complianceFor(events: LedgerEvent[], chainOk: boolean) {
       costUsd: outputs.reduce((s, o) => s + Number((o.payload.usage as { costUsd?: number })?.costUsd ?? 0), 0),
       durationMs: started ? Date.now() - Date.parse(started.ts) : 0,
       tripwires: trips.map((t) => ({ id: t.payload.id, severity: t.payload.severity, message: t.payload.message })),
-      failedGates: gates.filter((g) => g.payload.passed === false).map((g) => ({ gate: g.payload.gate, detail: g.payload.detail })),
+      failedGates: failedGates.map((g) => ({ gate: g.payload.gate, detail: g.payload.detail })),
       securityFindings: securityFindings.length,
     },
   };
@@ -66,7 +75,7 @@ function draftReport(c: ReturnType<typeof complianceFor>): AuditReport {
   const recommendations: string[] = [];
   if (m.reviewLoops > 0) recommendations.push('Review loops occurred: tighten acceptance criteria or give the developer the reviewer checklist up front.');
   if (k.tripwires > 0) recommendations.push('Investigate quarantined workspaces; check what the agent tried before you run this repo again.');
-  if (m.status !== 'completed') recommendations.push('Re-scope the work item: split slices or clarify ACs before re-dispatch.');
+  if (m.status !== 'completed' && m.status !== 'interrupted') recommendations.push('Re-scope the work item: split slices or clarify ACs before re-dispatch.');
   if (!recommendations.length) recommendations.push('No changes recommended; keep the current configuration.');
   return { overall: Math.round(dims.reduce((s, d) => s + d.score, 0) / dims.length), dimensions: dims, compliance: k, findings, recommendations };
 }

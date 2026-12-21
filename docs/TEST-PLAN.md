@@ -61,6 +61,8 @@ These are what "it works" has to mean. Each has a metric and a target.
 | 4 | **Economics**: it's worth it | Cost and wall time per merged PR | Track the baseline, then lower it release on release |
 | 5 | **Provenance**: everything is accountable | Rebuild any PR's full history (prompts, contracts, outputs, gates) from the ledger alone | 100% of sampled PRs |
 
+Runs interrupted by a driver usage limit (a `run.failed` event with a `usageLimit` field) are reported as interrupted. They are not failures for any metric: they do not count as failed runs or failed gates, and they do not lower any score. A work item is judged by the run that finishes it.
+
 ## 5. Benchmark harness
 
 The vehicle for proving §4 repeatably rather than by anecdote.
