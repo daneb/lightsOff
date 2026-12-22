@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { randomToken } from '../core/canonical.ts';
 import { loadConfig, type FactoryConfig } from '../core/config.ts';
 import type { LedgerEvent } from '../core/ledger.ts';
+import { validateIntervention } from '../core/interventions.ts';
 import { createDeps } from '../agents/deps.ts';
 import { Factory } from '../agents/orchestrator.ts';
 import { INTERVIEW } from '../agents/analyst.ts';
@@ -122,6 +123,11 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
     return run.assessment;
   });
   r.on('POST', '/api/runs/:id/assessment', (_q, _s, p) => factory.assessRun(p.id));
+  r.on('POST', '/api/interventions', (_q, _s, _p, b) => {
+    const result = validateIntervention(b, { state: factory.projector.state, manifest: factory.manifest(), runEvents: (runId) => ledger.stream(`run:${runId}`) });
+    if (!result.ok) throw httpError(result.status, result.error);
+    return { seq: ledger.append({ stream: 'factory', type: 'operator.intervention', actor: 'user', payload: result.payload }).seq };
+  });
   r.on('POST', '/api/quota/release', () => ({ released: factory.releaseQuotaHold() }));
   r.on('POST', '/api/runs/:id/acknowledge', (_q, _s, p, b) => { factory.acknowledge(p.id, String(b.note ?? 'acknowledged')); return { ok: true }; });
 
