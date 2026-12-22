@@ -29,12 +29,16 @@ test('the page loads nothing from another site, as it says', () => {
 
 test('the run figures add up and match the README', () => {
   const n = [...html.matchAll(/<li class="\w+"><b>(\d+)<\/b>/g)].map((m) => Number(m[1]));
-  assert.deepEqual(n, [49, 2, 11, 19, 3]);
+  assert.deepEqual(n, [51, 2, 11, 21, 3]);
   const counted = n.reduce((a, b) => a + b, 0);
-  assert.equal(counted, 101 - 13 - 4);
-  assert.match(html, /101 real runs.* 17 .*13 hit an AI usage limit, and 4 were cancelled.*the other 84 /);
+  assert.equal(counted, 106 - 13 - 1 - 4);
+  assert.match(html, /106 real runs.* 18 .*13 hit an AI usage limit, 1 couldn’t use our AI subscription, and 4 were cancelled.*the other 88 /);
   assert.ok(html.includes(`>${Math.round((100 * n[0]) / counted)}% of its real runs finish<`));
-  assert.match(read('README.md'), /101 real runs\. 17 .*13 hit a usage limit and 4 were cancelled repeats\. Of the other 84, 49 completed, 2 were declined by us, 11 went over the line budget, 19 failed for other reasons and 3 were cut off/);
+  const bars = [...read('site/style.css').matchAll(/\.bar \.\w+ \{ flex: (\d+); \}/g)].map((m) => Number(m[1]));
+  assert.deepEqual(bars, n, 'each part of the bar is as long as its figure');
+  assert.match(html, /51 of 83 requests finished, or 61%/);
+  assert.match(read('README.md'), /106 real runs\. 18 .*13 hit a usage limit, 1 couldn't use our AI subscription and 4 were cancelled repeats\. Of the other 88, 51 completed, 2 were declined by us, 11 went over the line budget, 21 failed for other reasons and 3 were cut off.*51 of 83 work items finished/);
+  assert.match(read('docs/ROADMAP.md'), /51 of 88 counted runs completed \(58%\)/);
 });
 
 test('each bar in the port chart is as long as the score beside it', () => {

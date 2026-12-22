@@ -138,12 +138,12 @@ figcaption { margin-top: 10px; font-size: 16px; }
 .status { background: var(--moon); padding-block: clamp(44px, 6vw, 88px); }
 .status .lead { margin-top: 16px; }
 .bar { display: flex; gap: 3px; height: 68px; margin-top: 30px; } .bar i { display: block; }
-.bar .done { flex: 49; } .bar .declined { flex: 2; } .bar .size { flex: 11; } .bar .other { flex: 19; } .bar .restart { flex: 3; }
+.bar .done { flex: 51; } .bar .declined { flex: 2; } .bar .size { flex: 11; } .bar .other { flex: 21; } .bar .restart { flex: 3; }
 .done { --c: #0b5a68; } .declined { --c: #6f8f92; } .size { --c: #ff5a3c; } .other { --c: #ff9a80; } .restart { --c: #9db8b8; }
 .bar i { background: var(--c); }
 .key { list-style: none; padding: 0; margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .key li::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 8px; background: var(--c); }
-.recount { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 56px; margin-top: 30px; }
+.recount { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 40px; margin-top: 30px; }
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px 56px; margin-block: 38px 26px; }
 .two ul { padding-left: 1.1em; margin-top: 10px; } .two li + li { margin-top: 6px; }
 
