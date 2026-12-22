@@ -34,6 +34,7 @@
   <a class="brand" href="#main"><span class="lamp" aria-hidden="true"></span>lightsOff</a>
   <nav aria-label="Main">
     <a href="#how">How it works</a>
+    <a href="#port">Evidence</a>
     <a href="#safety">Safety</a>
     <a href="#status">Status</a>
     <a href="#start">Quick start</a>
@@ -48,7 +49,7 @@
     <div>
       <p>lightsOff is a software factory that runs on your own machine. Separate AI agents write the spec, the tests and the code, then check each other’s work. Plain code decides what moves on.</p>
       <p class="cta"><a class="btn" href="#start">Run the demo</a> <a class="btn quiet" href="https://github.com/daneb/lightsOff">View the source</a></p>
-      <p class="small">Early alpha. The demo needs no API key.</p>
+      <p class="small">Early alpha. It has <a href="#port">ported a Python library to Rust</a>. The demo needs no API key.</p>
     </div>
   </div>
 
@@ -94,6 +95,43 @@
   <p class="small">This is the route for a small change. Larger ones add an architect and wait for you to approve the plan. Very large ones are turned away with a request to split them.</p>
 </section>
 
+<section class="port" id="port" aria-labelledby="port-title">
+  <h2 id="port-title">It rebuilt a Python library in Rust, and all 517 of the original’s tests pass</h2>
+  <p class="lead">The library is <a href="https://github.com/jpvanhal/inflection">inflection</a>, which turns words into plurals, titles and URL names. Agents wrote the Rust version, <a href="https://github.com/daneb/inflectrs">inflectrs</a>, one small piece at a time. They worked from the Python source and never saw its tests, which we kept back to score each merge.</p>
+  <div class="proof">
+    <table class="climb">
+      <caption>Original tests passing after each merge, out of 517</caption>
+      <thead><tr><th scope="col">What was merged</th><th scope="col"><span class="sr">Share of 517</span></th><th scope="col">Passing</th><th scope="col">Pull request</th></tr></thead>
+      <tbody>
+      <tr><th scope="row"><code>ordinal</code>, <code>ordinalize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="122" height="10"/></svg></td><td>122</td><td><a href="https://github.com/daneb/inflectrs/pull/1">#1</a></td></tr>
+      <tr><th scope="row"><code>underscore</code>, <code>dasherize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="134" height="10"/></svg></td><td>134</td><td><a href="https://github.com/daneb/inflectrs/pull/4">#4</a></td></tr>
+      <tr><th scope="row"><code>humanize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="137" height="10"/></svg></td><td>137</td><td><a href="https://github.com/daneb/inflectrs/pull/5">#5</a></td></tr>
+      <tr><th scope="row"><code>camelize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="145" height="10"/></svg></td><td>145</td><td><a href="https://github.com/daneb/inflectrs/pull/12">#12</a></td></tr>
+      <tr><th scope="row"><code>transliterate</code>, <code>parameterize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="192" height="10"/></svg></td><td>192</td><td><a href="https://github.com/daneb/inflectrs/pull/14">#14</a></td></tr>
+      <tr><th scope="row"><code>pluralize</code>, with some wrong rules</th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="374" height="10"/></svg></td><td>374</td><td><a href="https://github.com/daneb/inflectrs/pull/19">#19</a></td></tr>
+      <tr><th scope="row"><code>titleize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="395" height="10"/></svg></td><td>395</td><td><a href="https://github.com/daneb/inflectrs/pull/20">#20</a></td></tr>
+      <tr><th scope="row"><code>pluralize</code>, corrected</th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="401" height="10"/></svg></td><td>401</td><td><a href="https://github.com/daneb/inflectrs/pull/32">#32</a></td></tr>
+      <tr><th scope="row"><code>singularize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="513" height="10"/></svg></td><td>513</td><td><a href="https://github.com/daneb/inflectrs/pull/33">#33</a></td></tr>
+      <tr><th scope="row"><code>tableize</code></th><td class="track"><svg viewBox="0 0 517 10" preserveAspectRatio="none" aria-hidden="true"><rect width="517" height="10"/></svg></td><td>517</td><td><a href="https://github.com/daneb/inflectrs/pull/37">#37</a></td></tr>
+      </tbody>
+    </table>
+    <dl class="facts">
+      <dt>No differences</dt><dd>All 12 functions gave the same answers as the Python original in more than 900,000 comparisons.</dd>
+      <dt>$15.70</dt><dd>What Claude Code reported for the whole port, failed attempts included. It took 26 hours, with waits for usage limits.</dd>
+      <dt>5 of 10</dt><dd>Pull requests that merged themselves once their checks passed. We merged the other five.</dd>
+      <dt>About 5 times faster</dt><dd>Making plurals and singulars, on one Mac. <code>dasherize</code> is slightly slower than in Python.</dd>
+    </dl>
+  </div>
+  <div class="lesson">
+    <h3>The factory’s own checks weren’t enough</h3>
+    <div>
+      <p>Two versions passed every check in the factory and were still wrong. We caught <code>singularize</code> before it merged. <code>pluralize</code> merged itself with wrong plurals for words like “goose”, and only comparing it with the original showed that.</p>
+      <p>The spec had left out the table of rules, so the agents filled it in from memory. With the table back in, the factory built both corrections itself. It <a href="https://github.com/daneb/lightsOff/pull/152">now warns when a spec drops reference material</a>.</p>
+      <p class="small">inflectrs isn’t published yet, and it doesn’t offer the two rule lists that Python users can edit. This shows that lightsOff can copy known behavior in small steps. It doesn’t show that it can design something new.</p>
+    </div>
+  </div>
+</section>
+
 <section class="compare" id="safety" aria-labelledby="safety-title">
   <h2 id="safety-title">Built on the assumption that an agent will misbehave</h2>
   <p class="lead">A prompt asking an agent to be careful is not a control. These limits are enforced by code outside the agent.</p>
@@ -134,21 +172,25 @@
 </section>
 
 <section class="status" id="status" aria-labelledby="status-title">
-  <h2 id="status-title">Fewer than half of its real runs finish so far</h2>
-  <p class="lead">lightsOff is an early alpha that builds parts of itself. By 19 December 2026 it had made 57 real runs on its own code with Claude Code.</p>
-  <div class="bar" role="img" aria-label="Of 57 runs, 26 completed, 10 went over the line limit, 9 hit a usage limit, 9 failed for other reasons and 3 were cut off by a restart"><i class="r26"></i><i class="r10"></i><i class="r9"></i><i class="r9b"></i><i class="r3"></i></div>
+  <h2 id="status-title">58% of its real runs finish</h2>
+  <p class="lead">lightsOff is an early alpha that builds parts of itself. By 22 December 2026 it had made 101 real runs with Claude Code. We leave out 17 that say nothing about its work: 13 hit an AI usage limit, and 4 were cancelled repeats of work already finished. This is how the other 84 ended.</p>
+  <div class="bar" role="img" aria-label="Of 84 runs, 49 completed, 2 were turned down by us, 11 went over the line limit, 19 failed for other reasons and 3 were cut off by a restart"><i class="done"></i><i class="declined"></i><i class="size"></i><i class="other"></i><i class="restart"></i></div>
   <ul class="key">
-    <li class="r26"><b>26</b> completed</li>
-    <li class="r10"><b>10</b> over the line limit</li>
-    <li class="r9"><b>9</b> hit an AI usage limit</li>
-    <li class="r9b"><b>9</b> failed for other reasons</li>
-    <li class="r3"><b>3</b> cut off by a restart</li>
+    <li class="done"><b>49</b> completed</li>
+    <li class="declined"><b>2</b> turned down by us</li>
+    <li class="size"><b>11</b> over the line limit</li>
+    <li class="other"><b>19</b> failed for other reasons</li>
+    <li class="restart"><b>3</b> cut off by a restart</li>
   </ul>
-  <div class="two">
-    <div><h3>Good for today</h3><ul><li>Small fixes and features</li><li>Repos with a fast, reliable test command</li><li>npm, pnpm, Yarn, Bun and Rust projects</li><li>Work you’ll review before merging</li></ul></div>
-    <div><h3>Not yet</h3><ul><li>Running unattended</li><li>Code you don’t trust</li><li>Projects whose tests need a database or other services</li><li>Proof on other people’s repos: only one real run so far</li></ul></div>
+  <div class="recount">
+    <p><b>What changed.</b> This page used to count usage limits as failures, and showed 26 of 57 runs completed. Counted the new way, 53% finished before 20 December and 66% have since. The newer group is only 35 runs.</p>
+    <p><b>What it doesn’t tell you.</b> A completed run passed every check in the factory. That doesn’t prove the code is right: the two wrong versions in the port are among the 49.</p>
   </div>
-  <p><a href="https://github.com/daneb/lightsOff/blob/master/docs/SELF-HOSTING.md">Every fault we found</a> and <a href="https://github.com/daneb/lightsOff/blob/master/docs/ROADMAP.md">what comes next</a></p>
+  <div class="two">
+    <div><h3>Good for today</h3><ul><li>Small fixes and features</li><li>Repos with a fast, reliable test command</li><li>npm, pnpm, Yarn, Bun and Rust projects, and Python packages written in Rust</li><li>Work you’ll review before merging</li></ul></div>
+    <div><h3>Not yet</h3><ul><li>Running unattended</li><li>Code you don’t trust</li><li>Projects whose tests need a database or other services</li><li>Proof at scale: our release target is 20 or more tasks in at least two stacks, judged by hidden tests</li></ul></div>
+  </div>
+  <p><a href="https://github.com/daneb/lightsOff/blob/master/docs/SELF-HOSTING.md">Every fault we found</a>, <a href="https://github.com/daneb/lightsOff/blob/master/docs/TEST-PLAN.md#4-proof-criteria">how we count</a> and <a href="https://github.com/daneb/lightsOff/blob/master/docs/ROADMAP.md">what comes next</a></p>
 </section>
 
 <section class="start" id="start" aria-labelledby="start-title">
