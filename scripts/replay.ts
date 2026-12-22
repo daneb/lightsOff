@@ -2,9 +2,13 @@
  * Ledger replay: re-runs recorded tool calls through today's TripwireMonitor, and recorded merge decisions through
  * mergeDecision, and reports where they differ from the recorded ones. Importing this module runs nothing.
  */
-import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import type { IssuedContract } from '../src/contracts/contract.ts';
 import { canonicalJson } from '../src/core/canonical.ts';
 import type { LedgerEvent } from '../src/core/ledger.ts';
@@ -179,4 +183,83 @@ export function replayLedger(events: ReplayEvent[], readBlob: (hash: string) => 
   }
   for (const turn of turns.values()) flush(turn);
   return result;
+}
+
+const REPLAYED_TYPES = ['contract.issued', 'tripwire.armed', 'tripwire.tripped', 'agent.telemetry', 'integration.merge-decision'];
+const MISMATCHES_IN_FULL = 20;
+
+/**
+ * Reads the replayed events with a read-only connection: no lock, no schema statements, nothing written. Even a
+ * read-only reader of a WAL database updates `-shm`, so it reads a copy of the database and its WAL outside `<home>`.
+ */
+function readLedgerReadOnly(home: string): ReplayEvent[] {
+  const path = join(home, 'ledger.db');
+  if (!existsSync(path)) throw new Error(`No ledger at ${path}`);
+  const dir = mkdtempSync(join(tmpdir(), 'replay-ledger-'));
+  try {
+    const copy = join(dir, 'ledger.db');
+    copyFileSync(path, copy);
+    if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${copy}-wal`);
+    return queryEvents(copy);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function queryEvents(path: string): ReplayEvent[] {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const rows = db
+      .prepare(`SELECT seq, stream, type, payload FROM events WHERE type IN (${REPLAYED_TYPES.map(() => '?').join(', ')}) ORDER BY seq`)
+      .all(...REPLAYED_TYPES) as { seq: number; stream: string; type: string; payload: string }[];
+    return rows.map((r) => ({ seq: Number(r.seq), stream: r.stream, type: r.type, payload: JSON.parse(r.payload) as Record<string, unknown> }));
+  } finally {
+    db.close();
+  }
+}
+
+/** Reads blobs straight from `<home>/blobs/sha256` and checks their hash; never creates directories. */
+function blobReader(home: string): (hash: string) => string {
+  return (hash) => {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error(`Bad blob hash: ${hash}`);
+    const bytes = readFileSync(join(home, 'blobs', 'sha256', hash.slice(0, 2), hash.slice(2)));
+    if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error(`Blob ${hash} does not match its hash`);
+    return bytes.toString('utf8');
+  };
+}
+
+function summary(r: ReplayResult): string {
+  const reasons = Object.entries(r.notReplayable).map(([k, n]) => `${k}=${n}`).join(', ') || 'none';
+  const lines = [
+    `turns: ${r.turns}`,
+    `tool calls: ${r.toolCalls}`,
+    `matched trips: ${r.matched}`,
+    `not from tool calls: ${r.notFromToolCalls}`,
+    `merge decisions: ${r.mergeDecisions}`,
+    `not replayable: ${reasons}`,
+    `mismatches: ${r.mismatches.length}`,
+  ];
+  for (const m of r.mismatches.slice(0, MISMATCHES_IN_FULL)) lines.push(`  ${JSON.stringify(m)}`);
+  if (r.mismatches.length > MISMATCHES_IN_FULL) lines.push(`  ... and ${r.mismatches.length - MISMATCHES_IN_FULL} more (use --json for all)`);
+  return lines.join('\n');
+}
+
+/** Returns the exit code: 0 no mismatches, 1 some, 2 the ledger can't be read. */
+function main(argv: string[]): number {
+  const { values } = parseArgs({ args: argv, options: { home: { type: 'string', default: '.factory' }, json: { type: 'boolean', default: false } } });
+  const home = resolve(values.home);
+  let events: ReplayEvent[];
+  try {
+    events = readLedgerReadOnly(home);
+  } catch (e) {
+    console.error(`replay: cannot read ledger: ${(e as Error).message}`);
+    return 2;
+  }
+  const result = replayLedger(events, blobReader(home));
+  console.log(values.json ? JSON.stringify(result, null, 2) : summary(result));
+  return result.mismatches.length > 0 ? 1 : 0;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = main(process.argv.slice(2));
 }
