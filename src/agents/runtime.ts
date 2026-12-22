@@ -9,6 +9,7 @@ import type { DriverEvent } from '../drivers/types.ts';
 import { schemaGate, type GateResult } from '../safety/gates.ts';
 import { redactSecrets } from '../safety/scanners.ts';
 import { TripwireMonitor, type Trip } from '../safety/tripwires.ts';
+import type { StageClaims } from '../sandbox/credential.ts';
 import { scrubbedEnv } from '../sandbox/env.ts';
 import { openAgentSandbox } from '../sandbox/runs.ts';
 import type { RepoSpec } from '../contracts/schemas.ts';
@@ -35,6 +36,36 @@ export interface AgentInvocation {
   grants?: string[];
   /** The run's cancellation signal: aborting it aborts the agent, and nothing more is recorded for it. */
   signal?: AbortSignal;
+  /** The run's track, bound into the stage credential. */
+  track?: string;
+  /** The slice this stage works on, if any, bound into the stage credential. */
+  sliceId?: string;
+}
+
+/** How long a stage credential outlives the contract's timeout. */
+const CREDENTIAL_GRACE_MS = 60_000;
+
+/** Claims for one agent turn's stage credential. Each call gets a fresh nonce, so no two turns share a credential. */
+export function stageClaims(
+  inv: Pick<AgentInvocation, 'stream' | 'stageId' | 'issuedFor' | 'track' | 'sliceId'>,
+  contract: IssuedContract, driver: string, looseShell: boolean, grants: string[], now: number,
+): StageClaims {
+  return {
+    runId: inv.issuedFor.runId ?? inv.stream.replace(/[^A-Za-z0-9_-]/g, '_'),
+    stageId: inv.stageId,
+    workId: inv.issuedFor.workId ?? '',
+    role: contract.role,
+    driver,
+    looseShell,
+    contractId: contract.contractId,
+    contractHash: contract.hash,
+    track: inv.track ?? '',
+    ...(inv.sliceId === undefined ? {} : { sliceId: inv.sliceId }),
+    grants,
+    nonce: randomToken(12),
+    issuedAt: now,
+    expiresAt: now + contract.budgets.timeoutMs + CREDENTIAL_GRACE_MS,
+  };
 }
 
 export interface AgentOutcome<T = unknown> {
