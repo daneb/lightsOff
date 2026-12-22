@@ -81,7 +81,10 @@ export function exec(cmd: string, args: string[], opts: ExecOptions): Promise<Ex
       killTree();
     };
     opts.signal?.addEventListener('abort', onAbort, { once: true });
+    if (opts.signal?.aborted) onAbort();
 
+    // A stopped process closes its stdin; EPIPE on unread input is expected, not a caller crash.
+    child.stdin.on('error', () => {});
     child.on('error', (err) => {
       stderr += String(err);
     });
