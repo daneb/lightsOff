@@ -20,10 +20,14 @@ export function specToMarkdown(spec: Spec): string {
     `# ${spec.title}`,
     `## Problem\n${spec.problem}`,
     `## Goals\n${spec.goals.map((g) => `- ${g}`).join('\n')}`,
-    `## Non-goals\n${spec.nonGoals.map((g) => `- ${g}`).join('\n') || '- (none)'}`,
+    nonGoalsSection(spec),
     `## Acceptance criteria\n${spec.acceptanceCriteria.map(criterionLine).join('\n')}`,
     `## Constraints\n${spec.constraints.map((g) => `- ${g}`).join('\n') || '- (none)'}`,
   ].join('\n\n');
+}
+
+function nonGoalsSection(spec: Spec): string {
+  return `## Non-goals\n${spec.nonGoals.map((g) => `- ${g}`).join('\n') || '- (none)'}`;
 }
 
 function criterionLine(a: Spec['acceptanceCriteria'][number]): string {
@@ -118,6 +122,37 @@ export function blankStaysAsIsCriteria(text: string, spec?: Spec): string {
   return out;
 }
 
+function blankAll(text: string, needle: string): string {
+  return text.split(needle).join(' '.repeat(needle.length));
+}
+
+/**
+ * Blank (same length) the rendered Non-goals section of the spec, so out-of-scope work adds no risk or touched files.
+ * Falls back to blanking each rendered non-goal line when the section isn't found verbatim. Without a spec, returns the text as is.
+ */
+export function blankNonGoals(text: string, spec?: Spec): string {
+  if (!spec) return text;
+  const section = nonGoalsSection(spec);
+  if (text.includes(section)) return blankAll(text, section);
+  return spec.nonGoals.reduce((out, g) => blankAll(out, `- ${g}`), text);
+}
+
+const PARAM_SENSE = /\b(?:functions?|methods?|arguments?|parameters?|keywords?|modules?|upstream(?:['’]s)?)\b/i;
+const CRYPTO_SENSE = /\b(?:webhooks?|tokens?|keys?|certificates?|requests?|payloads?)\b/i;
+
+/** Blank (same length) "signature" in clauses about function parameters (e.g. "upstream's signature"), unless the clause is crypto-sense. */
+export function blankParameterSignatures(text: string): string {
+  return text
+    .split(CLAUSE_BOUNDARY)
+    .map((part) => (PARAM_SENSE.test(part) && !CRYPTO_SENSE.test(part) ? part.replace(/\bsignatures?\b/gi, (s) => ' '.repeat(s.length)) : part))
+    .join('');
+}
+
+/** Blank (same length) lockfile names and "lock file(s)" / "lockfile" so they don't read as concurrency. */
+export function blankLockfileMentions(text: string): string {
+  return text.replace(/\b(?:Cargo|uv|poetry|yarn)\.lock\b|\block[ -]?files?\b/gi, (s) => ' '.repeat(s.length));
+}
+
 /**
  * Blank out prose clauses that start with a negation word, optionally after a short label
  * (e.g. "No new dependencies.", "Constraint: don't change Cargo.toml"), and clauses that say things stay as they are
@@ -185,8 +220,8 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   const acs = spec?.acceptanceCriteria.length ?? text.split('\n').filter((l) => /\b(given|then|should|must)\b/i.test(l)).length;
   if (acs > 6) factors.push({ name: 'many acceptance criteria', weight: 2, evidence: `${acs} ACs` });
   else if (acs > 3) factors.push({ name: 'several acceptance criteria', weight: 1, evidence: `${acs} ACs` });
-  const scored = blankStaysAsIsCriteria(text, spec);
-  const riskText = stripQuotedMaterial(stripNegatedClauses(scored));
+  const scored = blankNonGoals(blankStaysAsIsCriteria(text, spec), spec);
+  const riskText = blankLockfileMentions(blankParameterSignatures(stripQuotedMaterial(stripNegatedClauses(scored))));
   for (const [name, re, weight] of RISK_DOMAINS) {
     const m = re.exec(riskText);
     if (m) factors.push({ name, weight, evidence: `mentions "${m[0]}"` });

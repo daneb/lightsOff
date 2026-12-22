@@ -499,3 +499,146 @@ test('accepted port spec with stays-as-is criteria sizes XS or S without concurr
   assert.ok(['XS', 'S'].includes(c.track), c.track);
   assert.deepEqual(c.factors.filter((f) => ['concurrency', 'touches many files', 'cross-module'].includes(f.name)), []);
 });
+
+// ── Non-goals, parameter-sense "signature" and lockfile mentions ───────────────────
+const NG_FILES = ['src/lib.rs', 'Cargo.toml', 'Cargo.lock', 'src/other/module.ts'];
+const ngSpec = (over: Partial<Spec>): Spec => ({
+  title: 'Port titleize', problem: 'Port titleize from the Python reference to src/lib.rs.', goals: ['Port titleize to src/lib.rs'],
+  nonGoals: [], constraints: [], assumptions: [], openQuestions: [],
+  acceptanceCriteria: [{ id: 'AC1', scenario: 'titleize works', given: 'a phrase', when: 'titleize runs', then: 'each word is capitalised' }],
+  ...over,
+});
+const scoreSpec = (spec: Spec, facts: Record<string, unknown> = { files: NG_FILES }) => complexityScore(specToMarkdown(spec), spec, facts as any);
+const RISKY_NON_GOALS = ['Changing the build or lock files', 'Adding crates, or changing Cargo.toml, Cargo.lock', 'Rewriting the auth session handling'];
+
+test('non-goals: risk words only in Non-goals add no concurrency or authentication factor', T, () => {
+  const names = scoreSpec(ngSpec({ nonGoals: RISKY_NON_GOALS })).factors.map((f) => f.name);
+  assert.ok(!names.includes('concurrency'), JSON.stringify(names));
+  assert.ok(!names.includes('authentication / session'), JSON.stringify(names));
+});
+
+test('non-goals: the same risk words in Goals still add their factors', T, () => {
+  const names = scoreSpec(ngSpec({ goals: ['Rewriting the auth session handling', 'Release the lock in the worker'] })).factors.map((f) => f.name);
+  assert.ok(names.includes('concurrency') && names.includes('authentication / session'), JSON.stringify(names));
+});
+
+test('non-goals: the same risk word in a Constraint still adds its factor', T, () => {
+  const names = scoreSpec(ngSpec({ constraints: ['Rewrite the auth session handling'] })).factors.map((f) => f.name);
+  assert.ok(names.includes('authentication / session'), JSON.stringify(names));
+});
+
+test('non-goals: files named only in Non-goals are not in the touched-file evidence', T, () => {
+  const spec = ngSpec({ nonGoals: ['Changing Cargo.toml, Cargo.lock or src/other/module.ts'] });
+  const f = scoreSpec(spec, { files: NG_FILES, maxFiles: 0 }).factors.find((x) => x.name === 'exceeds file budget');
+  assert.equal(f?.evidence, '~1 file(s): src/lib.rs; budget 0');
+});
+
+test('non-goals: files named only in Non-goals add no critical paths or cross-module factor', T, () => {
+  const spec = ngSpec({ nonGoals: ['Changing Cargo.toml, Cargo.lock or src/other/module.ts'] });
+  const names = scoreSpec(spec, { files: NG_FILES, criticalPaths: ['Cargo.toml', 'Cargo.lock', 'src/other/module.ts'] }).factors.map((f) => f.name);
+  assert.deepEqual(names, []);
+});
+
+test('non-goals: a file named in both Non-goals and Goals counts once', T, () => {
+  const spec = ngSpec({ nonGoals: ['Refactoring src/lib.rs beyond titleize'] });
+  const f = scoreSpec(spec, { files: NG_FILES, maxFiles: 0 }).factors.find((x) => x.name === 'exceeds file budget');
+  assert.equal(f?.evidence, '~1 file(s): src/lib.rs; budget 0');
+});
+
+test('non-goals: scopeRubric still gives the non-goals points for a spec with Non-goals', T, () => {
+  assert.ok(!scopeRubric('', undefined, ngSpec({ nonGoals: RISKY_NON_GOALS })).missing.includes('non-goals'));
+});
+
+const crypto = (text: string) => complexityScore(text, undefined, { files: [] }).factors.find((f) => f.name === 'cryptography');
+
+test('signature: "registered on the module with upstream\'s signature" adds no cryptography factor', T, () => {
+  assert.equal(crypto("titleize is registered on the module with upstream's signature"), undefined);
+});
+
+test('signature: "Signature, default and keyword argument match upstream" adds no cryptography factor', T, () => {
+  assert.equal(crypto('Signature, default and keyword argument match upstream'), undefined);
+});
+
+test('signature: "The function signature keeps the same parameters" adds no cryptography factor', T, () => {
+  assert.equal(crypto('The function signature keeps the same parameters'), undefined);
+});
+
+test('signature: "Verify the signature of each webhook" adds cryptography with weight 2', T, () => {
+  assert.equal(crypto('Verify the signature of each webhook')?.weight, 2);
+});
+
+test('signature: "Reject uploads with a bad signature" adds cryptography with weight 2', T, () => {
+  assert.equal(crypto('Reject uploads with a bad signature')?.weight, 2);
+});
+
+test('signature: a parameter word next to "request" still adds cryptography', T, () => {
+  assert.equal(crypto('Add a method that checks the request signature')?.weight, 2);
+});
+
+test('signature: a parameter word next to "payload" and "key" still adds cryptography', T, () => {
+  assert.equal(crypto('Check the payload signature against the module key')?.weight, 2);
+});
+
+test('signature: a parameter-sense clause next to a crypto-sense clause still adds cryptography', T, () => {
+  assert.equal(crypto("Match upstream's function signature. Verify the signature of each webhook.")?.weight, 2);
+});
+
+const concurrency = (text: string) => complexityScore(text, undefined, { files: [] }).factors.find((f) => f.name === 'concurrency');
+
+test('lockfiles: "Update Cargo.lock" adds no concurrency factor', T, () => {
+  assert.equal(concurrency('Update Cargo.lock'), undefined);
+});
+
+test('lockfiles: "Regenerate uv.lock and poetry.lock" adds no concurrency factor', T, () => {
+  assert.equal(concurrency('Regenerate uv.lock and poetry.lock'), undefined);
+});
+
+test('lockfiles: "yarn.lock is refreshed" adds no concurrency factor', T, () => {
+  assert.equal(concurrency('yarn.lock is refreshed'), undefined);
+});
+
+test('lockfiles: "Commit the lock files" adds no concurrency factor', T, () => {
+  assert.equal(concurrency('Commit the lock files'), undefined);
+});
+
+test('lockfiles: "Check the LOCK FILE" adds no concurrency factor (any case)', T, () => {
+  assert.equal(concurrency('Check the LOCK FILE'), undefined);
+});
+
+test('lockfiles: "Check the lockfile" adds no concurrency factor', T, () => {
+  assert.equal(concurrency('Check the lockfile'), undefined);
+});
+
+test('lockfiles: a Goal "Update Cargo.lock" in a spec adds no concurrency factor', T, () => {
+  assert.equal(scoreSpec(ngSpec({ goals: ['Update Cargo.lock'] })).factors.find((f) => f.name === 'concurrency'), undefined);
+});
+
+test('lockfiles: "Release the lock in the worker" adds concurrency with weight 1', T, () => {
+  assert.equal(concurrency('Release the lock in the worker')?.weight, 1);
+});
+
+test('lockfiles: a real lock next to a lockfile mention adds concurrency with weight 1', T, () => {
+  assert.equal(concurrency('Update Cargo.lock and release the lock in the worker')?.weight, 1);
+});
+
+test('lockfiles: "Fix the race condition in the queue" adds concurrency with weight 1', T, () => {
+  assert.equal(concurrency('Fix the race condition in the queue')?.weight, 1);
+});
+
+const TITLEIZE_SPEC = ngSpec({
+  nonGoals: ['Changing the build or lock files', 'Adding crates, or changing Cargo.toml, Cargo.lock'],
+  acceptanceCriteria: [
+    { id: 'AC1', scenario: 'registered', given: 'the module', when: 'it is imported', then: "titleize is registered on the module with upstream's signature" },
+    { id: 'AC2', scenario: 'signature', given: 'titleize', when: 'it is inspected', then: 'Signature, default and keyword argument match upstream' },
+  ],
+});
+
+test('titleize port spec: no concurrency or cryptography factor', T, () => {
+  const names = scoreSpec(TITLEIZE_SPEC).factors.map((f) => f.name);
+  assert.ok(!names.includes('concurrency') && !names.includes('cryptography'), JSON.stringify(names));
+});
+
+test('titleize port spec: scores 0 and sizes XS', T, () => {
+  const c = scoreSpec(TITLEIZE_SPEC);
+  assert.deepEqual([c.score, c.track], [0, 'XS']);
+});
