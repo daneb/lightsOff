@@ -351,7 +351,13 @@ export class Factory {
     this.#heldUntil = until;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
     clearTimeout(this.#holdTimer);
+    this.#armHoldTimer(until);
+  }
+
+  /** Release the hold when its timer fires at or after `until`; a timer that fires early is re-armed for the time left. */
+  #armHoldTimer(until: number) {
     this.#holdTimer = setTimeout(() => {
+      if (Date.now() < until) return this.#armHoldTimer(until);
       this.#heldUntil = 0;
       this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
       this.#pump();
