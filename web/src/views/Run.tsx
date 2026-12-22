@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { elapsed, post, runDuration, timeOf, useNow } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
+import { canMarkFalseAlarm, markFalseAlarm } from '../false-alarm';
 import { Badge, Empty, formatUsd, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
 const RESTART_REASON = 'factory restarted during run';
@@ -19,7 +20,28 @@ function MergeSection({ m }: { m: { auto: boolean; reasons: string[]; status: st
   );
 }
 
-function StageRow({ s }: { s: any }) {
+/** One tripwire trip; unmarked trips offer a False alarm button. Marked state comes from the projection only. */
+function TripRow({ runId, t }: { runId: string; t: any }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const onFalseAlarm = async () => {
+    const note = window.prompt('Why is this trip a false alarm? (recorded in the ledger)', '');
+    setBusy(true);
+    setError('');
+    const result = await markFalseAlarm(post, runId, t.seq, note);
+    if ('error' in result) setError(result.error);
+    setBusy(false);
+  };
+  return (
+    <div className={`trip ${t.severity}`}>
+      <Badge tone={t.severity === 'medium' ? 'amber' : 'red'}>{t.severity}</Badge> <strong>{t.id}</strong> {t.message}{' '}
+      {canMarkFalseAlarm(t) ? <button className="btn ghost" disabled={busy} onClick={onFalseAlarm}>False alarm</button> : <span className="xs dim">marked as a false alarm</span>}
+      {error && <div className="banner red xs">{error}</div>}
+    </div>
+  );
+}
+
+function StageRow({ s, runId }: { s: any; runId: string }) {
   const [open, setOpen] = useState(s.status === 'running' || s.status === 'halted' || s.status === 'failed');
   const meta = ROLE_META[s.role];
   return (
@@ -37,7 +59,7 @@ function StageRow({ s }: { s: any }) {
         <div className="stage-b">
           <div className="kv xs"><span>contract</span><span className="mono">{s.contractId} · {s.contractHash?.slice(0, 16)} · driver {s.driver}</span></div>
           {s.error && <div className="banner red xs">{s.error}</div>}
-          {s.trips.map((t: any, i: number) => <div key={i} className={`trip ${t.severity}`}><Badge tone={t.severity === 'medium' ? 'amber' : 'red'}>{t.severity}</Badge> <strong>{t.id}</strong> {t.message}</div>)}
+          {s.trips.map((t: any, i: number) => <TripRow key={t.seq ?? i} runId={runId} t={t} />)}
           <table className="gates"><tbody>
             {s.gates.map((g: any, i: number) => <tr key={i}><td>{g.passed ? <span className="ok">✓</span> : <span className="no">✗</span>}</td><td className="mono">{g.gate}</td><td className="dim">{g.detail}</td></tr>)}
           </tbody></table>
@@ -194,7 +216,7 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
       <div className="grid-2">
         <Panel title="Stages" right={<span className="xs dim">{r.stages.length} isolated agent sessions</span>}>
           {r.stages.length === 0 && <Empty>Queued…</Empty>}
-          {r.stages.map((s: any) => <StageRow key={s.stageId} s={s} />)}
+          {r.stages.map((s: any) => <StageRow key={s.stageId} s={s} runId={r.id} />)}
         </Panel>
         <div className="stack">
           <Panel title={<>Audit {audit && <Badge tone={audit.overall >= 80 ? 'green' : audit.overall >= 60 ? 'amber' : 'red'}>{audit.overall}/100</Badge>}</>} right={audit && <RunMetrics r={r} />}>
