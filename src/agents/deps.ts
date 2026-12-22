@@ -5,6 +5,7 @@ import type { FactoryConfig } from '../core/config.ts';
 import { Ledger } from '../core/ledger.ts';
 import { Telemetry } from '../core/telemetry.ts';
 import { DriverRegistry } from '../drivers/registry.ts';
+import { CredentialIssuer } from '../sandbox/credential.ts';
 import type { Driver } from '../drivers/types.ts';
 import type { DriverName } from '../core/config.ts';
 
@@ -15,6 +16,8 @@ export interface FactoryDeps {
   blobs: BlobStore;
   drivers: DriverRegistry;
   telemetry: Telemetry;
+  /** The one stage-credential issuer for this process: every agent turn issues from it. */
+  credentials: CredentialIssuer;
 }
 
 export function createDeps(config: FactoryConfig, driverOverrides: Partial<Record<DriverName, Driver>> = {}): FactoryDeps {
@@ -26,5 +29,6 @@ export function createDeps(config: FactoryConfig, driverOverrides: Partial<Recor
     blobs: new BlobStore(join(config.home, 'blobs', 'sha256')),
     drivers: new DriverRegistry(config, driverOverrides),
     telemetry: new Telemetry(ledger, config.telemetry),
+    credentials: new CredentialIssuer(),
   };
 }

@@ -15,6 +15,7 @@ export interface StageClaims {
   policyHash?: string;
   track: string;
   grants: string[];
+  nonce?: string;
   issuedAt: number;
   expiresAt: number;
 }
