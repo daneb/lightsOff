@@ -39,6 +39,8 @@ export interface RunView {
   status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed' | 'cancelled' | 'interrupted';
   /** Folded from a truthy `run.failed.usageLimit`: the run was stopped by a driver usage limit. */
   usageLimit?: { resetAt: string; stated: string | null };
+  /** Kind of the last valid `run.declined` event; a declined run that completes counts in `kpis.declined`. */
+  declined?: 'pr' | 'design';
   startedAt: string;
   endedAt?: string;
   traceId: string;
@@ -124,7 +126,7 @@ export interface FactoryState {
   works: Record<string, WorkView>;
   runs: Record<string, RunView>;
   interventions: { seq: number; ts: string; payload: InterventionPayload }[];
-  kpis: { runs: number; completed: number; halted: number; failed: number; interrupted: number; tripwires: number; gatesPassed: number; gatesFailed: number; avgPrLines: number; prs: number; costUsd: number; events: number };
+  kpis: { runs: number; completed: number; halted: number; failed: number; interrupted: number; cancelled: number; declined: number; tripwires: number; gatesPassed: number; gatesFailed: number; avgPrLines: number; prs: number; costUsd: number; events: number };
 }
 
 export function emptyState(): FactoryState {
@@ -134,7 +136,7 @@ export function emptyState(): FactoryState {
     works: {},
     runs: {},
     interventions: [],
-    kpis: { runs: 0, completed: 0, halted: 0, failed: 0, interrupted: 0, tripwires: 0, gatesPassed: 0, gatesFailed: 0, avgPrLines: 0, prs: 0, costUsd: 0, events: 0 },
+    kpis: { runs: 0, completed: 0, halted: 0, failed: 0, interrupted: 0, cancelled: 0, declined: 0, tripwires: 0, gatesPassed: 0, gatesFailed: 0, avgPrLines: 0, prs: 0, costUsd: 0, events: 0 },
   };
 }
 
@@ -284,7 +286,10 @@ export class Projector {
           r.status = 'awaiting-approval';
           r.pendingApproval = p.kind === 'design' ? { kind: 'design', design: p.design } : { kind: 'pr' };
           break;
-        case 'run.approved': case 'run.declined': r.status = 'running'; r.pendingApproval = undefined; break;
+        case 'run.approved': case 'run.declined':
+          r.status = 'running'; r.pendingApproval = undefined;
+          if (e.type === 'run.declined' && (p.kind === 'pr' || p.kind === 'design')) r.declined = p.kind;
+          break;
         case 'run.integrated': r.integration = p; break;
         case 'integration.merge-decision': r.merge = { auto: p.auto, reasons: p.reasons ?? [], status: 'decided', prUrl: p.prUrl }; break;
         case 'integration.awaiting-ci': r.merge = { ...mergeOf(r), status: 'awaiting-ci' }; break;
@@ -312,7 +317,9 @@ export class Projector {
           r.pendingApproval = undefined;
           for (const st of r.stages) if (st.status === 'running') { st.status = 'failed'; st.endedAt = e.ts; }
           for (const sl of r.slices) if (sl.status === 'running' || sl.status === 'pending') sl.status = r.status === 'completed' ? sl.status : 'stopped';
-          if (r.status === 'completed') s.kpis.completed++;
+          if (e.type === 'run.cancelled') s.kpis.cancelled++;
+          else if (e.type === 'run.completed' && r.declined) s.kpis.declined++;
+          else if (r.status === 'completed') s.kpis.completed++;
           else if (r.status === 'halted') s.kpis.halted++;
           else if (r.status === 'interrupted') s.kpis.interrupted++;
           else s.kpis.failed++;
