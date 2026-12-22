@@ -1,6 +1,7 @@
 import type { LedgerEvent } from './ledger.ts';
 import type { Assessment } from './assessment.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
+import type { InterventionPayload } from './interventions.ts';
 import { usageLimit } from '../agents/quota.ts';
 
 /** True when a stage error or gate detail is a driver usage-limit message. */
@@ -18,7 +19,7 @@ export interface StageView {
   contractId?: string;
   contractHash?: string;
   gates: { gate: string; passed: boolean; detail: string }[];
-  trips: { id: string; severity: string; message: string }[];
+  trips: { id: string; severity: string; message: string; seq: number; falseAlarm?: true }[];
   activity: { ts: string; name: string; text: string }[];
   tools: number;
   tokens: { input: number; output: number };
@@ -44,7 +45,9 @@ export interface RunView {
   plannedStages: string[];
   stages: StageView[];
   slices: { id: string; title: string; status: string; branch?: string; changedLines?: number; files?: number }[];
-  trips: { stageId: string; role: string; id: string; severity: string; message: string; ts: string }[];
+  trips: { stageId: string; role: string; id: string; severity: string; message: string; ts: string; seq: number; falseAlarm?: true }[];
+  /** Seqs of `operator.intervention` events whose payload names this run. */
+  interventions: number[];
   audit?: unknown;
   integration?: Record<string, unknown>;
   merge?: { auto: boolean; reasons: string[]; status: 'decided' | 'awaiting-ci' | 'merged' | 'skipped'; prUrl?: string; detail?: string };
@@ -120,6 +123,7 @@ export interface FactoryState {
   };
   works: Record<string, WorkView>;
   runs: Record<string, RunView>;
+  interventions: { seq: number; ts: string; payload: InterventionPayload }[];
   kpis: { runs: number; completed: number; halted: number; failed: number; interrupted: number; tripwires: number; gatesPassed: number; gatesFailed: number; avgPrLines: number; prs: number; costUsd: number; events: number };
 }
 
@@ -129,6 +133,7 @@ export function emptyState(): FactoryState {
     setup: { status: 'not-started', step: 0, messages: [], probes: [] },
     works: {},
     runs: {},
+    interventions: [],
     kpis: { runs: 0, completed: 0, halted: 0, failed: 0, interrupted: 0, tripwires: 0, gatesPassed: 0, gatesFailed: 0, avgPrLines: 0, prs: 0, costUsd: 0, events: 0 },
   };
 }
@@ -149,6 +154,11 @@ export class Projector {
     const p = e.payload as Record<string, any>;
     s.head = { seq: e.seq, hash: e.hash };
     s.kpis.events = e.seq;
+
+    if (e.stream === 'factory' && e.type === 'operator.intervention') {
+      this.#intervention(e.seq, e.ts, p as InterventionPayload);
+      return;
+    }
 
     if (e.stream === 'env') {
       const st = s.setup;
@@ -196,7 +206,7 @@ export class Projector {
     if (e.stream.startsWith('run:')) {
       const id = e.stream.slice(4);
       if (e.type === 'run.started') {
-        s.runs[id] = { id, workId: p.workId, title: p.title ?? '', repoId: p.repoId, track: p.track, status: 'running', startedAt: e.ts, traceId: p.traceId, plannedStages: p.stages, stages: [], slices: [], trips: [], acknowledged: false, costUsd: 0, changedLines: 0 };
+        s.runs[id] = { id, workId: p.workId, title: p.title ?? '', repoId: p.repoId, track: p.track, status: 'running', startedAt: e.ts, traceId: p.traceId, plannedStages: p.stages, stages: [], slices: [], trips: [], interventions: [], acknowledged: false, costUsd: 0, changedLines: 0 };
         s.kpis.runs++;
         return;
       }
@@ -244,8 +254,8 @@ export class Projector {
         }
         case 'tripwire.tripped': {
           const st = stage(p.stageId);
-          if (st) st.trips.push({ id: p.id, severity: p.severity, message: p.message });
-          r.trips.push({ stageId: p.stageId, role: p.role, id: p.id, severity: p.severity, message: p.message, ts: e.ts });
+          if (st) st.trips.push({ id: p.id, severity: p.severity, message: p.message, seq: e.seq });
+          r.trips.push({ stageId: p.stageId, role: p.role, id: p.id, severity: p.severity, message: p.message, ts: e.ts, seq: e.seq });
           s.kpis.tripwires++;
           break;
         }
@@ -309,6 +319,16 @@ export class Projector {
           break;
       }
     }
+  }
+
+  /** Record an operator intervention, link it to its run and flag a false-alarm trip. */
+  #intervention(seq: number, ts: string, payload: InterventionPayload): void {
+    this.state.interventions.push({ seq, ts, payload });
+    const r = payload.runId && Object.hasOwn(this.state.runs, payload.runId) ? this.state.runs[payload.runId] : undefined;
+    if (!r) return;
+    r.interventions.push(seq);
+    if (payload.kind !== 'false-alarm') return;
+    for (const t of [...r.trips, ...r.stages.flatMap((st) => st.trips)]) if (t.seq === payload.tripSeq) t.falseAlarm = true;
   }
 
   /** Mark a run as stopped by a driver usage limit; only the factory's own `run.failed.usageLimit` triggers this. */
