@@ -1,6 +1,6 @@
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
-import { timingSafeEqual } from 'node:crypto';
+import type { CredentialIssuer } from './credential.ts';
 
 /** `example.com`, `*.example.com` or `localhost:4000`. Without a port, HTTPS only. */
 export function hostAllowed(host: string, port: number, allow: string[]): boolean {
@@ -15,8 +15,11 @@ export function hostAllowed(host: string, port: number, allow: string[]): boolea
 export interface GatewayOptions {
   /** Hosts the sandbox may reach. Empty: none. */
   hosts: string[];
-  /** Handles `factory-run`: streams output and ends the response. Absent: no commands. */
-  run?: { token: string; handle: (argv: string[], res: ServerResponse, gone: AbortSignal) => Promise<void> };
+  /**
+   * Handles `factory-run`: streams output and ends the response. Absent: no commands. The bearer must be the stage
+   * credential this gateway was opened with: it passes `verify` for `stageId` and has `credentialId`.
+   */
+  run?: { verify: CredentialIssuer['verify']; stageId: string; credentialId: string; handle: (argv: string[], res: ServerResponse, gone: AbortSignal) => Promise<void> };
   onDenied?: (target: string) => void;
   /** Listen on a socket file (Linux, where the sandbox's network is private) instead of a local port. */
   socket?: string;
@@ -25,7 +28,13 @@ export interface GatewayOptions {
 
 export interface Gateway { port: number; close: () => void }
 
-const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Why a `factory-run` bearer is refused, or undefined when it is the gateway's own credential. Checked at request time. */
+function refusal(run: NonNullable<GatewayOptions['run']>, authorization: string | undefined): string | undefined {
+  const token = /^Bearer (.+)$/.exec(authorization ?? '')?.[1] ?? '';
+  const r = run.verify(token, { stageId: run.stageId, now: Date.now() });
+  if (!r.ok) return r.reason;
+  return r.credentialId === run.credentialId ? undefined : 'wrong-credential';
+}
 
 /**
  * A sandboxed run's only way out: an HTTP(S) proxy that connects to listed hosts and refuses the rest, plus the
@@ -53,8 +62,10 @@ export async function openGateway(opts: GatewayOptions): Promise<Gateway> {
   });
 
   async function runCommand(req: IncomingMessage, res: ServerResponse) {
-    const given = (req.headers.authorization ?? '').replace(/^Bearer /, '');
-    if (!opts.run || !same(given, opts.run.token)) { res.writeHead(403).end('not allowed'); return; }
+    if (!opts.run) { res.writeHead(403).end('not allowed'); return; }
+    const reason = refusal(opts.run, req.headers.authorization);
+    // The reason goes to telemetry, never to the caller; the token goes nowhere.
+    if (reason) { deny(`factory-run: ${reason}`); res.writeHead(403).end('not allowed'); return; }
     let body = '';
     for await (const chunk of req) { body += chunk; if (body.length > 64_000) { res.writeHead(413).end('too long'); return; } }
     let argv: unknown;

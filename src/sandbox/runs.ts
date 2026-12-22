@@ -1,5 +1,4 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
@@ -9,6 +8,7 @@ import type { RepoSpec } from '../contracts/schemas.ts';
 import { FILE_SLOT, isFileCommand } from '../contracts/test-file.ts';
 import type { Driver, Exec } from '../drivers/types.ts';
 import { shellLineAllowed } from '../safety/tripwires.ts';
+import type { CredentialIssuer, IssuedCredential } from './credential.ts';
 import { repoTestEnv, testEnv } from './env.ts';
 import { exec, execShell, type ExecOptions, type ExecResult } from './exec.ts';
 import { openGateway, type Gateway, type GatewayOptions } from './gateway.ts';
@@ -168,11 +168,15 @@ export interface AgentSandbox {
 /**
  * The sandbox for one agent: its CLI sees the worktree and what the driver declares, and reaches only the driver's hosts.
  * Anything the CLI starts is held the same way, whatever its own permission rules let through.
+ * When it brokers the repo's commands, `factory-run` carries the stage `credential`, which the gateway checks with `credentials`.
  */
 export async function openAgentSandbox(config: Config, driver: Driver, opts: {
   contract: AgentContract; cwd: string; env: NodeJS.ProcessEnv; repo?: RepoSpec; commandTimeoutMs: number; onDenied?: (target: string) => void;
+  credentials?: Pick<CredentialIssuer, 'verify'>; credential?: IssuedCredential;
 }): Promise<AgentSandbox> {
   const commands = opts.repo && opts.contract.shell.length ? opts.repo : undefined;
+  const { credentials, credential } = opts;
+  if (commands && (!credentials || !credential)) throw new Error('openAgentSandbox: brokering commands needs credentials and a stage credential');
   if (!driver.access && !commands) return { exec, env: opts.env, close: () => {} };
   const wrapped = driver.access ? await sandboxReady(config) : false;
 
@@ -183,7 +187,6 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
   mkdirSync(bin);
   const access = driver.access?.(opts.env, tmp);
   const stop = new AbortController();
-  const token = randomBytes(24).toString('hex');
   const remove = () => removeRunFolder(dir);
   try {
     const handle = async (argv: string[], res: ServerResponse, gone: AbortSignal) => {
@@ -207,13 +210,16 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
     };
     const { gateway, port, socket } = await gatewayFor(dir, {
       hosts: wrapped ? [...access!.hosts, ...(config.sandbox.driverHosts[driver.name] ?? [])] : [],
-      run: commands && { token, handle },
+      run: commands && {
+        verify: (token, o) => credentials!.verify(token, o),
+        stageId: credential!.claims.stageId, credentialId: credential!.credentialId, handle,
+      },
       onDenied: opts.onDenied,
       env: opts.env,
     }, wrapped);
     if (commands) {
       const file = join(bin, RUNNER);
-      writeFileSync(file, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(join(import.meta.dirname, 'factory-run.ts'))} ${port} ${token} "$@"\n`);
+      writeFileSync(file, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(join(import.meta.dirname, 'factory-run.ts'))} ${port} ${credential!.token} "$@"\n`);
       chmodSync(file, 0o700);
     }
     const env: NodeJS.ProcessEnv = { ...opts.env, PATH: `${bin}:${opts.env.PATH ?? ''}`, ...(wrapped ? { ...proxyEnv(port), ...access!.env, TMPDIR: tmp, [SANDBOX_MARK]: '1' } : {}) };

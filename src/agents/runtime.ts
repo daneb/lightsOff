@@ -152,8 +152,13 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   };
 
   const denied = new Set<string>();
+  // One credential per turn, only when the agent may run the repo's commands through `factory-run`.
+  const credential = inv.repo && contract.shell.length
+    ? deps.credentials.issue(stageClaims(inv, contract, driver.name, looseShell, grants, Date.now()))
+    : undefined;
   const sandbox = await openAgentSandbox(config, driver, {
     contract, cwd, env: scrubbedEnv(driver.name, canary), repo: inv.repo, commandTimeoutMs: testRunTimeout(config),
+    credentials: deps.credentials, credential,
     onDenied: (target) => {
       if (denied.size >= 50 || denied.has(target)) return;
       denied.add(target);
