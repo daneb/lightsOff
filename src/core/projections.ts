@@ -324,7 +324,7 @@ export class Projector {
   /** Record an operator intervention, link it to its run and flag a false-alarm trip. */
   #intervention(seq: number, ts: string, payload: InterventionPayload): void {
     this.state.interventions.push({ seq, ts, payload });
-    const r = payload.runId ? this.state.runs[payload.runId] : undefined;
+    const r = payload.runId && Object.hasOwn(this.state.runs, payload.runId) ? this.state.runs[payload.runId] : undefined;
     if (!r) return;
     r.interventions.push(seq);
     if (payload.kind !== 'false-alarm') return;
