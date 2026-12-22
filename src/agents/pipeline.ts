@@ -96,10 +96,19 @@ const trimTask = (lines: number, budget: number, testCommand?: string) =>
   `remove duplication, merge similar cases into table-driven ones, drop comments and blank lines. Don't add files.` +
   (testCommand ? ` Run \`${testCommand}\` once more to confirm the same result as before.` : '');
 
+/** The one tests-red failure a test engineer gets a correction turn for: its report names files it did not write. */
+const REPORT_CLAIM = 'report claims tests in files that were not written:';
+const isReportClaim = (g: GateResult) => g.gate === 'tests-red' && g.detail.startsWith(REPORT_CLAIM);
+
+const reportTask = (wrong: string[], written: string[]) =>
+  `Your report's \`testsAdded\` names files you did not write: ${wrong.map((f) => `\`${f}\``).join(', ')}. ` +
+  `The test files you wrote are: ${written.map((f) => `\`${f}\``).join(', ') || '(none)'}. ` +
+  `Return the report again with every \`testsAdded\` entry pointing at one of the files you wrote. Don't change what any test checks.`;
+
 const sumUsage = (a: AgentOutcome['usage'], b: AgentOutcome['usage']): AgentOutcome['usage'] =>
   ({ inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, costUsd: a.costUsd + b.costUsd, turns: a.turns + b.turns });
 
-/** One stage = one fresh worktree = one agent = one contract (plus at most one trim turn under it). */
+/** One stage = one fresh worktree = one agent = one contract (plus at most one trim/correction turn under it). */
 async function stage<T>(
   ctx: RunCtx,
   role: Role,
@@ -148,25 +157,35 @@ async function stage<T>(
     ({ diff, gates } = await check(out));
 
     // An agent can't measure its own diff, so a stage a little over the line budget gets one turn to trim it.
+    // A test engineer whose report names files it didn't write gets the fix in that same (single) turn.
     const { maxChangedLines: budget, maxFiles } = ctx.plan.budgets;
     const failing = gates.filter((g) => !g.passed && !opts.deferrable?.(g));
     // The gate's own count, which for a review fix includes the stage's earlier commits.
     const counted = Math.max(diff.changedLines, ...failing.map((g) => Number(/(\d+)\/\d+ lines/.exec(g.detail)?.[1] ?? 0)));
-    if (out.ok && !opts.readOnly && failing.length && failing.every((g) => g.gate === 'diff-budget')
+    const claim = role === 'test-engineer' ? failing.find(isReportClaim) : undefined;
+    const trim = failing.some((g) => g.gate === 'diff-budget');
+    if (out.ok && !opts.readOnly && failing.length && failing.every((g) => g.gate === 'diff-budget' || g === claim)
       && counted <= budget * TRIM_LIMIT && diff.files.length <= maxFiles) {
       const before = { lines: counted, files: diff.files.length };
       const first = out;
+      const wrong = claim ? claim.detail.slice(REPORT_CLAIM.length).split(',').map((f) => f.trim()).filter(Boolean) : [];
+      const task = [
+        claim && reportTask(wrong, diff.files.map((f) => f.path)),
+        trim && trimTask(counted, budget, repoFor(ctx, role).testCommand),
+      ].filter(Boolean).join('\n\n');
       out = await runAgent<T>(deps, {
-        contract, stream: ctx.stream, stageId, trace: ctx.trace, task: trimTask(counted, budget, repoFor(ctx, role).testCommand), cwd: dir, repo: ctx.repo,
-        artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints, trim: true }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
+        contract, stream: ctx.stream, stageId, trace: ctx.trace, task, cwd: dir, repo: ctx.repo,
+        artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints, ...(trim ? { trim: true } : {}) },
+        issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
         protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
       });
       out.usage = sumUsage(first.usage, out.usage);
       out.durationMs += first.durationMs;
       await checkSource(ctx, stageId, role);
       ({ diff, gates } = await check(out));
-      const trimmed = out.ok && gates.every((g) => g.passed || !!opts.deferrable?.(g));
-      emit(ctx, 'stage.trimmed', { stageId, role, before, after: { lines: diff.changedLines, files: diff.files.length }, passed: trimmed });
+      const fixed = out.ok && gates.every((g) => g.passed || !!opts.deferrable?.(g));
+      if (trim) emit(ctx, 'stage.trimmed', { stageId, role, before, after: { lines: diff.changedLines, files: diff.files.length }, passed: fixed });
+      if (claim) emit(ctx, 'stage.corrected', { stageId, role, reason: 'report-claims-unwritten-files', passed: fixed });
     }
     if (out.ok && out.output && slice) ctx.outputs.push({ role, slice: slice.id, output: out.output });
     // A deferrable failure (one a later stage repairs) still lets the stage commit; the caller handles it.
