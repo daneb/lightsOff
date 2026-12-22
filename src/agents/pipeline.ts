@@ -11,7 +11,7 @@ import { isFileCommand } from '../contracts/test-file.ts';
 import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityFinding, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
 import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
-import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink } from '../safety/merge-policy.ts';
+import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink, type MergeFacts } from '../safety/merge-policy.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, reapProcessesUnder } from '../sandbox/exec.ts';
 import { agentRepo, runRepoCommand } from '../sandbox/runs.ts';
@@ -687,7 +687,7 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
   const { deps } = ctx;
   const changedFiles = (await rangeDiff(ctx.mirror, ctx.baseRef, await resolveRef(ctx.mirror, branches.at(-1)!))).files.map((f) => f.path);
   const tripwires = [...deps.ledger.stream(ctx.stream)].filter((e) => e.type === 'tripwire.tripped').length;
-  const facts: Parameters<typeof mergeDecision>[0] = {
+  const facts: MergeFacts = {
     issue: ctx.issue, track: ctx.plan.track, prRepo: githubRepo(ctx.repo.location), factoryRepo: await isFactoryRepo(ctx.repo.location),
     repoAllows: deps.config.autoMerge?.repos?.[ctx.repo.id] !== false, slices, reusedSlices, grants: ctx.plan.grants ?? [], changedFiles,
     criticalPaths: criticalPathsFor(deps.config, ctx.repo.id), protectedPaths: protectedPathsFor(deps.config, ctx.repo),

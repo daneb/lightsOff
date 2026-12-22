@@ -86,6 +86,17 @@ test('AC2: an undefined input is stored as null', T, async (t) => {
   assert.equal(deps.blobs.get(a['tool.input_hash'] as string), 'null');
 });
 
+test('a secret in a tool input reaches neither the blob store nor the ledger, and the event says so', T, async (t) => {
+  const secret = ['gh', 'p_', 'a1B2'.repeat(8)].join('');
+  const { deps, inv } = setup(t, [read({ file_path: 'src/a.ts', content: `token ${secret}` }), read({ file_path: 'src/b.ts' })]);
+  await runAgent(deps, inv);
+  const [withSecret, clean] = toolCalls(deps).map(attrs);
+  assert.equal(withSecret!['tool.input_redacted'], 1);
+  assert.equal(deps.blobs.get(withSecret!['tool.input_hash'] as string), '{"file_path":"src/a.ts","content":"token [REDACTED-SECRET]"}');
+  assert.ok(!JSON.stringify([...deps.ledger.stream(STREAM)]).includes(secret));
+  assert.equal('tool.input_redacted' in clean!, false);
+});
+
 test('AC3: when the blob write throws, tool.call is recorded without tool.input_hash and the stage finishes', T, async (t) => {
   const { deps, inv } = setup(t, [read({ file_path: 'src/a.ts' })]);
   const put = deps.blobs.put.bind(deps.blobs);

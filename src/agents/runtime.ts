@@ -7,6 +7,7 @@ import { systemPromptFor } from '../contracts/playbooks.ts';
 import { jsonSchemaFor } from '../contracts/schemas.ts';
 import type { DriverEvent } from '../drivers/types.ts';
 import { schemaGate, type GateResult } from '../safety/gates.ts';
+import { redactSecrets } from '../safety/scanners.ts';
 import { TripwireMonitor, type Trip } from '../safety/tripwires.ts';
 import { scrubbedEnv } from '../sandbox/env.ts';
 import { openAgentSandbox } from '../sandbox/runs.ts';
@@ -104,8 +105,9 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     monitor.onEvent(ev);
     const base = { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId };
     if (ev.kind === 'tool_use') {
-      const input = JSON.stringify(ev.input) ?? 'null';
-      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': input.slice(0, 400), ...inputHash(input) });
+      // Kept for good, so secrets come out first; the count tells a replay that this input isn't the one the monitor saw.
+      const { text: input, redacted } = redactSecrets(JSON.stringify(ev.input) ?? 'null');
+      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': input.slice(0, 400), ...inputHash(input), ...(redacted ? { 'tool.input_redacted': redacted } : {}) });
     } else if (ev.kind === 'usage') {
       telemetry.event(inv.stream, span, 'llm.usage', { ...base, 'llm.input_tokens': ev.inputTokens, 'llm.output_tokens': ev.outputTokens, 'llm.cost_usd': ev.costUsd ?? 0, 'llm.model': ev.model ?? '' });
     } else if (ev.kind === 'text' && Date.now() - lastTextAt > 750) {
