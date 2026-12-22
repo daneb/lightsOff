@@ -19,6 +19,7 @@ import { sandboxState } from '../sandbox/sandbox.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { runAudit } from './auditor.ts';
 import { commentOnIssueOnce } from './issues.ts';
+import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent, testRunTimeout, type AgentOutcome } from './runtime.ts';
@@ -27,7 +28,8 @@ import { loadWork, specToMarkdown, workStream, type PlanProposal } from './super
 export const runStream = (id: string) => `run:${id}`;
 
 export const ONE_AC_PER_BEHAVIOUR = 'Write one acceptance criterion per behaviour; put several examples of the same behaviour (such as a table of inputs and results) in that criterion\'s `then`, not one criterion each.';
-export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR;
+const COPY_REFERENCE = 'Later agents see only the spec, not the request: copy reference code, rule tables and data in the request word for word into `constraints`; do not summarise them or replace them with a pointer to the request.';
+export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR + ' ' + COPY_REFERENCE;
 
 class Halt extends Error {}
 
@@ -257,8 +259,9 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
       hints: { request: w.request, title: w.title }, issuedFor: { workId },
     });
     if (out.ok && out.output) {
+      const note = missingReferenceNote(missingReference(w.request, out.output), referenceLines(w.request).length);
       deps.ledger.append({ stream: workStream(workId), type: 'work.spec.drafted', actor: 'agent:spec-writer', payload: { spec: out.output } });
-      deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', kind: 'spec', text: `The Spec Writer drafted this. **Accept** it to continue, or reply with changes.\n\n${specToMarkdown(out.output)}` } });
+      deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', kind: 'spec', text: `The Spec Writer drafted this. **Accept** it to continue, or reply with changes.\n\n${specToMarkdown(out.output)}${note}` } });
       return out.output;
     }
     deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Spec drafting failed: ${out.error}` } });
@@ -366,6 +369,8 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       });
       if (!s.out.ok || !s.out.output) throw new Error(`spec stage failed: ${s.out.error}`);
       spec = s.out.output;
+      const missing = missingReference(w.request, spec).length;
+      if (missing) emit(ctx, 'spec.reference.missing', { missing, total: referenceLines(w.request).length });
     }
     emit(ctx, 'run.spec', { spec });
 
