@@ -85,7 +85,7 @@ export const testRunTimeout = (config: FactoryDeps['config']) => Math.min(config
 
 /**
  * Run one agent under one contract. Every step is written to the ledger:
- * contract.issued → context.provided → tripwire.armed → agent.telemetry* → tripwire.tripped* → agent.output → gate.evaluated
+ * contract.issued → identity.issued → context.provided → tripwire.armed → agent.telemetry* → tripwire.tripped* → agent.output → gate.evaluated
  */
 export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocation): Promise<AgentOutcome<T>> {
   const { ledger, blobs, telemetry, config } = deps;
@@ -97,6 +97,13 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const driver = deps.drivers.forRole(role);
 
   ledger.append({ stream: inv.stream, type: 'contract.issued', actor: 'agent:supervisor', payload: { stageId: inv.stageId, role, driver: driver.name, contract } });
+
+  const grants = inv.grants ?? [];
+  const looseShell = driver.looseShell ?? false;
+  // One credential per turn; only its identity is recorded, never the token.
+  const cred = deps.credentials.issue(stageClaims(inv, contract, driver.name, looseShell, grants, Date.now()));
+  const who = { principal: cred.principal, credentialId: cred.credentialId };
+  ledger.append({ stream: inv.stream, type: 'identity.issued', actor: 'factory', payload: { stageId: inv.stageId, role, ...who, claims: cred.claims } });
 
   const ctx = buildContext(contract, inv.artifacts, inv.task);
   const contextHash = blobs.put(ctx.prompt);
@@ -110,8 +117,6 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
 
   const abort = new AbortController();
   const protectedPaths = inv.protectedPaths ?? config.protectedPaths;
-  const grants = inv.grants ?? [];
-  const looseShell = driver.looseShell ?? false;
   const monitor = new TripwireMonitor({
     contract,
     canary,
@@ -120,7 +125,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     grants,
     looseShell,
     abort: () => abort.abort(),
-    onTrip: (t) => ledger.append({ stream: inv.stream, type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { stageId: inv.stageId, role, ...t } }),
+    onTrip: (t) => ledger.append({ stream: inv.stream, type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { stageId: inv.stageId, role, ...t, ...who } }),
   });
   // The monitor's inputs (never the canary), so its decisions can be replayed.
   const cwdReal = existsSync(cwd) ? realpathSync(cwd) : cwd;
@@ -131,10 +136,11 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     try { return { 'tool.input_hash': blobs.put(serialised) }; } catch { return {}; }
   };
 
+  const identityAttrs = { 'agent.principal': who.principal, 'agent.credential_id': who.credentialId };
   let lastTextAt = 0;
   const onEvent = (ev: DriverEvent) => {
     monitor.onEvent(ev);
-    const base = { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId };
+    const base = { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId, ...identityAttrs };
     if (ev.kind === 'tool_use') {
       // Kept for good, so secrets come out first; the count tells a replay that this input isn't the one the monitor saw.
       const { text: input, redacted } = redactSecrets(JSON.stringify(ev.input) ?? 'null');
@@ -152,17 +158,15 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   };
 
   const denied = new Set<string>();
-  // One credential per turn, only when the agent may run the repo's commands through `factory-run`.
-  const credential = inv.repo && contract.shell.length
-    ? deps.credentials.issue(stageClaims(inv, contract, driver.name, looseShell, grants, Date.now()))
-    : undefined;
+  // The sandbox gets the credential only when the agent may run the repo's commands through `factory-run`.
+  const credential = inv.repo && contract.shell.length ? cred : undefined;
   const sandbox = await openAgentSandbox(config, driver, {
     contract, cwd, env: scrubbedEnv(driver.name, canary), repo: inv.repo, commandTimeoutMs: testRunTimeout(config),
     credentials: deps.credentials, credential,
     onDenied: (target) => {
       if (denied.size >= 50 || denied.has(target)) return;
       denied.add(target);
-      telemetry.event(inv.stream, span, 'sandbox.blocked', { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId, target: target.slice(0, 200) });
+      telemetry.event(inv.stream, span, 'sandbox.blocked', { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId, ...identityAttrs, target: target.slice(0, 200) });
     },
   });
   const result = await driver.run({
@@ -194,9 +198,9 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const durationMs = Date.now() - started;
   ledger.append({
     stream: inv.stream, type: 'agent.output', actor,
-    payload: { stageId: inv.stageId, role, driver: driver.name, ok: result.ok, error: result.error ?? null, outputKind: contract.output, outputHash: outputHash ?? null, output: (result.output as Record<string, unknown>) ?? null, usage: result.usage, durationMs },
+    payload: { stageId: inv.stageId, role, driver: driver.name, ok: result.ok, error: result.error ?? null, outputKind: contract.output, outputHash: outputHash ?? null, output: (result.output as Record<string, unknown>) ?? null, usage: result.usage, durationMs, ...who },
   });
-  ledger.append({ stream: inv.stream, type: 'gate.evaluated', actor: 'factory:gate', payload: { stageId: inv.stageId, role, ...gate, value: undefined } });
+  ledger.append({ stream: inv.stream, type: 'gate.evaluated', actor: 'factory:gate', payload: { stageId: inv.stageId, role, ...gate, value: undefined, ...who } });
   void telemetry.exportSpan(span, `agent.${role}`, started, Date.now(), { 'agent.role': role, 'agent.driver': driver.name, 'llm.cost_usd': result.usage.costUsd, 'tripwires': monitor.trips.length }, result.ok && gate.passed);
 
   if (scratch) rmSync(scratch, { recursive: true, force: true });
