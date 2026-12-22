@@ -25,7 +25,7 @@ A supervised team of AI agents builds it: test-first, least-privilege, in small 
 
 A *dark factory* runs with the lights off: no one on the floor, because the line is trustworthy enough
 not to need watching. lightsOff is working towards that for software. It isn't there yet: this is an
-early alpha, fewer than half of its real runs have completed, and you should stay nearby and review what
+early alpha, about four in ten of its real runs still don't finish, and you should stay nearby and review what
 it builds ([Status](#status)).
 
 You bring intent and a repo. The factory brings the process a careful senior team would follow, and it
@@ -194,7 +194,7 @@ To try a stack, create a demo repo with `bash scripts/make-demo-repo.sh <dest> [
 lightsOff is an **early alpha**, and we'd rather tell you exactly where it stands than oversell it:
 
 * ✅ **Solid:** the ledger, contracts, gates, tripwires, worktree isolation, the dashboard and the full pipeline with the mock driver (end-to-end tests on real git, npm and cargo).
-* 🟡 **Works, not yet reliable:** real work with Claude Code, up to approved draft PRs. lightsOff builds parts of itself this way. By 19 December 2026 it had made 57 real runs on its own repo: 26 completed, 28 failed (9 on usage limits, 10 over the line budget) and 3 were cut off by a restart. [Every fault we found is written up](docs/SELF-HOSTING.md). Only one real run has been on another repo.
+* 🟡 **Works, not yet reliable:** real work with Claude Code, up to approved draft PRs. lightsOff builds parts of itself this way. By 22 December 2026 it had made 101 real runs. 17 say nothing about its work and aren't counted: 13 hit a usage limit and 4 were cancelled repeats. Of the other 84, 49 completed, 2 were declined by us, 11 went over the line budget, 19 failed for other reasons and 3 were cut off by a restart. [Every fault we found is written up](docs/SELF-HOSTING.md). It also ported a Python library to Rust: [inflectrs](https://github.com/daneb/inflectrs) passes all 517 of the original's tests, which the agents never saw. Two wrong versions got past the factory's own checks on the way.
 * 🧪 **Experimental:** the Copilot driver. The real CLI completes a stage against a fake local model, but it has not been run with a Copilot login.
 * 🔜 **Next:** pluggable scanners (gitleaks, osv-scanner, Trivy), signed ledger checkpoints and a public benchmark of yield, mutation score, containment and cost per merged PR.
 

@@ -28,8 +28,18 @@ test('the page loads nothing from another site, as it says', () => {
 });
 
 test('the run figures add up and match the README', () => {
-  const n = [...html.matchAll(/<li class="r\w+"><b>(\d+)<\/b>/g)].map((m) => Number(m[1]));
-  assert.equal(n.reduce((a, b) => a + b, 0), 57);
-  assert.match(read('README.md'), /57 real runs on its own repo: 26 completed, 28 failed \(9 on usage limits, 10 over the line budget\) and 3 were cut off/);
-  assert.deepEqual(n, [26, 10, 9, 28 - 10 - 9, 3]);
+  const n = [...html.matchAll(/<li class="\w+"><b>(\d+)<\/b>/g)].map((m) => Number(m[1]));
+  assert.deepEqual(n, [49, 2, 11, 19, 3]);
+  const counted = n.reduce((a, b) => a + b, 0);
+  assert.equal(counted, 101 - 13 - 4);
+  assert.match(html, /101 real runs.* 17 .*13 hit an AI usage limit, and 4 were cancelled.*the other 84 /);
+  assert.ok(html.includes(`>${Math.round((100 * n[0]) / counted)}% of its real runs finish<`));
+  assert.match(read('README.md'), /101 real runs\. 17 .*13 hit a usage limit and 4 were cancelled repeats\. Of the other 84, 49 completed, 2 were declined by us, 11 went over the line budget, 19 failed for other reasons and 3 were cut off/);
+});
+
+test('each bar in the port chart is as long as the score beside it', () => {
+  const rows = [...html.matchAll(/<rect width="(\d+)".*?<td>(\d+)<\/td>/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  assert.equal(rows.length, 10);
+  for (const [bar, score] of rows) assert.equal(bar, score);
+  assert.equal(rows.at(-1)![1], 517);
 });
