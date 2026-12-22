@@ -47,3 +47,10 @@ test('each bar in the port chart is as long as the score beside it', () => {
   for (const [bar, score] of rows) assert.equal(bar, score);
   assert.equal(rows.at(-1)![1], 517);
 });
+
+test('setup is run as a script: on pnpm 10, `pnpm setup` is a built-in command that edits the shell profile', () => {
+  for (const p of ['README.md', 'CONTRIBUTING.md', 'site/index.html']) {
+    assert.match(read(p), /^pnpm run setup\b/m, p);
+    assert.doesNotMatch(read(p), /pnpm setup\b/, p);
+  }
+});

@@ -197,7 +197,7 @@
 <section class="start" id="start" aria-labelledby="start-title">
   <div>
     <h2 id="start-title">See it run in a few minutes</h2>
-    <p>You need macOS or Linux, Node 24 or newer, pnpm 11 and git. Linux also needs bubblewrap.</p>
+    <p>You need macOS or Linux, Node 24 or newer, pnpm 10 or newer and git. Linux also needs bubblewrap.</p>
     <p>The demo uses simulated agents, so it costs nothing and needs no login. The sandbox, tests and checks around them are real.</p>
     <h3>Then use a real agent</h3>
     <dl class="drivers">
@@ -209,7 +209,7 @@
     <li><h3>Install and start</h3>
       <div class="code"><pre tabindex="0"><code>git clone https://github.com/daneb/lightsOff.git
 cd lightsOff
-pnpm setup
+pnpm run setup
 pnpm start</code></pre></div></li>
     <li><h3>Answer the setup questions</h3>
       <p>Open <code>http://127.0.0.1:7431</code> and go to Setup. Say <code>mock</code>, give the full path of <code>examples/demo-repo</code>, choose local-only and accept the defaults.</p></li>

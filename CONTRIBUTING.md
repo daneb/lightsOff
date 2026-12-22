@@ -6,11 +6,11 @@ Thanks for helping. lightsOff is an early alpha, so bug reports from real repos 
 
 ## Set up
 
-You need Node ≥ 24, pnpm 11 and git. The Rust end-to-end tests also use `cargo`.
+You need Node ≥ 24, pnpm ≥ 10 and git. The Rust end-to-end tests also use `cargo`.
 
 ```bash
 git clone https://github.com/daneb/lightsOff.git && cd lightsOff
-pnpm setup        # install, build the dashboard, create the demo repo
+pnpm run setup    # install, build the dashboard, create the demo repo
 pnpm start        # http://127.0.0.1:7431
 ```
 
