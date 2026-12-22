@@ -3,13 +3,18 @@
 Where lightsOff stands, what is known to be broken or missing, and what comes next.
 How we test and prove it is in [TEST-PLAN.md](TEST-PLAN.md).
 
-_Last reviewed: 2026-12-21, at commit `46c8b1d`._
+_Last reviewed: 2026-12-22, at commit `fb5eec6`._
 
 ## 1. Status: credible alpha, not yet proven
 
 The design is complete and the mechanics are tested with the `mock` driver. With Claude Code it runs end
-to end and builds parts of itself, but fewer than half of those runs completed (26 of 57 by 2026-12-19;
-9 of the 28 failures were usage limits and 10 were over the line budget).
+to end and builds parts of itself. By 2026-12-22 10:45 UTC, 51 of 88 counted runs completed (58%). Of the rest, 11 went
+over the line budget, 3 were cut off by a restart, 2 were declined and 21 failed for other reasons. Judged by its last
+run, 51 of 83 work items finished (61%).
+
+Following [the counting rule](TEST-PLAN.md#4-proof-criteria), 18 more runs are left out: 13 usage limits, 1 stop because
+the Claude subscription couldn't be used and 4 cancelled repeats. Three of those stops (two usage limits on 2026-12-13
+and the subscription one) came before the factory recorded them as interruptions, so the dashboard still shows them as failed.
 
 | Area | State | Evidence |
 |---|---|---|
@@ -17,12 +22,13 @@ to end and builds parts of itself, but fewer than half of those runs completed (
 | Contracts, least-knowledge context, gates | Solid with mock | Unit + e2e tests |
 | Tripwires (canary, decoy, tool policy, scope, tamper) | Solid with mock, partly tuned on real Claude | Breakout drill halts and quarantines; real-run false positives fixed (symlinked paths, benign `cat`/`ls`) |
 | Analyst setup + landscape verification | Works with mock and real Claude | Real Claude extraction call succeeded |
-| Pipeline with real Claude Code | **Works, not yet reliable** | 57 runs on this repo and 1 on another; see [SELF-HOSTING.md](SELF-HOSTING.md) |
+| Pipeline with real Claude Code | **Works, not yet reliable** | 90 runs on this repo, 15 on the inflectrs port and 1 on another repo; see [SELF-HOSTING.md](SELF-HOSTING.md) |
 | Architect / M-track slicing with a real model | Works | Multi-slice M and L runs on this repo |
-| Push / draft-PR path | Works | 35 of 35 pushes and 34 of 35 PRs succeeded; the failure was a repo with no GitHub remote |
+| Push / draft-PR path | Works | 65 of 65 pushes and 63 of 65 PRs succeeded; both failures were repos with no GitHub remote. Of the 70 PRs from factory branches, 69 were merged and 1 was closed because its code was wrong |
 | Copilot driver | **Partly tested** | CLI 1.0.114 completes a stage in the sandbox against a fake local model; no run with a Copilot login |
 | Dashboard | Works | Verified in the browser against mock runs |
 | Repo stacks: npm, Rust, Bun ([STACKS.md](STACKS.md)) | Works with mock | Full-pipeline e2e on an npm repo with `npm ci` and on a Rust crate with real `cargo`; a real Bun monorepo verified |
+| Python packages written in Rust (maturin) | Works | The [inflectrs](https://github.com/daneb/inflectrs) port, with real Claude Code |
 
 `pnpm test` and the typecheck for backend and web pass, and CI runs both on every PR.
 
@@ -30,7 +36,7 @@ to end and builds parts of itself, but fewer than half of those runs completed (
 
 **Yes, supervised, for:**
 
-* Small, well-tested npm, Bun or Rust repos with one test command (`npm test`, `cargo test`, …).
+* Small, well-tested npm, Bun or Rust repos, or Python packages written in Rust, with one test command (`npm test`, `cargo test`, …).
 * XS/S changes: a bug fix, a small function, a narrow feature.
 * Local branches in the factory mirror. Review the branch yourself before merging.
 
@@ -145,13 +151,18 @@ All of these must be measured, not argued:
 5. **The docs match the code.** README, [SECURITY.md](SECURITY.md), [STACKS.md](STACKS.md) and this page describe
    what the release actually does, including its limits.
 
-### Target 1: port a small Python library to Rust (agreed)
+### Target 1: port a small Python library to Rust (port done)
+
+**Result (2026-12-22).** [inflectrs](https://github.com/daneb/inflectrs), a port of `inflection` 0.6.1, passes all 517 upstream
+tests, and its wheel builds from a clean checkout. It took 26 hours, and Claude Code reported a cost of $15.70. Two versions with wrong
+rules passed every factory gate: one was merged and later corrected, the other was caught before merging. Mutation score
+has not been measured. The plan was:
 
 * **Library.** A popular, pure-Python library that is small, has a large test suite and a permissive licence.
   Candidates: `inflection`, or part of `humanize`. Avoid locale files and C extensions. Check the licence first.
-* **First task: support a mixed Python and Rust repo.** Today a Python repo gets `pytest` and no install step. The
-  factory needs to detect a `maturin` project, build the extension before tests, and run `pytest`. Detection lives in
-  `src/sandbox/workspace.ts`, a protected path, so the change is made by hand or with a grant.
+* **First task: support a mixed Python and Rust repo (done).** Before this, a Python repo got `pytest` and no install step. The
+  factory had to detect a `maturin` project, build the extension before tests, and run `pytest`. Detection lives in
+  `src/sandbox/workspace.ts`, a protected path, so the change needed a grant.
 * **The upstream tests are the hidden acceptance tests.** Agents never see them. They judge each item independently
   of the factory's own gates, which is how the [benchmark](TEST-PLAN.md#5-benchmark-harness) is meant to work.
   Testing through Python also avoids the missing `#[cfg(test)]` support.
