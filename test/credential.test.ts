@@ -184,3 +184,25 @@ test('key: two issuers have different keys and give different tokens for the sam
   assert.deepEqual(a.verify(tb, opts), { ok: false, reason: 'bad-tag' });
   assert.deepEqual(b.verify(ta, opts), { ok: false, reason: 'bad-tag' });
 });
+
+test('issue: the returned claims are a copy, so they still match the token after the input changes', T, () => {
+  const issuer = new CredentialIssuer();
+  const input: StageClaims = { ...claims, sliceId: undefined, grants: ['a/**'] };
+  const issued = issuer.issue(input);
+  input.grants.push('**');
+  assert.deepEqual(issued.claims.grants, ['a/**']);
+  const verified = issuer.verify(issued.token, { stageId: claims.stageId, now: 1_500_000 });
+  assert.ok(verified.ok);
+  assert.deepStrictEqual(verified.claims, issued.claims);
+});
+
+test('issue: claims too long for verify to accept throw, and the longest accepted token verifies', T, () => {
+  const issuer = new CredentialIssuer();
+  const withGrant = (n: number) => issuer.issue({ ...claims, grants: ['a'.repeat(n)] });
+  assert.throws(() => withGrant(8_192), /too long/);
+  let n = 8_192;
+  for (let step = 4_096; step >= 1; step /= 2) { try { withGrant(n - step); } catch { n -= step; } }
+  const longest = withGrant(n - 1);
+  assert.ok(longest.token.length > 8_180 && longest.token.length <= 8_192);
+  assert.ok(issuer.verify(longest.token, { stageId: claims.stageId, now: 1_500_000 }).ok);
+});

@@ -60,6 +60,7 @@ function credentialIdOf(tagBytes: Buffer): string {
   return `cr_${sha256(tagBytes).slice(0, 16)}`;
 }
 
+/** Only called once the tag has been checked: the HMAC vouches for every field, so just the ones verify reads are checked. */
 function decodeClaims(body: string): StageClaims | undefined {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -78,13 +79,17 @@ export class CredentialIssuer {
 
   issue(claims: StageClaims): IssuedCredential {
     validateClaims(claims);
-    const body = Buffer.from(canonicalJson(claims), 'utf8').toString('base64url');
+    const canonical = canonicalJson(claims);
+    const body = Buffer.from(canonical, 'utf8').toString('base64url');
     const tagBytes = this.#tag(body);
+    const token = `${PREFIX}.${body}.${tagBytes.toString('base64url')}`;
+    // Say so here: verify would refuse it as malformed, and the stage would never learn why.
+    if (token.length > MAX_TOKEN_LENGTH) throw new Error(`claims are too long for a credential: ${token.length} of ${MAX_TOKEN_LENGTH} characters`);
     return {
-      token: `${PREFIX}.${body}.${tagBytes.toString('base64url')}`,
+      token,
       credentialId: credentialIdOf(tagBytes),
       principal: principalOf(claims),
-      claims: { ...claims },
+      claims: JSON.parse(canonical) as StageClaims, // what was signed, not the caller's object
     };
   }
 
