@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG } from '../src/core/config.ts';
 import { issue } from '../src/contracts/contract.ts';
 import { contractFor } from '../src/contracts/roles.ts';
 import type { Trip } from '../src/safety/tripwires.ts';
+import { mergeDecision, type MergeFacts } from '../src/safety/merge-policy.ts';
 import { replayLedger } from '../scripts/replay.ts';
 
 const T = { timeout: 10_000 };
@@ -179,6 +180,48 @@ test('AC4: cwd that still resolves to cwdReal through a symlink is replayed norm
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const FACTS: MergeFacts = {
+  track: 'S', factoryRepo: false, repoAllows: true, slices: 1, reusedSlices: 0, grants: [], changedFiles: ['src/a.ts'],
+  criticalPaths: [], protectedPaths: [], tripwires: 0, securityFindings: 0,
+};
+const mergeEvent = (seq: number, payload: Record<string, unknown>) =>
+  ({ seq, id: `ev${seq}`, ts: '2026-12-22T00:00:00.000Z', stream: STREAM, type: 'integration.merge-decision', actor: 'factory:merge-policy', payload, payloadHash: '', prevHash: '', hash: '' });
+const noBlob = (hash: string): string => { throw new Error(`no blob ${hash}`); };
+
+test('AC5: a merge decision with facts that replays to the same auto and reasons is counted and not a mismatch', T, () => {
+  const d = mergeDecision(FACTS);
+  const r = replayLedger([mergeEvent(1, { auto: d.auto, reasons: d.reasons, prUrl: 'u', facts: FACTS })] as never, noBlob);
+  assert.equal(r.mergeDecisions, 1);
+  assert.deepEqual(r.mismatches, []);
+});
+
+test('AC5: a merge decision whose recorded reasons differ from the replay is a mismatch with stream, seq and both sides', T, () => {
+  const d = mergeDecision(FACTS);
+  const r = replayLedger([mergeEvent(7, { auto: d.auto, reasons: ['an older reason'], prUrl: 'u', facts: FACTS })] as never, noBlob);
+  assert.equal(r.mergeDecisions, 1);
+  assert.equal(r.mismatches.length, 1);
+  const m = r.mismatches[0] as Record<string, unknown>;
+  assert.equal(m.stream, STREAM);
+  assert.equal(m.seq, 7);
+  assert.deepEqual(m.recorded, { auto: d.auto, reasons: ['an older reason'] });
+  assert.deepEqual(m.replayed, { auto: d.auto, reasons: d.reasons });
+});
+
+test('AC5: a merge decision whose recorded auto differs from the replay is a mismatch', T, () => {
+  const d = mergeDecision(FACTS);
+  const r = replayLedger([mergeEvent(3, { auto: !d.auto, reasons: d.reasons, prUrl: 'u', facts: FACTS })] as never, noBlob);
+  assert.equal(r.mergeDecisions, 1);
+  assert.equal(r.mismatches.length, 1);
+  assert.equal(r.mismatches[0]?.seq, 3);
+});
+
+test('AC5: a merge decision without facts is counted as no-facts and not compared', T, () => {
+  const r = replayLedger([mergeEvent(1, { auto: true, reasons: ['whatever'], prUrl: 'u' })] as never, noBlob);
+  assert.equal(r.notReplayable['no-facts'], 1);
+  assert.equal(r.mergeDecisions, 0);
+  assert.deepEqual(r.mismatches, []);
 });
 
 test('AC11: importing the script prints nothing, does not exit and exports replayLedger', T, async () => {
