@@ -1,6 +1,6 @@
 /**
- * Ledger replay: re-runs recorded tool calls through today's TripwireMonitor and reports where its trips differ
- * from the recorded ones. Importing this module runs nothing.
+ * Ledger replay: re-runs recorded tool calls through today's TripwireMonitor, and recorded merge decisions through
+ * mergeDecision, and reports where they differ from the recorded ones. Importing this module runs nothing.
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
@@ -9,6 +9,7 @@ import type { IssuedContract } from '../src/contracts/contract.ts';
 import { canonicalJson } from '../src/core/canonical.ts';
 import type { LedgerEvent } from '../src/core/ledger.ts';
 import type { ToolCategory } from '../src/drivers/types.ts';
+import { mergeDecision, type MergeFacts } from '../src/safety/merge-policy.ts';
 import { TripwireMonitor, type Trip } from '../src/safety/tripwires.ts';
 
 export type ReplayEvent = Pick<LedgerEvent, 'seq' | 'stream' | 'type' | 'payload'>;
@@ -135,12 +136,28 @@ export function replayLedger(events: ReplayEvent[], readBlob: (hash: string) => 
     compare(turn, ev.seq);
   };
 
+  const onMergeDecision = (ev: ReplayEvent) => {
+    const p = ev.payload;
+    if (!p.facts) return count('no-facts');
+    result.mergeDecisions++;
+    const d = mergeDecision(p.facts as MergeFacts);
+    const recorded = { auto: p.auto, reasons: p.reasons };
+    const replayed = { auto: d.auto, reasons: d.reasons };
+    if (canonicalJson(recorded) !== canonicalJson(replayed)) {
+      result.mismatches.push({ kind: 'merge', stream: ev.stream, seq: ev.seq, recorded, replayed });
+    }
+  };
+
   for (const ev of [...events].sort((a, b) => a.seq - b.seq)) {
     const p = ev.payload;
     const isToolCall = ev.type === 'agent.telemetry' && p.name === 'tool.call';
     const attrs = (isToolCall ? p.attributes : {}) as Record<string, unknown>;
     const stageId = String((isToolCall ? attrs['stage.id'] : p.stageId) ?? '');
     const key = `${ev.stream}\0${stageId}`;
+    if (ev.type === 'integration.merge-decision') {
+      onMergeDecision(ev);
+      continue;
+    }
     if (ev.type === 'contract.issued') {
       const old = turns.get(key);
       if (old) flush(old);
