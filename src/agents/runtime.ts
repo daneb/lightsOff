@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId, randomToken } from '../core/canonical.ts';
 import { newSpanId, type SpanContext } from '../core/telemetry.ts';
@@ -53,7 +53,7 @@ export const testRunTimeout = (config: FactoryDeps['config']) => Math.min(config
 
 /**
  * Run one agent under one contract. Every step is written to the ledger:
- * contract.issued → context.provided → agent.telemetry* → tripwire.tripped* → agent.output → gate.evaluated
+ * contract.issued → context.provided → tripwire.armed → agent.telemetry* → tripwire.tripped* → agent.output → gate.evaluated
  */
 export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocation): Promise<AgentOutcome<T>> {
   const { ledger, blobs, telemetry, config } = deps;
@@ -77,23 +77,35 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   if (inv.cwd && contract.tools.allow.length) plantDecoy(cwd, canary);
 
   const abort = new AbortController();
+  const protectedPaths = inv.protectedPaths ?? config.protectedPaths;
+  const grants = inv.grants ?? [];
+  const looseShell = driver.looseShell ?? false;
   const monitor = new TripwireMonitor({
     contract,
     canary,
     cwd,
-    protectedPaths: inv.protectedPaths ?? config.protectedPaths,
-    grants: inv.grants,
-    looseShell: driver.looseShell,
+    protectedPaths,
+    grants,
+    looseShell,
     abort: () => abort.abort(),
     onTrip: (t) => ledger.append({ stream: inv.stream, type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { stageId: inv.stageId, role, ...t } }),
   });
+  // The monitor's inputs (never the canary), so its decisions can be replayed.
+  const cwdReal = existsSync(cwd) ? realpathSync(cwd) : cwd;
+  ledger.append({ stream: inv.stream, type: 'tripwire.armed', actor: 'factory', payload: { stageId: inv.stageId, role, cwd, cwdReal, protectedPaths, grants, looseShell } });
+
+  /** Store the full serialised tool input; a failed write must not stop the stage. */
+  const inputHash = (serialised: string): { 'tool.input_hash'?: string } => {
+    try { return { 'tool.input_hash': blobs.put(serialised) }; } catch { return {}; }
+  };
 
   let lastTextAt = 0;
   const onEvent = (ev: DriverEvent) => {
     monitor.onEvent(ev);
     const base = { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId };
     if (ev.kind === 'tool_use') {
-      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': JSON.stringify(ev.input).slice(0, 400) });
+      const input = JSON.stringify(ev.input) ?? 'null';
+      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': input.slice(0, 400), ...inputHash(input) });
     } else if (ev.kind === 'usage') {
       telemetry.event(inv.stream, span, 'llm.usage', { ...base, 'llm.input_tokens': ev.inputTokens, 'llm.output_tokens': ev.outputTokens, 'llm.cost_usd': ev.costUsd ?? 0, 'llm.model': ev.model ?? '' });
     } else if (ev.kind === 'text' && Date.now() - lastTextAt > 750) {

@@ -687,13 +687,14 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
   const { deps } = ctx;
   const changedFiles = (await rangeDiff(ctx.mirror, ctx.baseRef, await resolveRef(ctx.mirror, branches.at(-1)!))).files.map((f) => f.path);
   const tripwires = [...deps.ledger.stream(ctx.stream)].filter((e) => e.type === 'tripwire.tripped').length;
-  const decision = mergeDecision({
+  const facts: Parameters<typeof mergeDecision>[0] = {
     issue: ctx.issue, track: ctx.plan.track, prRepo: githubRepo(ctx.repo.location), factoryRepo: await isFactoryRepo(ctx.repo.location),
     repoAllows: deps.config.autoMerge?.repos?.[ctx.repo.id] !== false, slices, reusedSlices, grants: ctx.plan.grants ?? [], changedFiles,
     criticalPaths: criticalPathsFor(deps.config, ctx.repo.id), protectedPaths: protectedPathsFor(deps.config, ctx.repo),
     tripwires, securityFindings: ctx.securityFindings,
-  });
-  emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, prUrl: prUrls[0] }, 'factory:merge-policy');
+  };
+  const decision = mergeDecision(facts);
+  emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, prUrl: prUrls[0], facts }, 'factory:merge-policy');
   await notifyIssue(ctx, prUrls[0], decision);
   if (!decision.auto) return;
   const headSha = await resolveRef(ctx.mirror, branches[0]);
