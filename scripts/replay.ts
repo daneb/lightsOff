@@ -3,7 +3,7 @@
  * mergeDecision, and reports where they differ from the recorded ones. Importing this module runs nothing.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -187,6 +187,7 @@ export function replayLedger(events: ReplayEvent[], readBlob: (hash: string) => 
 
 const REPLAYED_TYPES = ['contract.issued', 'tripwire.armed', 'tripwire.tripped', 'agent.telemetry', 'integration.merge-decision'];
 const MISMATCHES_IN_FULL = 20;
+const COPY_ATTEMPTS = 20;
 
 /**
  * Reads the replayed events with a read-only connection: no lock, no schema statements, nothing written. Even a
@@ -198,9 +199,16 @@ function readLedgerReadOnly(home: string): ReplayEvent[] {
   const dir = mkdtempSync(join(tmpdir(), 'replay-ledger-'));
   try {
     const copy = join(dir, 'ledger.db');
-    copyFileSync(path, copy);
-    if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${copy}-wal`);
-    return queryEvents(copy);
+    // A checkpoint between the two copies would lose events without a trace. It writes to the database, so its time shows it.
+    for (let attempt = 0; attempt < COPY_ATTEMPTS; attempt++) {
+      const before = statSync(path, { bigint: true });
+      copyFileSync(path, copy);
+      rmSync(`${copy}-wal`, { force: true });
+      if (existsSync(`${path}-wal`)) copyFileSync(`${path}-wal`, `${copy}-wal`);
+      const after = statSync(path, { bigint: true });
+      if (before.mtimeNs === after.mtimeNs && before.size === after.size) return queryEvents(copy);
+    }
+    throw new Error(`${path} kept changing while it was copied`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -210,8 +218,8 @@ function queryEvents(path: string): ReplayEvent[] {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     const rows = db
-      .prepare(`SELECT seq, stream, type, payload FROM events WHERE type IN (${REPLAYED_TYPES.map(() => '?').join(', ')}) ORDER BY seq`)
-      .all(...REPLAYED_TYPES) as { seq: number; stream: string; type: string; payload: string }[];
+      .prepare('SELECT seq, stream, type, payload FROM events WHERE type IN (SELECT value FROM json_each(?)) ORDER BY seq')
+      .all(JSON.stringify(REPLAYED_TYPES)) as { seq: number; stream: string; type: string; payload: string }[];
     return rows.map((r) => ({ seq: Number(r.seq), stream: r.stream, type: r.type, payload: JSON.parse(r.payload) as Record<string, unknown> }));
   } finally {
     db.close();
