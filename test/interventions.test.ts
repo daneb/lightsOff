@@ -51,3 +51,12 @@ test('AC13/AC14: a repeated false-alarm is 409; a repeated other kind is 200', T
   const fix = ctxOf([...BASE, ev(9, 'factory', 'operator.intervention', { kind: 'manual-fix', note: 'n', runId: 'r1' })]);
   assert.equal(status({ kind: 'manual-fix', note: 'n', runId: 'r1' }, fix), 200);
 });
+test('inherited object names are not runs or work items, and an event naming one still replays', T, () => {
+  for (const name of ['constructor', '__proto__', 'toString']) {
+    assert.equal(status({ kind: 'other', note: 'n', runId: name }), 400, `runId ${name}`);
+    assert.equal(status({ kind: 'other', note: 'n', workId: name }), 400, `workId ${name}`);
+    const { state } = new Projector().applyAll([...BASE, ev(9, 'factory', 'operator.intervention', { kind: 'other', note: 'n', runId: name })]);
+    assert.equal(state.interventions.length, 1);
+    assert.deepEqual(state.runs.r1.interventions, []);
+  }
+});

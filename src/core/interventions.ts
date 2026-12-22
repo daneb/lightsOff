@@ -44,8 +44,9 @@ export function validateIntervention(body: unknown, ctx: InterventionContext): I
   if (note.length > MAX_NOTE_LENGTH) return fail(`note must be at most ${MAX_NOTE_LENGTH} characters`);
   const { runId, workId, repoId, tripSeq } = b;
   if (!optionalString(runId) || !optionalString(workId) || !optionalString(repoId)) return fail('runId, workId and repoId must be strings');
-  if (runId !== undefined && !ctx.state.runs[runId]) return fail(`unknown run ${runId}`);
-  if (workId !== undefined && !ctx.state.works[workId]) return fail(`unknown work ${workId}`);
+  // Own keys only: an inherited name such as "constructor" is not a run, and its event would break every later replay.
+  if (runId !== undefined && !Object.hasOwn(ctx.state.runs, runId)) return fail(`unknown run ${runId}`);
+  if (workId !== undefined && !Object.hasOwn(ctx.state.works, workId)) return fail(`unknown work ${workId}`);
   if (repoId !== undefined && !manifestRepoIds(ctx.manifest).includes(repoId)) return fail(`unknown repo ${repoId}`);
   if (tripSeq !== undefined && !Number.isInteger(tripSeq)) return fail('tripSeq must be an integer');
   if (b.kind === 'false-alarm' && (runId === undefined || tripSeq === undefined)) return fail('false-alarm requires runId and tripSeq');
