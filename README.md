@@ -60,16 +60,16 @@ a raw agent gives you none of the controls you'd demand from a human team.
 
 ## Quick start (60 seconds, no API key)
 
-Requires **Node ≥ 24** (built-in TypeScript and `node:sqlite`), **pnpm 11** and **git**, on macOS or Linux. Linux also needs **bubblewrap** (`sudo apt install bubblewrap`) for the [sandbox](docs/SECURITY.md#the-sandbox).
+Requires **Node ≥ 24** (built-in TypeScript and `node:sqlite`), **pnpm ≥ 10** and **git**, on macOS or Linux. Linux also needs **bubblewrap** (`sudo apt install bubblewrap`) for the [sandbox](docs/SECURITY.md#the-sandbox).
 
 ```bash
 git clone https://github.com/daneb/lightsOff.git && cd lightsOff
-pnpm setup    # install, build the dashboard, create a demo repo at examples/demo-repo
-pnpm start    # → http://127.0.0.1:7431
+pnpm run setup    # install, build the dashboard, create a demo repo at examples/demo-repo
+pnpm start        # → http://127.0.0.1:7431
 ```
 
 1. **Setup.** Answer the Analyst. Say `mock` to use the built-in simulation driver (no LLM, no tokens),
-   give the absolute path of `examples/demo-repo`, and choose local-only. Add or remove repositories later in
+   give the absolute path of `examples/demo-repo`, choose local-only and accept the default guard rails. Add or remove repositories later in
    **Setup → Repositories**. Each one is cloned into a factory-owned mirror and must have a green baseline.
 2. **Work.** Paste this request. It gives a purpose, testable criteria and non-goals; leave those out and the
    Supervisor asks for them instead of starting.
