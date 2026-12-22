@@ -30,7 +30,7 @@ function Runs({ state, go }: { state: any; go: (p: string) => void }) {
         <tbody>{runs.map((r) => (
           <tr key={r.id} onClick={() => go(`runs/${r.id}`)}>
             <td className="mono">{r.id}</td><td>{r.title}</td><td><Badge tone="violet">{r.track}</Badge></td>
-            <td><Badge tone={r.status === 'completed' ? 'green' : r.status === 'running' ? 'cyan' : r.status === 'awaiting-approval' ? 'amber' : 'red'}>{r.status}</Badge></td>
+            <td><Badge tone={r.declined ? 'amber' : r.status === 'completed' ? 'green' : r.status === 'running' ? 'cyan' : r.status === 'awaiting-approval' ? 'amber' : 'red'}>{r.declined ? 'declined' : r.status}</Badge></td>
             <td>{r.stages.length}</td><td>{r.trips.length}</td><td>{r.audit ? `${r.audit.overall}/100` : '—'}</td>
           </tr>
         ))}</tbody>
