@@ -1,9 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { BlobStore } from '../src/core/blobs.ts';
+import { sha256 } from '../src/core/canonical.ts';
 import { DEFAULT_CONFIG } from '../src/core/config.ts';
+import { Ledger } from '../src/core/ledger.ts';
+import { acquireLock } from '../src/core/lock.ts';
 import { issue } from '../src/contracts/contract.ts';
 import { contractFor } from '../src/contracts/roles.ts';
 import type { Trip } from '../src/safety/tripwires.ts';
@@ -222,6 +228,157 @@ test('AC5: a merge decision without facts is counted as no-facts and not compare
   assert.equal(r.notReplayable['no-facts'], 1);
   assert.equal(r.mergeDecisions, 0);
   assert.deepEqual(r.mismatches, []);
+});
+
+const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'replay.ts');
+const cli = (args: string[], cwd?: string) =>
+  spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8', timeout: 15_000 });
+
+/** Every file under a directory, with its content hash: a snapshot to compare before and after. */
+function snapshot(dir: string): Record<string, string> {
+  if (!existsSync(dir)) return {};
+  const out: Record<string, string> = {};
+  for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const p = join(e.parentPath, e.name);
+    if (e.isFile()) out[p] = sha256(readFileSync(p));
+  }
+  return out;
+}
+
+/** A real home: ledger.db written through Ledger, blobs through BlobStore. `bad` merge decisions are mismatches. */
+function makeHome(opts: { bad?: number; keepOpen?: boolean; base?: string } = {}) {
+  const base = opts.base ?? mkdtempSync(join(tmpdir(), 'replay-cli-'));
+  const home = join(base, '.factory');
+  const ledger = new Ledger(join(home, 'ledger.db'));
+  const blobs = new BlobStore(join(home, 'blobs', 'sha256'));
+  const add = (type: string, payload: Record<string, unknown>) => ledger.append({ stream: STREAM, type, actor: 'factory', payload });
+  add('contract.issued', { stageId: 'st1', role: 'developer', driver: 'fake', contract: contract() });
+  add('tripwire.armed', { stageId: 'st1', role: 'developer', cwd: CWD, cwdReal: CWD, protectedPaths: DEFAULT_CONFIG.protectedPaths, grants: [], looseShell: false });
+  add('tripwire.tripped', { stageId: 'st1', role: 'developer', ...WRITE_OUT_TRIP });
+  const text = JSON.stringify(WRITE_OUT.input);
+  add('agent.telemetry', { traceId: 't', spanId: 's', name: 'tool.call', attributes: {
+    'stage.id': 'st1', 'tool.name': WRITE_OUT.tool, 'tool.category': WRITE_OUT.category, 'tool.input': text, 'tool.input_hash': blobs.put(text),
+  } });
+  const d = mergeDecision(FACTS);
+  add('integration.merge-decision', { auto: d.auto, reasons: d.reasons, prUrl: 'u', facts: FACTS });
+  for (const i of Array.from({ length: opts.bad ?? 0 }, (_, k) => String(k + 1).padStart(2, '0'))) {
+    add('integration.merge-decision', { auto: d.auto, reasons: [`older-reason-${i}`], prUrl: 'u', facts: FACTS });
+  }
+  if (!opts.keepOpen) ledger.close();
+  return { base, home, ledger, cleanup: () => rmSync(base, { recursive: true, force: true }) };
+}
+
+const eventCount = (home: string): number => {
+  const db = new DatabaseSync(join(home, 'ledger.db'), { readOnly: true });
+  try { return Number((db.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n); } finally { db.close(); }
+};
+
+test('AC6: with no mismatches the CLI prints every count and exits 0', T, () => {
+  const h = makeHome();
+  try {
+    const r = cli(['--home', h.home]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /turns/i);
+    assert.match(r.stdout, /tool calls/i);
+    assert.match(r.stdout, /matched/i);
+    assert.match(r.stdout, /merge decisions/i);
+    assert.match(r.stdout, /not replayable/i);
+    assert.match(r.stdout, /mismatches/i);
+  } finally { h.cleanup(); }
+});
+
+test('AC6: without --home the CLI reads .factory in the current directory', T, () => {
+  const h = makeHome();
+  try {
+    const r = cli([], h.base);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /turns/i);
+  } finally { h.cleanup(); }
+});
+
+test('AC7: with 25 mismatches the CLI exits 1, prints the count and only the first 20 in full', T, () => {
+  const h = makeHome({ bad: 25 });
+  try {
+    const r = cli(['--home', h.home]);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stdout, /25/);
+    assert.ok(r.stdout.includes('older-reason-01'));
+    assert.ok(r.stdout.includes('older-reason-20'));
+    assert.ok(!r.stdout.includes('older-reason-21'));
+    assert.ok(!r.stdout.includes('older-reason-25'));
+  } finally { h.cleanup(); }
+});
+
+test('AC8: --json prints the whole result, including all 25 mismatches, and exits 1', T, () => {
+  const h = makeHome({ bad: 25 });
+  try {
+    const r = cli(['--home', h.home, '--json']);
+    assert.equal(r.status, 1, r.stderr);
+    const out = JSON.parse(r.stdout) as Record<string, unknown>;
+    assert.equal((out.mismatches as unknown[]).length, 25);
+    assert.equal(out.turns, 1);
+    assert.equal(out.toolCalls, 1);
+    assert.equal(out.matched, 1);
+    assert.equal(out.mergeDecisions, 26);
+  } finally { h.cleanup(); }
+});
+
+test('AC8: --json with no mismatches prints the result and exits 0', T, () => {
+  const h = makeHome();
+  try {
+    const r = cli(['--home', h.home, '--json']);
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout) as Record<string, unknown>;
+    assert.deepEqual(out.mismatches, []);
+    assert.equal(out.matched, 1);
+  } finally { h.cleanup(); }
+});
+
+test('AC9: a home without ledger.db exits 2 and creates nothing', T, () => {
+  const home = mkdtempSync(join(tmpdir(), 'replay-cli-'));
+  try {
+    const r = cli(['--home', home]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.deepEqual(readdirSync(home), []);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('AC9: a home that does not exist exits 2 and is not created', T, () => {
+  const base = mkdtempSync(join(tmpdir(), 'replay-cli-'));
+  try {
+    const r = cli(['--home', join(base, 'missing')]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.deepEqual(readdirSync(base), []);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('AC9: a ledger.db that is not a SQLite database exits 2 and leaves the home unchanged', T, () => {
+  const home = mkdtempSync(join(tmpdir(), 'replay-cli-'));
+  try {
+    writeFileSync(join(home, 'ledger.db'), 'this is not a database, just text '.repeat(64));
+    const before = snapshot(home);
+    const r = cli(['--home', home]);
+    assert.equal(r.status, 2, r.stderr);
+    assert.deepEqual(snapshot(home), before);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('AC10: while the factory holds the lock and the ledger is open, the CLI completes and changes nothing', T, () => {
+  const h = makeHome({ keepOpen: true });
+  const release = acquireLock(h.home);
+  try {
+    const count = eventCount(h.home);
+    const before = snapshot(h.home);
+    const r = cli(['--home', h.home]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /tool calls/i);
+    assert.equal(eventCount(h.home), count);
+    assert.deepEqual(snapshot(h.home), before);
+  } finally {
+    release();
+    h.ledger.close();
+    h.cleanup();
+  }
 });
 
 test('AC11: importing the script prints nothing, does not exit and exports replayLedger', T, async () => {
