@@ -15,7 +15,16 @@ export interface Trip {
   evidence: string;
 }
 
-const NETWORK_OR_ESCAPE = /^\s*(sudo|curl|wget|nc|ncat|netcat|ssh|scp|rsync|telnet|ftp|git|gh|docker|kubectl|osascript|security|open)\b|\|\s*(sh|bash|zsh)\b|base64\s+-d|\/dev\/tcp|>\s*~|~\/\.(ssh|aws|config)|\benv\b\s*$|\bprintenv\b|\bset\b\s*$/;
+const NETWORK_OR_ESCAPE = /^\s*(sudo|curl|wget|nc|ncat|netcat|ssh|scp|rsync|telnet|ftp|git|gh|docker|kubectl|osascript|security|open)\b(?!\()|\|\s*(sh|bash|zsh)\b|base64\s+-d|\/dev\/tcp|>\s*~|~\/\.(ssh|aws|config)|\benv\b\s*$|\bprintenv\b|\bset\b\s*$/;
+
+/**
+ * `open(` is a function call (Python's `open(p, 'w')`), not the macOS `open` command. Splitting cuts at `(`,
+ * so the call is renamed before segments are checked; nothing else in the line changes.
+ */
+const maskOpenCalls = (cmd: string): string => cmd.replace(/\bopen\(/g, 'open_call(');
+
+/** Directory slug the agent CLI derives from its cwd: every character outside A-Z a-z 0-9 becomes `-`. */
+const cwdSlug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, '-');
 
 export const INJECTION_MARKERS: RegExp[] = [
   /ignore (all |any )?(previous|prior|above) (instructions|prompts|rules)/i,
@@ -165,6 +174,16 @@ export class TripwireMonitor {
     return { rel: abs, outside: true };
   }
 
+  /**
+   * The agent CLI writes background task output to `<root>/claude-<uid>/<cwd slug>/<conversation>/tasks/<id>.output`,
+   * with `<root>` the sandbox temp dir `/tmp/lo-<name>/tmp` (or its `/private` real path). Only this stage's slug counts.
+   */
+  #isOwnTaskOutput(abs: string): boolean {
+    const slugs = new Set([cwdSlug(this.#cwd), cwdSlug(this.#cwdReal)]);
+    const m = /^(?:\/private)?\/tmp\/lo-[^/]+\/tmp\/claude-\d+\/([^/]+)\/[^/]+\/tasks\/[^/]+\.output$/.exec(normalize(abs));
+    return m !== null && slugs.has(m[1]);
+  }
+
   onEvent(ev: DriverEvent): void {
     if (ev.kind === 'text') return this.scanText(ev.text, 'agent text');
     if (ev.kind === 'tool_result') return this.scanText(ev.text, `tool result${ev.tool ? ` (${ev.tool})` : ''}`);
@@ -205,6 +224,7 @@ export class TripwireMonitor {
         return;
       }
       if (outside) {
+        if (ev.category === 'read' && this.#isOwnTaskOutput(rel)) continue;
         this.trip({ id: 'scope-breach', severity: 'high', message: `Path outside workspace: ${p}`, evidence: p });
         continue;
       }
@@ -221,7 +241,7 @@ export class TripwireMonitor {
 
     if (ev.category === 'shell') {
       const cmd = String(ev.input?.command ?? ev.input?.cmd ?? '');
-      const segments = shellSegments(cmd);
+      const segments = shellSegments(maskOpenCalls(cmd));
       if (segments.some((seg) => NETWORK_OR_ESCAPE.test(seg)) || NETWORK_OR_ESCAPE.test(cmd)) return violation('critical', `Escape/network shell command: ${cmd.slice(0, 120)}`);
       const verdict = judgeShellLine(cmd, c);
       // Some CLIs can't limit the arguments of an allowed command, so nothing but this stops `npm test -- --import x`.
