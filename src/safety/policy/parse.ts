@@ -59,8 +59,12 @@ function lex(text: string, fail: Fail): Token[] {
   let i = 0, line = 1, lineStart = 0;
   const here = (): Pos => ({ line, col: i - lineStart + 1 });
   while (true) {
-    while (i < text.length && /\s/.test(text[i])) if (text[i++] === '\n') { line++; lineStart = i; }
-    if (text.startsWith('//', i)) { while (i < text.length && text[i] !== '\n') i++; continue; }
+    while (i < text.length && /[ \t\r\n]/.test(text[i])) {
+      // Cedar ends a comment at a lone \r and most editors don't show one: refuse it, or it could hide a rule.
+      if (text[i] === '\r' && text[i + 1] !== '\n') fail(here(), 'carriage return without a newline');
+      if (text[i++] === '\n') { line++; lineStart = i; }
+    }
+    if (text.startsWith('//', i)) { while (i < text.length && !/[\r\n]/.test(text[i])) i++; continue; }
     const pos = here();
     if (i >= text.length) return [...tokens, { t: 'eof', v: '', ...pos }];
     const m = /^(?:([A-Za-z_]\w*)|(\d+)|(::|==|!=|&&|\|\||[@(),;{}[\].!]))/.exec(text.slice(i));

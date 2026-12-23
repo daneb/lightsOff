@@ -167,3 +167,12 @@ test('AC11: empty input gives no policies', T, () => {
   assert.deepStrictEqual(parse(''), []);
   assert.deepStrictEqual(parse('// a\n\n  // b\n'), []);
 });
+
+test('only plain spaces, tabs and newlines separate tokens, and a comment cannot hide the next policy', T, () => {
+  const two = (sep: string) => `// note${sep}${withId('t.a')}${sep}${withId('t.b')}`;
+  for (const sep of ['\n', '\r\n']) assert.deepStrictEqual(parse(two(sep)).map((p) => [p.id, p.line]), [['t.a', 2], ['t.b', 4]]);
+  refused(two('\r'));
+  refused(`${withId('t.a')} // note\r${withId('t.b')}`);
+  for (const c of ['\ufeff', '\u00a0', '\u2028', '\v', '\f']) refused(`${c}${withId('t.a')}`);
+  ok(`\t ${withId('t.a')}`);
+});
