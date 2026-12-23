@@ -95,9 +95,13 @@ export function macProfile(p: SandboxPolicy): string {
     // Ways to have something outside the sandbox act for you.
     '(deny appleevent-send) (deny lsopen) (deny job-creation) (deny system-privilege)',
     '(deny signal) (allow signal (target same-sandbox))',
+    // No reading other processes' memory, open files, task ports or arguments; listing pids stays allowed.
+    '(deny process-info*) (allow process-info* (target same-sandbox)) (allow process-info-listpids)',
+    '(deny mach-priv-task-port mach-task-name) (allow mach-priv-task-port mach-task-name (target same-sandbox))',
+    '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
     ...(p.level === 'repo'
       ? ['(deny mach-lookup)', `(allow mach-lookup ${MAC_SERVICES.map((s) => `(global-name ${sb(s)})`).join(' ')})`]
-      : ['(deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.coreservices.appleevents"))']),
+      : ['(deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.coreservices.appleevents") (global-name "com.apple.sysmond"))']),
   ].join('\n');
 }
 
