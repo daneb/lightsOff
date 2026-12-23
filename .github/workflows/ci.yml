@@ -34,9 +34,9 @@ jobs:
       - run: pnpm build:web
 
   # The macOS sandbox is a different one from Linux's, and its tests are skipped everywhere else.
-  # One job, not shards: GitHub is short of Macs and cancels a job that has waited 15 minutes for one.
+  # One job, and on Intel: GitHub is short of arm64 Macs and cancels a job that has waited 15 minutes for one.
   test-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
