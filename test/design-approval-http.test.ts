@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -13,6 +13,10 @@ import { MockDriver } from '../src/drivers/mock.ts';
 import { runStream } from '../src/agents/pipeline.ts';
 import { buildApp } from '../src/server/main.ts';
 const T = { timeout: 180_000 };
+
+// Closed here too: a server left open by a setup that failed keeps this file, and the whole suite, from ending.
+const servers: Server[] = [];
+after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
 type Ev = { type: string; actor: string; payload: Record<string, unknown> };
 /** Track M (new dependency + migration + session), so the plan includes the architect. */
 const M_REQUEST = 'Add a slugify(text) function to textkit so consumers stop re-implementing URL slugs.\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.\n\nThis adds a new dependency on zod and changes the database schema and the login session.';
@@ -34,6 +38,7 @@ async function pausedRun() {
   factory.boot(); factory.startSetup();
   for (const a of ['Use the mock driver please, I am already logged in', repo, 'Stay local only, no push and no pr', 'defaults are fine']) await factory.setupAnswer(a);
   const server: Server = buildApp(factory, config);
+  servers.push(server);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const port = (server.address() as AddressInfo).port;
   /** The app only answers to host headers built from `config.server.port`, which is 0 here. */
