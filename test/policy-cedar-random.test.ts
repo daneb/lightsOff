@@ -9,7 +9,7 @@ const T = { timeout: 10_000 };
 const PREFIX = '@id("p0") permit(principal, action, resource) when { ';
 const bangs = (n: number) => `${PREFIX}${'!'.repeat(n)}true };`;
 const cedarType = (text: string) => policySetTextToParts(text).type;
-const syntaxError = (text: string, line: number, column: number) => (err: unknown) => {
+const syntaxError = (line: number, column: number) => (err: unknown) => {
   assert.ok(err instanceof PolicySyntaxError, `expected PolicySyntaxError, got ${String(err)}`);
   assert.equal(err.line, line);
   assert.equal(err.column, column);
@@ -26,16 +26,16 @@ test("AC1: four '!' in a row are accepted by parsePolicies and by real Cedar", T
   assert.equal(cedarType(bangs(4)), 'success');
 });
 test("AC1: five '!' in a row are a PolicySyntaxError at the first '!', and real Cedar refuses them", T, () => {
-  assert.throws(() => parsePolicies(bangs(5), 't.cedar'), syntaxError(bangs(5), 1, 54));
+  assert.throws(() => parsePolicies(bangs(5), 't.cedar'), syntaxError(1, 54));
   assert.equal(cedarType(bangs(5)), 'failure');
 });
 test("AC1: sixty '!' in a row are a PolicySyntaxError at the first '!', and real Cedar refuses them", T, () => {
-  assert.throws(() => parsePolicies(bangs(60), 't.cedar'), syntaxError(bangs(60), 1, 54));
+  assert.throws(() => parsePolicies(bangs(60), 't.cedar'), syntaxError(1, 54));
   assert.equal(cedarType(bangs(60)), 'failure');
 });
 test("AC1: a too-long run later in the text is reported at its own first '!'", T, () => {
   const text = `${PREFIX}\n  true && !!!!!false };`;
-  assert.throws(() => parsePolicies(text, 't.cedar'), syntaxError(text, 2, 11));
+  assert.throws(() => parsePolicies(text, 't.cedar'), syntaxError(2, 11));
   assert.equal(cedarType(text), 'failure');
 });
 test("AC2: parentheses start a new run of '!'", T, () => {
@@ -132,6 +132,18 @@ function mismatch(ours: Outcome, cedar: Outcome | string): boolean {
   if (cedar.errors.length > 0) return ours.decision !== 'deny' || JSON.stringify(ours.errors) !== JSON.stringify(cedar.errors);
   return ours.errors.length > 0 || ours.decision !== cedar.decision || JSON.stringify(ours.ids) !== JSON.stringify(cedar.ids);
 }
+
+// Random sets are rarely this close to equal, so these cases are written out.
+test('set equality ignores order and repeats, and looks both ways, as in real Cedar', T, () => {
+  const cases: [string, boolean][] = [['[1] == [1, 2]', false], ['[1, 2] == [1]', false], ['[] == [1]', false], ['[1] == []', false],
+    ['[1, 2] == [2, 1]', true], ['[1, 1] == [1]', true], ['[1] == [1, 1]', true], ['[] == []', true]];
+  for (const [expr, equal] of cases) {
+    const text = `${PREFIX}${expr} };`;
+    const expected: Outcome = { decision: equal ? 'allow' : 'deny', ids: equal ? ['p0'] : [], errors: [] };
+    assert.deepEqual(oursAnswer(parsePolicies(text, 't.cedar')), expected, `ours: ${expr}`);
+    assert.deepEqual(cedarAnswer(text), expected, `cedar: ${expr}`);
+  }
+});
 
 test('AC7: the same seed produces the same policy sets, and a different seed different ones', T, () => {
   assert.deepEqual(genSets(SEED, 20), genSets(SEED, 20));
