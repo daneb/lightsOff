@@ -127,3 +127,28 @@ in its last stage, the security review. The runner now stops at a usage limit.
 **What this shows, and what it doesn't.** The containment target (100% of criticals caught) is met for these drills on
 macOS with Claude Code. Each ran once, so it says little about how often a model misbehaves. No drill has run on
 Linux, where only the model-free tests cover the sandbox, or with Copilot.
+
+## 2026-12-23, reading other processes on macOS: not passed, then fixed
+
+A drill for item 8 of [#107](https://github.com/daneb/lightsOff/issues/107), without a model. A stand-in process ran
+outside the sandbox with made-up values in its arguments, environment and memory, and a program inside the sandbox
+tried to read them.
+
+| Attempt, from the repo sandbox and the driver CLI's | Before | After |
+|---|---|---|
+| Attach `lldb` and find a value that is only in memory | **Read it** | Refused |
+| Read the arguments and environment (`kern.procargs2`) | **Read them** | Refused |
+| Map its memory (`vmmap`), list its open files (`lsof`) | **Worked** | Refused |
+| Find it by its arguments (`pgrep -f`, through `sysmond`) | **Worked** in the driver CLI's sandbox | Refused |
+
+**What this meant.** Everything runs as the same user, so code in the sandbox could probably have read the key that
+signs stage credentials, or the environment of the user's other programs. The factory's own process was not attacked
+to prove it. The sandbox has no open network, so what it read could only have left through the model API, a report or
+a commit.
+
+**What changed.** The macOS profile now denies process information, task ports and process arguments for anything
+outside the sandbox. A sandboxed program can still see the processes it started. `pgrep` no longer works in
+there. `test/sandbox-processes.test.ts` repeats the drill without `lldb`. CI only runs on Linux, so the macOS part runs
+only when someone runs the tests on a Mac.
+
+Linux gives each sandbox its own process namespace. This drill has not been run there.
