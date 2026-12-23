@@ -29,8 +29,7 @@ function issueContext(issue: IssueLink): Record<string, Value> {
 export function mergeRequest(prUrl: string, facts: MergeFacts): PolicyRequest {
   const critical = matchingFiles(facts.changedFiles, facts.criticalPaths);
   const protectedHit = matchingFiles(facts.changedFiles, facts.protectedPaths);
-  const sameRepo = facts.issue !== undefined && facts.prRepo !== undefined
-    && facts.prRepo.toLowerCase() === facts.issue.repo.toLowerCase();
+  const sameRepo = !!facts.issue && !!facts.prRepo && facts.prRepo.toLowerCase() === facts.issue.repo.toLowerCase();
   const context: Record<string, Value> = {
     track: facts.track,
     repoAllows: facts.repoAllows,

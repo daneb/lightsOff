@@ -3,13 +3,14 @@ import { sha256 } from '../../core/canonical.ts';
 import { hostAllowed } from '../../sandbox/gateway.ts';
 import { DECOY_DIR } from '../../sandbox/workspace.ts';
 import { matchAny } from '../tripwires.ts';
+import type { EntityRef } from './parse.ts';
 
 /**
  * Pure builders for Cedar-shaped policy requests. Every result is plain JSON data: set membership is expressed
  * as `parents` in a fixed order, and raw tool input or shell text never appears in the output.
  */
 
-export interface EntityRef { type: string; id: string }
+export type { EntityRef };
 export type Value = string | number | boolean | Value[] | { [key: string]: Value };
 export interface Entity { uid: EntityRef; attrs: Record<string, Value>; parents: EntityRef[] }
 export interface PolicyRequest {
