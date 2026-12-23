@@ -64,6 +64,7 @@ setup and on the Agents page.
 | **Reads** | The worktree, the system, toolchains, the repo's git data in the factory's mirror | The worktree, the system, toolchains, the CLI and its login |
 | **Writes** | The worktree except `.git`, a private temp folder, the repo's Rust build cache | The worktree except `.git`, a private temp folder, the login file or session logs the driver declares |
 | **Home folder** | One per repo, owned by the factory. Installs write it, tests only read it | The user's, hidden apart from the above |
+| **Other processes** | No debugging, memory, open files, arguments, environment or signals | The same |
 
 Agents run `factory-run test`, `factory-run test-file <file>` and `factory-run lint` instead of the repo's own
 commands. The factory checks the request against the contract and runs the real command in the repo sandbox, so
@@ -78,8 +79,8 @@ What the sandbox doesn't cover:
   the agent from using that for anything else.
 * **Install commands** can send data to the allowed registries, GitHub included. Package scripts are off by default
   (`--ignore-scripts`), but a repo's `.pnpmfile.cjs` or Yarn plugins still run.
-* **Names, not contents.** On macOS, code can check whether a path it already knows exists. Bun also has to list the
-  folders above the worktree.
+* **Names, not contents.** On macOS, code can check whether a path it already knows exists, and can see which programs
+  are running, by id and name. Bun also has to list the folders above the worktree.
 * **The Rust build cache** is shared by one repo's runs, so code under test could change what a later gate run builds.
 * **Kernel bugs, and using up CPU, memory or disk.** Time and output are capped; the rest isn't. Apple calls
   `sandbox-exec` deprecated, though it still ships and is tested on first use. For code you believe is hostile, use a VM.
