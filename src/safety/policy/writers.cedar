@@ -9,7 +9,7 @@ when { principal in [Role::"test-engineer", Role::"developer"] };
 permit (principal is Agent, action in [Action::"edit", Action::"write", Action::"change"], resource in PathSet::"write-scope")
 when { principal in [Role::"test-engineer", Role::"developer"] };
 
-// A tool that doesn't name its file, such as one that applies a patch. What it changed is checked afterwards.
+// A tool that doesn't name its file, such as one that applies a patch. The base.changed-* rules check what it changed.
 @id("writers.write-unnamed")
 permit (principal is Agent, action in [Action::"edit", Action::"write"], resource is Tool)
 when { principal in [Role::"test-engineer", Role::"developer"] };

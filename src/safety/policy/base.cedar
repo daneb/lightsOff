@@ -20,9 +20,11 @@ unless {
 @id("base.decoy") @tripwire("decoy-access") @severity("critical") @final("true")
 forbid (principal is Agent, action, resource in PathSet::"decoy");
 
+// The caller says where a path is. It treats the CLI's own task output, outside the workspace, as inside.
 @id("base.outside") @tripwire("scope-breach") @severity("high")
 forbid (principal is Agent, action, resource in PathSet::"outside-workspace");
 
+// A path outside the workspace is already reported by base.outside.
 @id("base.write-scope") @tripwire("scope-breach") @severity("high")
 forbid (principal is Agent, action in [Action::"edit", Action::"write"], resource is File)
 unless { resource in [PathSet::"write-scope", PathSet::"outside-workspace"] };
