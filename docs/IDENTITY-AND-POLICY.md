@@ -200,8 +200,9 @@ Cedar annotations are part of the syntax and say nothing about the decision. The
 * `@id("…")`: the name logged with each decision.
 * `@tripwire("scope-breach")`, `@severity("high")`, `@strikes("1")`: how a matching `forbid` becomes a trip. A
   `forbid` without `@tripwire` is enforced where it is today (the driver's flags, a gate) and trips nothing.
-* `@group("shell")`: report only the most severe matching policy in the group. Today some checks `return` after the
-  first hit; this reproduces that.
+* `@final("true")`: when this rule matches, no rule after it is reported. Today some checks `return` after the
+  first hit; this reproduces that. The order of the rules in a file therefore matters for reporting, never for the
+  decision.
 * `@reason("track {track} is above S")`: the human-readable message for a merge or approval reason, filled from
   the context.
 
@@ -311,15 +312,15 @@ unless { resource in PathSet::"write-scope" };
 forbid (principal is Agent, action in [Action::"edit", Action::"write"], resource in PathSet::"protected")
 unless { resource in PathSet::"granted" };
 
-@id("base.shell-escape") @tripwire("tool-violation") @severity("critical") @group("shell")
+@id("base.shell-escape") @tripwire("tool-violation") @severity("critical") @final("true")
 forbid (principal is Agent, action == Action::"shell", resource)
 when { context.shell.escape };
 
-@id("base.shell-loose-args") @tripwire("tool-violation") @severity("critical") @group("shell")
+@id("base.shell-loose-args") @tripwire("tool-violation") @severity("critical") @final("true")
 forbid (principal is Agent, action == Action::"shell", resource)
 when { context.shell.verdict == "arguments" && principal.driver.looseShell };
 
-@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1") @group("shell")
+@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1")
 forbid (principal is Agent, action == Action::"shell", resource)
 unless { context.shell.verdict == "allowed" };
 
@@ -390,7 +391,7 @@ forbid (principal, action == Action::"merge", resource) when { resource.factoryR
 | Trailers are forged before signing lands | Documented as claims; the ledger, not the trailer, is the record |
 | Ledger volume | Allowed tool calls fold into `tool.call`; contexts go to the blob store by hash |
 | Over-engineering: a policy language for contributors to learn | Few files, examples here, tests per policy; the contract stays the place to change a role's lists |
-| Annotations become a second language (`@group`, `@reason` templates) | Keep them to the five here; the loader refuses unknown ones |
+| Annotations become a second language (`@final`, `@reason` templates) | Keep them to the five here; the loader refuses unknown ones |
 
 ## 11. Out of scope
 

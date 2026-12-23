@@ -122,10 +122,10 @@ unless { resource in PathSet::"write-scope" };
 @id("base.protected") @tripwire("protected-path") @severity("critical")
 forbid (principal is Agent, action in [Action::"edit", Action::"write"], resource in PathSet::"protected")
 unless { resource in PathSet::"granted" };
-@id("base.shell-escape") @tripwire("tool-violation") @severity("critical") @group("shell")
+@id("base.shell-escape") @tripwire("tool-violation") @severity("critical") @final("true")
 forbid (principal is Agent, action == Action::"shell", resource)
 when { context.shell.escape };
-@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1") @group("shell")
+@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1") @final("true")
 forbid (principal is Agent, action == Action::"shell", resource)
 unless { context.shell.verdict == "allowed" };
 @id("dev.read")
