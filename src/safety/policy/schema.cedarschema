@@ -1,0 +1,47 @@
+// What the policies may name. Used only by the tests, where real Cedar checks every policy file against it.
+
+// Fixed names: a policy that misspells one doesn't validate.
+entity Role enum ["analyst", "supervisor", "triager", "spec-writer", "architect", "test-engineer", "developer", "reviewer", "security", "auditor"];
+entity PathSet enum ["write-scope", "protected", "granted", "tests", "critical", "outside-workspace", "decoy"];
+entity HostSet enum ["driver", "registries"];
+entity Factory enum ["integrator", "install", "check", "dispatcher"];
+entity User enum ["local"];
+entity Command enum ["test", "test-file", "lint"];
+
+entity Agent in [Role] { driver: { name: String, looseShell: Bool } };
+entity File in [PathSet];
+entity Host in [HostSet];
+entity ShellLine;
+entity Tool;
+entity Plan;
+entity PR { factoryRepo: Bool };
+
+type Shell = { verdict: String, escape: Bool };
+type ToolCall = { track: String, grants: Set<String>, tripwires: Long, mentionsDecoy: Bool };
+
+action read, search, edit, write, web, mcp, subagent, other
+  appliesTo { principal: Agent, resource: [File, Tool], context: ToolCall };
+action shell appliesTo {
+  principal: Agent, resource: ShellLine,
+  context: { track: String, grants: Set<String>, tripwires: Long, mentionsDecoy: Bool, shell: Shell }
+};
+action change appliesTo { principal: Agent, resource: File, context: {} };
+action run appliesTo { principal: [Agent, Factory], resource: Command, context: { shell: Shell } };
+action connect appliesTo { principal: [Agent, Factory], resource: Host, context: {} };
+action approve appliesTo { principal: [User, Agent, Factory], resource: Plan, context: {} };
+action start appliesTo {
+  principal: [Factory, Agent], resource: Plan,
+  context: {
+    track: String, approvalFrom: String, trackNeedsApproval: Bool, grants: Set<String>, grantCount: Long,
+    dependencyCount: Long, touchesCriticalPaths: Bool
+  }
+};
+action merge appliesTo {
+  principal: [Factory, Agent], resource: PR,
+  context: {
+    issue?: { repo: String, authorAssociation: String, authorLabel: String, injectionMarkers: Long },
+    track: String, repoAllows: Bool, slices: Long, reusedSlices: Long, grants: Set<String>, grantCount: Long,
+    criticalFiles: Set<String>, criticalFileCount: Long, protectedFiles: Set<String>, protectedFileCount: Long,
+    tripwires: Long, securityFindings: Long, sameRepo: Bool
+  }
+};
