@@ -1,0 +1,38 @@
+name: macOS
+
+# The macOS sandbox is a different one from Linux's, and its tests are skipped everywhere else.
+# Not part of CI on PRs: GitHub is short of Macs and cancels a job that has waited 15 minutes for one, which failed
+# PRs without running a test. If a run says "not acquired by Runner", no test ran: run it again.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'src/sandbox/**'
+      - '.github/workflows/macos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-macos:
+    # Intel, because arm64 Macs are the scarcer kind. The suite takes about 13 minutes there.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.0.9
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test

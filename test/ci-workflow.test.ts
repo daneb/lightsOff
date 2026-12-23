@@ -136,3 +136,15 @@ test('AC6: .gitleaks.toml extends defaults and allowlists only aws-access-token 
   assert.match(toml, /test\/safety\\?\.test\\?\.ts/);
   assert.doesNotMatch(toml, /disabledRules|\[\[rules\]\]|paths\s*=\s*\[[^\]]*,/);
 });
+
+test('the macOS tests run in their own workflow, never on a PR: GitHub cancels jobs that wait too long for a Mac', () => {
+  assert.doesNotMatch(workflow(), /runs-on:\s*macos/);
+  const macos = read('.github/workflows/macos.yml');
+  assert.match(macos, /runs-on:\s*macos/);
+  assert.match(macos, /^\s+- run: pnpm test$/m);
+  assert.match(macos, /^  schedule:/m);
+  assert.doesNotMatch(macos, /pull_request/);
+  assert.match(jobBlock(macos, 'test-macos'), /timeout-minutes:\s*\d+/);
+  checks.permissions(macos);
+  checks.pins(macos);
+});
