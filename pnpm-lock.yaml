@@ -12,6 +12,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@cedar-policy/cedar-wasm':
+        specifier: 4.16.0
+        version: 4.16.0
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -38,6 +41,9 @@ importers:
         version: 8.4.2(@types/node@26.6.12)
 
 packages:
+
+  '@cedar-policy/cedar-wasm@4.16.0':
+    resolution: {integrity: sha512-YB4WP/ei3EMRKhUjVOj6mzbxm2vp0kf/qr5gp8CebhCvsl5o+HWTNNkJ/KsvrnAmmN2e8oNpQvhK46W5z/vHEg==}
 
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
@@ -490,6 +496,8 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  '@cedar-policy/cedar-wasm@4.16.0': {}
 
   '@oxc-project/types@0.161.0': {}
 
