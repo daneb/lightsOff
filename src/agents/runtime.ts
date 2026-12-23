@@ -78,6 +78,8 @@ export interface AgentOutcome<T = unknown> {
   gate: GateResult;
   usage: { inputTokens: number; outputTokens: number; costUsd: number; turns: number };
   durationMs: number;
+  principal: string;
+  credentialId: string;
 }
 
 /** How long one run of the repo's test or lint command may take, for the factory and for agents. */
@@ -215,5 +217,6 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     gate,
     usage: result.usage,
     durationMs,
+    ...who,
   };
 }

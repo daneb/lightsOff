@@ -96,8 +96,9 @@ You write a spec or ask for one ("write a spec for rate limiting on /login in re
 
 Each stage runs in its **own fresh git worktree** from the factory-owned mirror, never in your
 checkout. Agents never run `git`; the factory commits each stage's output with trailers
-(`Factory-Run`, `Factory-Stage`, `Factory-Contract`, `Factory-Ledger-Seq`), so every commit traces
-to its contract and ledger entry.
+(`Factory-Run`, `Factory-Stage`, `Factory-Role`, `Factory-Contract`, `Factory-Ledger-Seq`,
+`Factory-Principal`, `Factory-Credential`), so every commit traces to its contract, its ledger entry
+and the agent turn that made it. `Factory-Credential` is the credential's id, never its token.
 
 ## 4. The immutable store
 

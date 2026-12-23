@@ -200,6 +200,7 @@ async function stage<T>(
       commit = await commitStage(dir, `${role}: ${slice?.title ?? 'stage'}`, {
         'Factory-Run': ctx.runId, 'Factory-Stage': stageId, 'Factory-Role': role,
         'Factory-Contract': out.contract.contractId, 'Factory-Ledger-Seq': String(seq),
+        'Factory-Principal': out.principal, 'Factory-Credential': out.credentialId,
       });
     }
     emit(ctx, passed ? 'stage.completed' : 'stage.failed', {
