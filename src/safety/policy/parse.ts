@@ -137,7 +137,11 @@ export function parsePolicies(text: string, file: string): Policy[] {
     }
     return e;
   };
-  const unary = (): Expr => at('!') ? { kind: 'not', expr: nested('!', '', unary) } : member();
+  const unary = (): Expr => {
+    // Cedar refuses more than four '!' in a row; parentheses start a new run.
+    if ([0, 1, 2, 3, 4].every((k) => at('!', k))) fail(peek(), "too many '!' in a row");
+    return at('!') ? { kind: 'not', expr: nested('!', '', unary) } : member();
+  };
   const relation = (): Expr => {
     const left = unary();
     const op = (['==', '!=', 'in'] as const).find((o) => at(o));
