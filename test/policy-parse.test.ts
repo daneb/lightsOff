@@ -26,7 +26,7 @@ const SECTION_9 = `// policies from section 9
 forbid (principal is Agent, action in [Action::"edit", Action::"write"], resource is File)
 unless { resource in PathSet::"write-scope" };
 
-@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1") @group("shell")
+@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1") @final("true")
 forbid (principal is Agent, action == Action::"shell", resource)
 unless { context.shell.verdict == "allowed" };
 
@@ -48,7 +48,7 @@ test('AC1: the five section 9 policies parse in order with full detail', T, () =
       principal: { op: 'is', type: 'Agent' }, action: { op: 'in', entities: [act('edit'), act('write')] }, resource: { op: 'is', type: 'File' },
       conditions: [{ kind: 'unless', expr: { kind: 'in', left: { kind: 'var', name: 'resource' }, right: { kind: 'entity', entity: { type: 'PathSet', id: 'write-scope' } } } }],
       file: 'p.cedar', line: 3 },
-    { id: 'base.shell-unlisted', effect: 'forbid', annotations: { tripwire: 'tool-violation', severity: 'medium', strikes: '1', group: 'shell' },
+    { id: 'base.shell-unlisted', effect: 'forbid', annotations: { tripwire: 'tool-violation', severity: 'medium', strikes: '1', final: 'true' },
       principal: { op: 'is', type: 'Agent' }, action: { op: 'eq', entity: act('shell') }, resource: { op: 'any' },
       conditions: [{ kind: 'unless', expr: bin('eq', get(get(ctx, 'shell'), 'verdict'), lit('allowed')) }], file: 'p.cedar', line: 7 },
     { id: 'dev.read', effect: 'permit', annotations: {}, principal: { op: 'in', entities: [{ type: 'Role', id: 'developer' }] },
@@ -93,15 +93,44 @@ test('AC4: annotation rules', T, () => {
   refused(permitWith('@tripwire("scope-breach") @severity("high")'));
   refused(permitWith('@reason("x")'));
   refused(forbidWith('@tripwire("scope-breach")')); refused(forbidWith('@severity("high")'));
-  refused(forbidWith('@strikes("1")')); refused(forbidWith('@group("shell")'));
+  refused(forbidWith('@strikes("1")')); refused(forbidWith('@final("true")'));
+  refused(forbidWith('@tripwire("tool-violation") @severity("medium") @group("shell")'));
   refused(forbidWith('@tripwire("no-such-tripwire") @severity("high")'));
   refused(forbidWith('@tripwire("scope-breach") @severity("low")'));
   refused(forbidWith('@tripwire("scope-breach") @severity("high") @strikes("0")')); refused(forbidWith('@tripwire("scope-breach") @severity("high") @strikes("10")'));
   refused(forbidWith('@tripwire("scope-breach") @severity("high") @strikes("a")'));
   ok(forbidWith('@tripwire("scope-breach") @severity("high")'));
-  ok(forbidWith('@tripwire("tool-violation") @severity("medium") @strikes("1") @group("shell")'));
+  ok(forbidWith('@tripwire("tool-violation") @severity("medium") @strikes("1") @final("true")'));
   ok(forbidWith('@tripwire("ledger-integrity") @severity("critical")'));
   ok(forbidWith('@reason("why")'));
+});
+
+const refusedWith = (text: string, part: string) => assert.throws(() => parse(text),
+  (e) => e instanceof PolicySyntaxError && e.message.includes(part), `${text} should be refused with ${part}`);
+const TV = '@tripwire("tool-violation") @severity("critical")';
+
+test('@final("true") on a forbid with @tripwire and @severity parses into annotations', T, () => {
+  const [p] = parse(forbidWith(`${TV} @final("true")`));
+  assert.deepStrictEqual(p.annotations, { tripwire: 'tool-violation', severity: 'critical', final: 'true' });
+});
+
+test('@final with a value other than "true" is refused, naming the value', T, () => {
+  refusedWith(forbidWith(`${TV} @final("false")`), '"false"');
+  refusedWith(forbidWith(`${TV} @final("")`), '""');
+});
+
+test('@final and @strikes without @tripwire are refused with the shared message', T, () => {
+  refusedWith(forbidWith('@final("true")'), '@strikes and @final need @tripwire');
+  refusedWith(forbidWith('@strikes("1")'), '@strikes and @final need @tripwire');
+});
+
+test('@final on a permit and a duplicate @final are refused', T, () => {
+  refused(permitWith('@final("true")'));
+  refusedWith(forbidWith(`${TV} @final("true") @final("true")`), 'duplicate annotation @final');
+});
+
+test('@group is an unknown annotation', T, () => {
+  refusedWith(forbidWith(`${TV} @group("shell")`), 'unknown annotation');
 });
 
 test('AC5: action scope restrictions', T, () => {
