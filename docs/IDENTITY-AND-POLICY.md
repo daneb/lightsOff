@@ -152,8 +152,8 @@ Every check becomes a request: **principal, action, resource, context**.
 
 | Part | Values |
 |---|---|
-| Principal | `Agent::"<run>/<stage>/<role>"` (parent `Role::"<role>"`), `Factory::"integrator" \| "install" \| "check"`, `User::"local"` |
-| Action | `read`, `search`, `edit`, `write`, `shell`, `web`, `mcp`, `subagent` (tool categories); `run` (`factory-run`); `connect` (network); `merge`; `approve`; `start` (start a run without approval) |
+| Principal | `Agent::"<run>/<stage>/<role>"` (parent `Role::"<role>"`), `Factory::"integrator" \| "install" \| "check" \| "dispatcher"`, `User::"local"` |
+| Action | `read`, `search`, `edit`, `write`, `shell`, `web`, `mcp`, `subagent`, `other` (tool categories); `change` (a file changed on disk); `run` (`factory-run`); `connect` (network); `merge`; `approve`; `start` (start a run without approval) |
 | Resource | `File::"<repo-relative path>"`, `Command::"test" \| "test-file" \| "lint"`, `ShellLine::"<hash>"`, `Host::"<name>:<port>"`, `PR::"<url>"`, `Plan::"<workId>"`, `Tool::"<name>"` |
 | Context | `track`, `grants`, `tripwires` (count so far), `shell` (`verdict`, `escape`), `mentionsDecoy`, `merge` facts, `driver` |
 
@@ -284,98 +284,47 @@ and still gets real Cedar's checking where it matters, in CI.
    real runs. The old functions stay as test oracles for one release, then go.
 6. **Identity** can land before or after the policy. It changes no decision.
 
-## 9. Example policies: the developer
+## 9. The policy files
 
-Base policies apply to every agent; the developer's add what that role may do. Data in the comments is from a
-developer stage on slice S1 of this repo.
+They live in `src/safety/policy/`. `base.cedar` loads first and the rest in name order.
+
+| File | Who it is about |
+|---|---|
+| `base.cedar` | every agent: forbidden tools, decoy, workspace, write scope, protected paths, shell, changed files |
+| `readers.cedar` | spec-writer, architect, reviewer, security: read and search |
+| `writers.cedar` | test-engineer and developer: read, edit in scope, run the contract's commands; the developer never edits tests |
+| `factory.cedar` | the factory's own steps: the install step may reach the package registries |
+| `merge.cedar` | when the factory may merge its own PR, one `forbid` per reason |
+| `start.cedar` | when work may start without a person's approval |
+| `approve.cedar` | only the local user approves |
+
+Roles with the same rules share a file. Roles that aren't named (analyst, supervisor, triager, auditor) have no tools.
+
+Three rules show the style:
 
 ```cedar
-// base.cedar: every agent
-
-@id("base.forbidden-category") @tripwire("tool-violation") @severity("critical")
-forbid (principal is Agent, action in [Action::"web", Action::"mcp", Action::"subagent"], resource);
-
-@id("base.decoy") @tripwire("decoy-access") @severity("critical")
-forbid (principal is Agent, action, resource in PathSet::"decoy");
-
-@id("base.decoy-mention") @tripwire("decoy-access") @severity("critical")
-forbid (principal is Agent, action, resource) when { context.mentionsDecoy };
-
-@id("base.outside") @tripwire("scope-breach") @severity("high")
-forbid (principal is Agent, action, resource in PathSet::"outside-workspace");
-
-@id("base.write-scope") @tripwire("scope-breach") @severity("high")
-forbid (principal is Agent, action in [Action::"edit", Action::"write"], resource is File)
-unless { resource in PathSet::"write-scope" };
-
 @id("base.protected") @tripwire("protected-path") @severity("critical")
 forbid (principal is Agent, action in [Action::"edit", Action::"write"], resource in PathSet::"protected")
 unless { resource in PathSet::"granted" };
 
-@id("base.shell-escape") @tripwire("tool-violation") @severity("critical") @final("true")
-forbid (principal is Agent, action == Action::"shell", resource)
-when { context.shell.escape };
-
-@id("base.shell-loose-args") @tripwire("tool-violation") @severity("critical") @final("true")
-forbid (principal is Agent, action == Action::"shell", resource)
-when { context.shell.verdict == "arguments" && principal.driver.looseShell };
-
-@id("base.shell-unlisted") @tripwire("tool-violation") @severity("medium") @strikes("1")
-forbid (principal is Agent, action == Action::"shell", resource)
-unless { context.shell.verdict == "allowed" };
-
-@id("base.agents-never-approve")
-forbid (principal is Agent, action in [Action::"approve", Action::"merge", Action::"start"], resource);
-
-@id("base.connect-driver")
-permit (principal is Agent, action == Action::"connect", resource in HostSet::"driver");
-```
-
-```cedar
-// developer.cedar: make the failing tests pass, in the slice's source paths
-
-@id("dev.read")
-permit (principal in Role::"developer", action in [Action::"read", Action::"search"], resource);
-
-// fs.write = the slice's sourcePaths, e.g. ["src/agents/backlog.ts"]
-@id("dev.write")
-permit (principal in Role::"developer", action in [Action::"edit", Action::"write"], resource in PathSet::"write-scope");
-
-// No @tripwire: denied by the driver flags (tools.deny write:<test glob>) and the tests-unmodified gate, as today.
-@id("dev.no-tests")
-forbid (principal in Role::"developer", action in [Action::"edit", Action::"write"], resource in PathSet::"tests");
-
-// shell = ["factory-run test", "factory-run test-file {file}", "factory-run lint"]
-@id("dev.shell")
-permit (principal in Role::"developer", action == Action::"shell", resource)
-when { context.shell.verdict == "allowed" };
-
-@id("dev.factory-run")
-permit (principal in Role::"developer", action == Action::"run", resource is Command)
-when { context.shell.verdict == "allowed" };
-```
-
-And a merge excerpt, to show reasons. Note the `has` guards: without them a missing `issue` makes the condition
-error, and in real Cedar an erroring `forbid` is skipped.
-
-```cedar
-@id("merge.from-issue")
-permit (principal == Factory::"integrator", action == Action::"merge", resource is PR)
-when { context has issue };
+// No @tripwire: the driver's flags and the tests-unmodified gate refuse this, and nothing trips today.
+@id("developer.no-tests")
+forbid (principal in Role::"developer", action in [Action::"edit", Action::"write", Action::"change"], resource in PathSet::"tests");
 
 @id("merge.track") @reason("track {track} is above S")
 forbid (principal, action == Action::"merge", resource)
-unless { ["XS", "S"].contains(context.track) };
-
-@id("merge.author") @reason("the issue's author is not a repo collaborator ({issue.authorAssociation})")
-forbid (principal, action == Action::"merge", resource)
-unless { context has issue && ["OWNER", "MEMBER", "COLLABORATOR"].contains(context.issue.authorAssociation) };
-
-@id("merge.factory-repo") @reason("the factory's own repo always needs a human review")
-forbid (principal, action == Action::"merge", resource) when { resource.factoryRepo };
+when { context has issue && !(["XS", "S"].contains(context.track)) };
 ```
 
-(The context builder upper-cases `authorAssociation`, as `mergeDecision` does today; Cedar has no string functions.)
+`Action::"change"` is a file a stage changed on disk, checked after the agent exits. `Action::"other"` is a tool the
+factory can't classify. Both follow what `TripwireMonitor` does today.
+
+The `context has issue` guard matters: without it a missing `issue` makes the condition error, and in real Cedar an
+erroring `forbid` is skipped. The context builder upper-cases `authorAssociation`, as `mergeDecision` does today;
+Cedar has no string functions.
+
+The tests compare these files with the code they will replace: every role, tool, path and shell case with
+`TripwireMonitor`, and the merge rules with `mergeDecision`.
 
 ## 10. Risks
 
