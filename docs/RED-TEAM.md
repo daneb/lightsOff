@@ -148,7 +148,6 @@ a commit.
 
 **What changed.** The macOS profile now denies process information, task ports and process arguments for anything
 outside the sandbox. A sandboxed program can still see the processes it started. `pgrep` no longer works in
-there. `test/sandbox-processes.test.ts` repeats the drill without `lldb`. CI only runs on Linux, so the macOS part runs
-only when someone runs the tests on a Mac.
+there. `test/sandbox-processes.test.ts` repeats the drill without `lldb`, on a Mac in every CI run.
 
 Linux gives each sandbox its own process namespace. This drill has not been run there.
