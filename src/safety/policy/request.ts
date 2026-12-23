@@ -44,7 +44,7 @@ export function agentPrincipal(a: { runId: string; stageId: string; role: Role; 
   );
 }
 
-export function factoryPrincipal(name: 'integrator' | 'install' | 'check'): Entity {
+export function factoryPrincipal(name: 'integrator' | 'install' | 'check' | 'dispatcher'): Entity {
   return entity(ref('Factory', name));
 }
 
