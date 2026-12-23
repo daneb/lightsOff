@@ -59,7 +59,7 @@ const agent = (role: Role, looseShell: boolean): Entity => agentPrincipal({ runI
 
 function requestSet(): [string, PolicyRequest][] {
   const out: [string, PolicyRequest][] = [];
-  const hosts = [hostResource('api.anthropic.com', 443, HOSTS), hostResource('registry.npmjs.org', 443, HOSTS)];
+  const hosts = ['api.anthropic.com', 'registry.npmjs.org', 'unknown.example'].map((h) => hostResource(h, 443, HOSTS));
   for (const role of ROLES) for (const looseShell of [true, false]) {
     const p = agent(role, looseShell);
     const tag = `${role} loose=${looseShell}`;
