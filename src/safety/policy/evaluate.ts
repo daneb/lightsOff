@@ -54,6 +54,8 @@ function scopeHolds(s: Scope, ref: EntityRef, req: PolicyRequest): boolean {
     case 'eq': return sameRef(s.entity, ref);
     case 'in': return inAncestors(req, ref, s.entities);
     case 'is': return ref.type === s.type && (s.in === undefined || inAncestors(req, ref, [s.in]));
+    // Unreachable while the parser and this switch agree. Without it, a forbid with an unknown scope would be skipped.
+    default: throw new EvalError(`unknown scope ${JSON.stringify(s)}`);
   }
 }
 

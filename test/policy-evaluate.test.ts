@@ -176,3 +176,10 @@ test('AC8: decide does not mutate frozen arguments and turns deep recursion into
   assert.equal(d.decision, 'deny');
   assert.deepEqual(d.errors.map((e) => e.policy), ['deep']);
 });
+test('a forbid with a scope the evaluator does not know denies with an error', T, () => {
+  const policies = parse('@id("p") permit (principal, action, resource);\n@id("f") forbid (principal, action, resource);');
+  Object.assign(policies[1].resource, { op: 'like' });
+  const d = decide(policies, r);
+  assert.equal(d.decision, 'deny');
+  assert.deepEqual(d.errors.map((e) => e.policy), ['f']);
+});
