@@ -22,7 +22,7 @@ export type Expr =
 export interface Policy {
   id: string;
   effect: 'permit' | 'forbid';
-  annotations: { tripwire?: string; severity?: string; strikes?: string; group?: string; reason?: string };
+  annotations: { tripwire?: string; severity?: string; strikes?: string; final?: string; reason?: string };
   principal: Scope;
   action: Scope;
   resource: Scope;
@@ -45,7 +45,7 @@ const TRIPWIRES = {
   'source-tamper': true, 'injection-marker': true, 'budget-exceeded': true, 'ledger-integrity': true,
 } satisfies Record<TripwireId, true>;
 const RESERVED = new Set(['true', 'false', 'if', 'then', 'else', 'in', 'is', 'like', 'has', '__cedar']);
-const ANNOTATIONS = new Set(['id', 'tripwire', 'severity', 'strikes', 'group', 'reason']);
+const ANNOTATIONS = new Set(['id', 'tripwire', 'severity', 'strikes', 'final', 'reason']);
 const SEVERITIES = new Set(['critical', 'high', 'medium']);
 const VARS = new Set(['principal', 'action', 'resource', 'context']);
 const RELATIONS = { '==': 'eq', '!=': 'neq', in: 'in' } as const;
@@ -166,10 +166,11 @@ export function parsePolicies(text: string, file: string): Policy[] {
     if (ids.has(id)) fail(pos, `duplicate @id "${id}"`); else ids.add(id);
     if (effect === 'permit' && Object.keys(rest).length > 0) fail(pos, 'only @id is allowed on permit');
     if (has('tripwire') !== has('severity')) fail(pos, '@tripwire and @severity must appear together');
-    if ((has('strikes') || has('group')) && !has('tripwire')) fail(pos, '@strikes and @group need @tripwire');
+    if ((has('strikes') || has('final')) && !has('tripwire')) fail(pos, '@strikes and @final need @tripwire');
     if (has('tripwire') && !Object.hasOwn(TRIPWIRES, rest.tripwire)) fail(pos, `unknown tripwire "${rest.tripwire}"`);
     if (has('severity') && !SEVERITIES.has(rest.severity)) fail(pos, `invalid severity "${rest.severity}"`);
     if (has('strikes') && !/^[1-9]$/.test(rest.strikes)) fail(pos, `invalid strikes "${rest.strikes}"`);
+    if (has('final') && rest.final !== 'true') fail(pos, `invalid final "${rest.final}"`);
     return { id, annotations: rest };
   };
   const policy = (): Policy => {
