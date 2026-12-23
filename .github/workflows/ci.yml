@@ -8,8 +8,10 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR replaces its older run. Each commit on master keeps its own, so that two merges close
+# together don't leave a cancelled run behind.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -34,9 +36,14 @@ jobs:
       - run: pnpm build:web
 
   # The macOS sandbox is a different one from Linux's, and its tests are skipped everywhere else.
-  # One job, not shards: GitHub is short of Macs and cancels a job that has waited 15 minutes for one.
+  # Intel, because GitHub is short of arm64 Macs and cancels a job that has waited 15 minutes for one.
+  # Two halves, because Intel is slower: the whole suite takes 13 minutes there.
   test-macos:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +55,7 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - run: node --test --test-concurrency=1 --test-shard=${{ matrix.shard }}/2 'test/**/*.test.ts'
 
   licenses:
     runs-on: ubuntu-24.04
