@@ -18,6 +18,7 @@ import { agentRepo, runRepoCommand } from '../sandbox/runs.ts';
 import { sandboxState } from '../sandbox/sandbox.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { policyEvents, runAudit } from './auditor.ts';
+import { shadowChanges, shadowGates, shadowMerge, type ChangeFacts, type Shadow } from './shadow.ts';
 import { commentOnIssueOnce } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
@@ -60,6 +61,32 @@ interface RunCtx {
 /** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
 function emit(ctx: RunCtx, type: string, payload: Record<string, unknown>, actor = 'factory') {
   if (!ctx.signal.aborted) ctx.deps.ledger.append({ stream: ctx.stream, type, actor, payload });
+}
+
+/** Shadow-mode policy checks for this run, recorded through `emit` so a cancelled run records nothing more. */
+function shadowOf(ctx: RunCtx): Shadow {
+  return { policies: ctx.deps.policies, blobs: ctx.deps.blobs, record: (type, payload) => emit(ctx, type, payload, 'factory:policy') };
+}
+
+/** The stage's facts for `shadowChanges`, built once per stage. Never throws: a failure is recorded as a mismatch. */
+function changeFactsOf(ctx: RunCtx, stageId: string, role: Role, contract: ReturnType<typeof contractFor>, slice: Slice | undefined): Omit<ChangeFacts, 'files'> | undefined {
+  const { deps } = ctx;
+  try {
+    const driver = deps.drivers.forRole(role);
+    return {
+      runId: ctx.runId, stageId, role, driver: driver.name, looseShell: driver.looseShell ?? false, armed: contract.tripwires,
+      sets: {
+        write: contract.fs.write, protected: protectedPathsFor(deps.config, ctx.repo), granted: ctx.plan.grants ?? [],
+        tests: contractFor('test-engineer', { config: deps.config, repo: ctx.repo, slice }).fs.write, critical: criticalPathsFor(deps.config, ctx.repo.id),
+      },
+    };
+  } catch (err) {
+    shadowOf(ctx).record('policy.mismatch', {
+      check: 'change', policyHash: deps.policies?.hash, stageId, role,
+      errors: [{ policy: 'shadow', message: String(err instanceof Error ? err.message : err) }], today: null, policy: null,
+    });
+    return undefined;
+  }
 }
 
 function gateEvent(ctx: RunCtx, stageId: string, role: string, g: GateResult) {
@@ -137,6 +164,7 @@ async function stage<T>(
     const contract = contractFor(role, { config: deps.config, repo: repoFor(ctx, role), slice });
     contract.budgets.maxChangedLines = ctx.plan.budgets.maxChangedLines;
     contract.budgets.maxFiles = ctx.plan.budgets.maxFiles;
+    const changeFacts = changeFactsOf(ctx, stageId, role, contract, slice);
     out = await runAgent<T>(deps, {
       contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir, repo: ctx.repo,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
@@ -148,13 +176,18 @@ async function stage<T>(
     // Checks every gate against the worktree as it stands; run again after a trim turn.
     const check = async (o: AgentOutcome<T>) => {
       const d = await workingDiff(dir);
+      const tripsBefore = o.monitor.trips.length;
       o.monitor.checkDiff(d);
+      const decisions = changeFacts
+        ? shadowChanges(shadowOf(ctx), { ...changeFacts, files: d.files.map((f) => f.path) }, o.monitor.trips.slice(tripsBefore))
+        : [];
       if (o.monitor.halted) throw new Halt(`tripwire: ${o.trips.map((t) => t.id).join(', ')}`);
       const gs: GateResult[] = [];
       if (contract.fs.write.length === 0 && d.files.length) {
         gs.push(gateEvent(ctx, stageId, role, { gate: 'scope', passed: false, detail: `read-only agent changed ${d.files.length} file(s)` }));
       }
       if (o.ok && after) for (const g of await after(dir, o, stageId)) gs.push(gateEvent(ctx, stageId, role, g));
+      shadowGates(shadowOf(ctx), { stageId, role }, decisions, gs);
       return { diff: d, gates: gs };
     };
     let diff: Awaited<ReturnType<typeof workingDiff>>;
@@ -699,6 +732,7 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
     tripwires, securityFindings: ctx.securityFindings,
   };
   const decision = mergeDecision(facts);
+  shadowMerge(shadowOf(ctx), prUrls[0], facts, decision);
   emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, prUrl: prUrls[0], facts }, 'factory:merge-policy');
   await notifyIssue(ctx, prUrls[0], decision);
   if (!decision.auto) return;
