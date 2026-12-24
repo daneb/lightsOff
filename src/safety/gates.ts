@@ -6,6 +6,7 @@ import type { Review, SecurityReport } from '../contracts/schemas.ts';
 import { OUTPUT_SCHEMAS, type OutputKind } from '../contracts/schemas.ts';
 import type { WorkingDiff } from '../sandbox/workspace.ts';
 import type { ExecResult } from '../sandbox/exec.ts';
+import type { LedgerEvent } from '../core/ledger.ts';
 import { matchAny } from './tripwires.ts';
 import { secretScan } from './scanners.ts';
 
@@ -229,6 +230,36 @@ export function securityGate(report: SecurityReport, deterministic: { severity: 
     : fail('security-pass', `${blocking.length} high/critical finding(s)`);
 }
 
-export function chainGate(v: { ok: boolean; count: number; reason?: string; brokenAt?: number }): GateResult {
-  return v.ok ? pass('chain-verified', `ledger chain intact (${v.count} events)`) : fail('chain-verified', `ledger chain broken at ${v.brokenAt}: ${v.reason}`);
+type PolicyEvent = Pick<LedgerEvent, 'seq' | 'stream' | 'type' | 'payload'>;
+
+const POLICY_CHECKED = new Set(['contract.issued', 'identity.issued', 'policy.decided']);
+
+const hashOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+
+/** The policy hash a checked event names: `payload.claims.policyHash` for identities, else `payload.policyHash`. */
+function namedPolicy(e: PolicyEvent): string | undefined {
+  if (e.type !== 'identity.issued') return hashOf(e.payload.policyHash);
+  const claims = e.payload.claims;
+  return claims && typeof claims === 'object' ? hashOf((claims as Record<string, unknown>).policyHash) : undefined;
+}
+
+/** The first checked event that does not name the policy in force (the last `policy.loaded` on `factory` before it). */
+function policyMismatch(events: Iterable<PolicyEvent>): string | undefined {
+  let inForce: string | undefined;
+  for (const e of events) {
+    if (e.type === 'policy.loaded' && e.stream === 'factory') { inForce = hashOf(e.payload.policyHash); continue; }
+    if (!POLICY_CHECKED.has(e.type)) continue;
+    const named = namedPolicy(e);
+    // Older ledgers: contracts and identities without a hash pass while no policy has been loaded.
+    // A policy decision must always name the policy it was made under.
+    const ok = named === undefined ? inForce === undefined && e.type !== 'policy.decided' : named === inForce;
+    if (!ok) return `policy mismatch at seq ${e.seq} (${e.type}): names ${named ?? 'none'}, in force ${inForce ?? 'none'}`;
+  }
+  return undefined;
+}
+
+export function chainGate(v: { ok: boolean; count: number; reason?: string; brokenAt?: number }, events?: Iterable<PolicyEvent>): GateResult {
+  if (!v.ok) return fail('chain-verified', `ledger chain broken at ${v.brokenAt}: ${v.reason}`);
+  const mismatch = events ? policyMismatch(events) : undefined;
+  return mismatch ? fail('chain-verified', mismatch) : pass('chain-verified', `ledger chain intact (${v.count} events)`);
 }

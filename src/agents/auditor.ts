@@ -1,13 +1,22 @@
 import { newId } from '../core/canonical.ts';
 import type { SpanContext } from '../core/telemetry.ts';
-import type { LedgerEvent } from '../core/ledger.ts';
+import type { Ledger, LedgerEvent } from '../core/ledger.ts';
 import { contractFor } from '../contracts/roles.ts';
 import type { AuditReport } from '../contracts/schemas.ts';
+import { chainGate } from '../safety/gates.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
 import { usageLimit } from './quota.ts';
 
 type RunStatus = 'halted' | 'interrupted' | 'failed' | 'completed';
+
+/** The factory's `policy.loaded` events and the events of `stream`, in ledger order. */
+export function policyEvents(ledger: Ledger, stream: string): LedgerEvent[] {
+  const own = ledger.stream(stream);
+  if (stream === 'factory') return own;
+  const loaded = ledger.stream('factory').filter((e) => e.type === 'policy.loaded');
+  return [...loaded, ...own].sort((a, b) => a.seq - b.seq);
+}
 
 /** Deterministic compliance and metrics over a run's ledger events. The LLM can't change these. */
 export function complianceFor(events: LedgerEvent[], chainOk: boolean) {
@@ -82,13 +91,14 @@ function draftReport(c: ReturnType<typeof complianceFor>): AuditReport {
 
 export async function runAudit(deps: FactoryDeps, stream: string, runId: string, trace: SpanContext): Promise<AuditReport> {
   const chain = deps.ledger.verifyChain();
+  const gate = chainGate(chain, policyEvents(deps.ledger, stream));
   const events = deps.ledger.stream(stream);
-  const c = complianceFor(events, chain.ok);
+  const c = complianceFor(events, gate.passed);
   const draft = draftReport(c);
   // Least knowledge: the auditor sees a ledger extract (types, gates, trips, metrics), not code or secrets.
   const extract = {
     runId,
-    chain: { ok: chain.ok, head: chain.head, events: chain.count },
+    chain: { ok: gate.passed, detail: gate.detail, head: chain.head, events: chain.count },
     ...c,
     timeline: events.filter((e) => /^(stage|gate|tripwire|slice|run)\./.test(e.type)).map((e) => ({ seq: e.seq, type: e.type, role: e.payload.role ?? null, detail: e.payload.detail ?? e.payload.error ?? e.payload.message ?? null })),
   };
