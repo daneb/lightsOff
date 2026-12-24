@@ -6,6 +6,7 @@ import { Ledger } from '../core/ledger.ts';
 import { Telemetry } from '../core/telemetry.ts';
 import { DriverRegistry } from '../drivers/registry.ts';
 import { CredentialIssuer } from '../sandbox/credential.ts';
+import { loadPolicies, type PolicySet } from '../safety/policy/load.ts';
 import type { Driver } from '../drivers/types.ts';
 import type { DriverName } from '../core/config.ts';
 
@@ -18,9 +19,12 @@ export interface FactoryDeps {
   telemetry: Telemetry;
   /** The one stage-credential issuer for this process: every agent turn issues from it. */
   credentials: CredentialIssuer;
+  /** The policy set loaded at startup; its hash is named on every turn, commit and pull request. */
+  policies: PolicySet;
 }
 
 export function createDeps(config: FactoryConfig, driverOverrides: Partial<Record<DriverName, Driver>> = {}): FactoryDeps {
+  const policies = loadPolicies();
   mkdirSync(config.home, { recursive: true });
   const ledger = new Ledger(join(config.home, 'ledger.db'));
   return {
@@ -30,5 +34,6 @@ export function createDeps(config: FactoryConfig, driverOverrides: Partial<Recor
     drivers: new DriverRegistry(config, driverOverrides),
     telemetry: new Telemetry(ledger, config.telemetry),
     credentials: new CredentialIssuer(),
+    policies,
   };
 }

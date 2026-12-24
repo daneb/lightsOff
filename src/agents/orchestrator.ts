@@ -4,6 +4,7 @@ import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import type { LedgerEvent } from '../core/ledger.ts';
 import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
+import { recordPolicies } from './policy-record.ts';
 import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
 import { proposeSplit } from './splitter.ts';
 import * as supervisor from './supervisor.ts';
@@ -73,6 +74,7 @@ export class Factory {
       ledger.append({ stream: 'factory', type: 'tripwire.tripped', actor: 'factory:tripwire', payload: { id: 'ledger-integrity', severity: 'critical', message: `Ledger chain broken at ${chain.brokenAt}: ${chain.reason}` } });
       return { chainOk: false };
     }
+    recordPolicies(ledger, this.deps.blobs, this.deps.policies);
     const m = this.manifest();
     if (m) this.deps.drivers.manifestDriver = m.driver.name;
     // Runs that were in flight when the factory stopped can't be resumed safely.
