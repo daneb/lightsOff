@@ -11,7 +11,7 @@ import { shellLineAllowed } from '../safety/tripwires.ts';
 import type { CredentialIssuer, IssuedCredential } from './credential.ts';
 import { repoTestEnv, testEnv } from './env.ts';
 import { exec, execShell, type ExecOptions, type ExecResult } from './exec.ts';
-import { openGateway, type Gateway, type GatewayOptions } from './gateway.ts';
+import { openGateway, type Connection, type Gateway, type GatewayOptions } from './gateway.ts';
 import { confine, INNER_PORT, programPaths, SANDBOX_MARK, sandboxReady, type SandboxPolicy } from './sandbox.ts';
 
 type Config = Pick<FactoryConfig, 'sandbox' | 'home'>;
@@ -73,12 +73,20 @@ const gatewayFor = async (dir: string, opts: GatewayOptions, sandboxed = true): 
 
 export type RepoRun = 'install' | 'check';
 
+/** Told about every connection a sandbox asks for, with the hosts it may reach. */
+export type OnConnect = (c: Connection, hosts: string[]) => void;
+/** One well-formed `factory-run` call: the command it names, the whole line as the contract sees it, and whether it may run. */
+export interface FactoryRunCall { name: 'test' | 'test-file' | 'lint'; line: string; allowed: boolean }
+
+/** The gateway's `onConnect`, telling `onConnect` the gateway's hosts too. */
+const reportTo = (onConnect: OnConnect | undefined, hosts: string[]) => onConnect && ((c: Connection) => onConnect(c, hosts));
+
 /**
  * Run one of the repo's own commands in a worktree: `install` may reach package registries, `check` (tests, lint)
  * has no network. Both see only the worktree, the toolchains and the repo's package cache.
  */
-export async function runRepoCommand(config: Config, repo: Pick<RepoSpec, 'id' | 'testCommand' | 'installCommand' | 'localNetwork'>, kind: RepoRun, command: string, opts: RunOptions & { shareBuilds?: boolean }): Promise<ExecResult> {
-  const { shareBuilds = true, ...run } = opts;
+export async function runRepoCommand(config: Config, repo: Pick<RepoSpec, 'id' | 'testCommand' | 'installCommand' | 'localNetwork'>, kind: RepoRun, command: string, opts: RunOptions & { shareBuilds?: boolean; onConnect?: OnConnect }): Promise<ExecResult> {
+  const { shareBuilds = true, onConnect, ...run } = opts;
   const env = shareBuilds ? repoTestEnv(config.home, repo) : testEnv();
   if (!(await sandboxReady(config))) return execShell(command, { ...run, env });
 
@@ -92,7 +100,10 @@ export async function runRepoCommand(config: Config, repo: Pick<RepoSpec, 'id' |
   let opened: Awaited<ReturnType<typeof gatewayFor>> | undefined;
   try {
     const denied = new Set<string>();
-    if (kind === 'install') opened = await gatewayFor(dir, { hosts: [...REGISTRIES, ...config.sandbox.installHosts], onDenied: (t) => denied.add(t) });
+    if (kind === 'install') {
+      const hosts = [...REGISTRIES, ...config.sandbox.installHosts];
+      opened = await gatewayFor(dir, { hosts, onDenied: (t) => denied.add(t), onConnect: reportTo(onConnect, hosts) });
+    }
     const policy: SandboxPolicy = {
       level: 'repo', cwd: run.cwd, tmp,
       read: [home, ...gitFolders(run.cwd), ...config.sandbox.readPaths],
@@ -149,13 +160,21 @@ export function agentRepo(repo: RepoSpec): RepoSpec {
 
 const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
 
-/** The repo command behind `factory-run <argv>`, or undefined when the agent's contract doesn't cover it. */
-export function brokeredCommand(argv: string[], repo: RepoSpec, contract: Pick<AgentContract, 'shell' | 'shellFileGlobs'>): string | undefined {
+/** The command `factory-run <argv>` names and the line the contract judges, or undefined for an unknown name or a NUL, CR or LF. */
+function factoryRunLine(argv: string[]): { name: FactoryRunCall['name']; args: string[]; line: string } | undefined {
   const [name, ...rest] = argv;
   if (!Object.hasOwn(NAMES, name ?? '') || argv.some((a) => /[\0\r\n]/.test(a))) return undefined;
-  const command = repo[NAMES[name as keyof typeof NAMES]];
   const args = rest.map(quote);
-  if (!command || !shellLineAllowed([RUNNER, name, ...args].join(' '), contract)) return undefined;
+  return { name: name as FactoryRunCall['name'], args, line: [RUNNER, name, ...args].join(' ') };
+}
+
+/** The repo command behind `factory-run <argv>`, or undefined when the agent's contract doesn't cover it. */
+export function brokeredCommand(argv: string[], repo: RepoSpec, contract: Pick<AgentContract, 'shell' | 'shellFileGlobs'>): string | undefined {
+  const call = factoryRunLine(argv);
+  if (!call) return undefined;
+  const { name, args, line } = call;
+  const command = repo[NAMES[name]];
+  if (!command || !shellLineAllowed(line, contract)) return undefined;
   return command.includes(FILE_SLOT) ? command.replace(FILE_SLOT, () => args[0]) : [command, ...args].join(' ');
 }
 
@@ -173,6 +192,7 @@ export interface AgentSandbox {
 export async function openAgentSandbox(config: Config, driver: Driver, opts: {
   contract: AgentContract; cwd: string; env: NodeJS.ProcessEnv; repo?: RepoSpec; commandTimeoutMs: number; onDenied?: (target: string) => void;
   credentials?: Pick<CredentialIssuer, 'verify'>; credential?: IssuedCredential;
+  onConnect?: OnConnect; onCommand?: (c: FactoryRunCall) => void;
 }): Promise<AgentSandbox> {
   const commands = opts.repo && opts.contract.shell.length ? opts.repo : undefined;
   const { credentials, credential } = opts;
@@ -191,6 +211,8 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
   try {
     const handle = async (argv: string[], res: ServerResponse, gone: AbortSignal) => {
       const command = brokeredCommand(argv, commands!, opts.contract);
+      const call = factoryRunLine(argv);
+      try { if (call) opts.onCommand?.({ name: call.name, line: call.line, allowed: command !== undefined }); } catch { /* an observer never changes the outcome */ }
       if (!command) { res.writeHead(403).end(`not in your contract. Run only: ${opts.contract.shell.join(', ')}`); return; }
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
       const send = (m: object) => res.write(JSON.stringify(m) + '\n');
@@ -208,8 +230,9 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
       }
       res.end();
     };
+    const hosts = wrapped ? [...access!.hosts, ...(config.sandbox.driverHosts[driver.name] ?? [])] : [];
     const { gateway, port, socket } = await gatewayFor(dir, {
-      hosts: wrapped ? [...access!.hosts, ...(config.sandbox.driverHosts[driver.name] ?? [])] : [],
+      hosts, onConnect: reportTo(opts.onConnect, hosts),
       run: commands && {
         verify: (token, o) => credentials!.verify(token, o),
         stageId: credential!.claims.stageId, credentialId: credential!.credentialId, handle,

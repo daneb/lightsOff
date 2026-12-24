@@ -12,6 +12,9 @@ export function hostAllowed(host: string, port: number, allow: string[]): boolea
   });
 }
 
+/** A connection the sandbox asked for, and whether the gateway let it through. */
+export interface Connection { host: string; port: number; allowed: boolean }
+
 export interface GatewayOptions {
   /** Hosts the sandbox may reach. Empty: none. */
   hosts: string[];
@@ -21,6 +24,8 @@ export interface GatewayOptions {
    */
   run?: { verify: CredentialIssuer['verify']; stageId: string; credentialId: string; handle: (argv: string[], res: ServerResponse, gone: AbortSignal) => Promise<void> };
   onDenied?: (target: string) => void;
+  /** Told about every `hostAllowed` check, before the gateway acts on it. Can't change the outcome. */
+  onConnect?: (c: Connection) => void;
   /** Listen on a socket file (Linux, where the sandbox's network is private) instead of a local port. */
   socket?: string;
   env?: NodeJS.ProcessEnv;
@@ -46,6 +51,11 @@ export async function openGateway(opts: GatewayOptions): Promise<Gateway> {
   const upstream = upstreamUrl ? new URL(upstreamUrl) : undefined;
   const sockets = new Set<Socket>();
   const deny = (target: string) => opts.onDenied?.(target);
+  const check = (host: string, port: number) => {
+    const allowed = hostAllowed(host, port, opts.hosts);
+    try { opts.onConnect?.({ host, port, allowed }); } catch { /* an observer never changes the outcome */ }
+    return allowed;
+  };
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -54,7 +64,7 @@ export async function openGateway(opts: GatewayOptions): Promise<Gateway> {
       let url: URL;
       try { url = new URL(req.url ?? ''); } catch { res.writeHead(404).end(); return; }
       const port = Number(url.port || 80);
-      if (url.protocol !== 'http:' || !hostAllowed(url.hostname, port, opts.hosts)) { deny(`${url.hostname}:${port}`); res.writeHead(403).end('blocked by the factory sandbox\n'); return; }
+      if (url.protocol !== 'http:' || !check(url.hostname, port)) { deny(`${url.hostname}:${port}`); res.writeHead(403).end('blocked by the factory sandbox\n'); return; }
       const up = request(url, { method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
       up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
       req.pipe(up);
@@ -79,7 +89,7 @@ export async function openGateway(opts: GatewayOptions): Promise<Gateway> {
   server.on('connect', (req: IncomingMessage, client: Socket, head: Buffer) => {
     client.on('error', () => client.destroy());
     const m = /^([\w.-]+):(\d+)$/.exec(req.url ?? '');
-    if (!m || !hostAllowed(m[1], Number(m[2]), opts.hosts)) {
+    if (!m || !check(m[1], Number(m[2]))) {
       deny(req.url ?? '?');
       client.end('HTTP/1.1 403 Forbidden\r\n\r\n');
       return;
