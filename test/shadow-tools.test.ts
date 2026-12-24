@@ -188,3 +188,28 @@ test('AC13+AC14: a mock run puts policy.decision on every non-answer tool.call a
   assert.deepEqual(calls.filter((a) => typeof a['policy.decision'] !== 'string' || !Array.isArray(a['policy.ids'])), []);
   assert.deepEqual(run.filter((e) => e.type === 'policy.mismatch'), []);
 });
+
+// Added by hand: rules the tests above don't pin down.
+const PROBE = '@id("t.v") @tripwire("tool-violation") @severity("high") @strikes("2")\nforbid (principal, action, resource);';
+const tripsOfMismatch = (r: ReturnType<typeof rig>) => r.of('policy.mismatch').map((p) => (p.policy as { trips: string[] }).trips);
+test('a trip about the whole call counts once, however many paths the call names', T, () => {
+  const r = rig('developer', { policies: small(PROBE) });
+  r.call(use('read', { file_path: 'src/a.ts', path: 'src/b.ts', notebook_path: 'src/c.ts' }), []);
+  assert.deepEqual([r.requests.length, tripsOfMismatch(r)], [3, [['tool-violation/high']]]);
+});
+test('strikes of a tripwire that is not armed still count towards the limit', T, () => {
+  const other = '@id("t.c") @tripwire("canary-leak") @severity("medium") @strikes("4")\nforbid (principal, action, resource);';
+  const r = rig('developer', { policies: small(`${other}\n${PROBE}`), tripwires: ['tool-violation'] });
+  r.call(use('search', { pattern: 'x' }), []);
+  assert.deepEqual(tripsOfMismatch(r), [['tool-violation/critical']]);
+});
+test('an error in one policy is a mismatch even when another policy denies the call and the trips agree', T, () => {
+  const r = rig('developer', { policies: small('@id("t.no") forbid (principal, action, resource);\n@id("t.err") permit (principal, action, resource) when { context.nosuch };') });
+  r.call(use('read', { file_path: 'src/a.ts' }), []);
+  assert.deepEqual(r.of('policy.mismatch').map((p) => [(p.policy as { unpermitted: boolean }).unpermitted, (p.errors as { policy: string }[]).map((e) => e.policy)]), [[false, ['t.err']]]);
+});
+test('a request carries how many trips fired before its call', T, () => {
+  const r = rig('developer');
+  r.call(use('write', { file_path: 'docs/a.md' })); r.call(use('read', { file_path: 'src/a.ts' }));
+  assert.deepEqual(r.requests.map((q) => q.context.tripwires), [0, 1]);
+});
