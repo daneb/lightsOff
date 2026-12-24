@@ -111,7 +111,7 @@ export function shadowGates(s: Shadow, who: { stageId: string; role: Role }, dec
     const failed = decisions.some((d) => d?.policies.some((p) => p.id === by));
     if (failed === !g.passed) continue;
     s.record('policy.mismatch', {
-      check: 'gate', policyHash: s.policies.hash, stageId: who.stageId, role: who.role, gate: g.gate,
+      check: 'gate', policyHash: s.policies?.hash, stageId: who.stageId, role: who.role, gate: g.gate,
       today: { passed: g.passed, detail: g.detail }, policy: { passed: !failed, by },
     });
   }
