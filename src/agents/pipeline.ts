@@ -17,7 +17,7 @@ import { exec, reapProcessesUnder } from '../sandbox/exec.ts';
 import { agentRepo, runRepoCommand } from '../sandbox/runs.ts';
 import { sandboxState } from '../sandbox/sandbox.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
-import { runAudit } from './auditor.ts';
+import { policyEvents, runAudit } from './auditor.ts';
 import { commentOnIssueOnce } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
@@ -452,7 +452,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     }
 
     // 4. Integration (deterministic): chain check, then push / PR only if allowed AND approved
-    const chain = gateEvent(ctx, 'integrate', 'integrator', chainGate(deps.ledger.verifyChain()));
+    const chain = gateEvent(ctx, 'integrate', 'integrator', chainGate(deps.ledger.verifyChain(), policyEvents(deps.ledger, ctx.stream)));
     if (!chain.passed) throw new Halt('ledger integrity');
     const branches = slices.map((s) => `${branchRoot}/${s.id.toLowerCase()}`);
     const wantsRemote = manifest.permissions.push || manifest.permissions.openPr !== 'none';
