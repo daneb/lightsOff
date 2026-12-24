@@ -108,7 +108,7 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
     case 'test-engineer':
       return {
         role, version: '1.0.0', purpose: 'Write failing tests that encode the slice acceptance criteria (TDD red).',
-        inputs: ['slice', 'spec', 'repo-profile'], output: 'TestReport',
+        inputs: ['slice', 'spec', 'repo-profile', 'review-feedback'], output: 'TestReport',
         tools: { allow: ['read', 'search', 'edit', 'write', 'shell'], deny: ALWAYS_DENY },
         fs: { read: ['**'], write: testGlobs }, shell: [...testCmd, ...fileCmd, ...lintCmd], shellFileGlobs, network: 'driver-only',
         budgets: budgets(config, 30), gates: ['schema', 'scope', 'protected-paths', 'tests-only', 'tests-red', 'diff-budget', 'secret-scan'],

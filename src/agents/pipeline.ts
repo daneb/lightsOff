@@ -522,6 +522,39 @@ async function repairTests(ctx: RunCtx, slice: Slice, branch: string, head: stri
   return r.commit ?? head;
 }
 
+/** The slice's committed changes since `from` plus the worktree's uncommitted ones, limited to files `keep` accepts. */
+async function sliceDiff(dir: string, from: string, keep: (path: string) => boolean) {
+  const [range, work] = await Promise.all([rangeDiff(dir, from, 'HEAD'), workingDiff(dir)]);
+  const all = [...range.files, ...work.files].filter((f) => keep(f.path));
+  const files = [...new Map(all.map((f) => [f.path, f])).values()];
+  return { ...work, files, changedLines: all.reduce((s, f) => s + f.added + f.removed, 0) };
+}
+
+/**
+ * The review found problems in the slice's tests. The test engineer fixes them and adds missing tests,
+ * with the whole review as feedback. The factory runs the suite afterwards; its result only steers what follows.
+ */
+async function reviseTests(ctx: RunCtx, slice: Slice, branch: string, base: string, head: string, testGlobs: string[], findings: Review['findings'], testFindings: number, loop: number): Promise<{ head: string; green: boolean }> {
+  const { deps, plan } = ctx;
+  const seen = repoFor(ctx, 'test-engineer');
+  emit(ctx, 'slice.test-revision', { sliceId: slice.id, loop, findings: testFindings });
+  let green = false;
+  const r = await stage<TestReport>(ctx, 'test-engineer', slice, {
+    branch, baseRef: head,
+    task: `The review of slice ${slice.id} found problems in its tests. Fix the test findings in the review feedback, and add tests where they are missing. Do not weaken or remove any existing check. Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)} The shell runs only ${seen.testFileCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    artifacts: { slice: { id: slice.id, title: slice.title }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, testFileCommand: seen.testFileCommand, testGlobs }, 'review-feedback': findings },
+  }, async (dir) => {
+    const diff = await workingDiff(dir);
+    const total = await sliceDiff(dir, base, (p) => matchAny(p, testGlobs));
+    green = (await runTests(ctx, dir)).code === 0;
+    // Unlike the red stage, a revision may leave the tests as they are; the next review judges that.
+    const testsOnly: GateResult = diff.files.length ? testsOnlyGate(diff, testGlobs) : { gate: 'tests-only', passed: true, detail: 'no test files changed' };
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []), testsOnly, secretScanGate(diff), diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles)];
+  });
+  if (!r.out.ok || r.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: test revision failed (${r.out.error ?? r.gates.find((g) => !g.passed)?.detail})`);
+  return { head: r.commit ?? head, green };
+}
+
 async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | undefined, base: string, branch: string): Promise<string> {
   const { deps, plan } = ctx;
   const acs = spec.acceptanceCriteria.filter((a) => slice.acceptanceCriteria.includes(a.id));
@@ -567,36 +600,43 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
 
   // b/c. Implement (green) ⇄ review, bounded loops
   let feedback: Review['findings'] | undefined;
+  let skipDeveloper = false;
+  const blocking = (f: Review['findings'][number]) => f.severity === 'blocker' || f.severity === 'major';
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
-    const d = await stage<ChangeReport>(ctx, 'developer', slice, {
-      branch, baseRef: head,
-      task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${devRepo.testCommand}\`.${iterateAdvice(devRepo)} The shell runs only ${devRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
-      artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
-      deferrable: testRepairUsed ? undefined : testLintFailure,
-    }, async (dir) => {
-      const diff = await workingDiff(dir);
-      const after = await hashFiles(dir, testFiles);
-      const run = await runTests(ctx, dir);
-      const lint = ctx.repo.lintCommand ? await runRepoCommand(deps.config, ctx.repo, 'check', ctx.repo.lintCommand, { cwd: dir, timeoutMs: testRunTimeout(deps.config) }) : null;
-      const total = await rangeDiff(dir, testCommit, 'HEAD').then(async (r) => ({ ...r, changedLines: r.changedLines + diff.changedLines, files: [...r.files, ...diff.files.filter((f) => !r.files.some((x) => x.path === f.path))] }));
-      return [
-        scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
-        protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []),
-        testsUnmodifiedGate(testHashes, after, diff, testGlobs),
-        testsGreenGate(run),
-        ...(lint ? [lintGate(lint, ctx.repo.lintCommand!, { tracked: await trackedFiles(dir), testGlobs })] : []),
-        diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),
-        secretScanGate(diff),
-      ];
-    });
-    const deferred = !testRepairUsed && d.out.ok ? d.gates.filter(testLintFailure) : [];
-    if (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g))) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
-    head = d.commit ?? head;
-    if (deferred.length) {
-      testRepairUsed = true;
-      head = await repairTests(ctx, slice, branch, head, testGlobs, deferred[0]);
-      testHashes = await hashTests(head);
+    // Skipped once after a test revision that cleared every blocking finding with the suite green.
+    if (!skipDeveloper) {
+      const d = await stage<ChangeReport>(ctx, 'developer', slice, {
+        branch, baseRef: head,
+        task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${devRepo.testCommand}\`.${iterateAdvice(devRepo)} The shell runs only ${devRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
+        artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
+        deferrable: testRepairUsed ? undefined : testLintFailure,
+      }, async (dir) => {
+        const diff = await workingDiff(dir);
+        const after = await hashFiles(dir, testFiles);
+        const run = await runTests(ctx, dir);
+        const lint = ctx.repo.lintCommand ? await runRepoCommand(deps.config, ctx.repo, 'check', ctx.repo.lintCommand, { cwd: dir, timeoutMs: testRunTimeout(deps.config) }) : null;
+        // Test files never count toward the developer's budget, including lines from a test revision.
+        const total = await sliceDiff(dir, testCommit, (p) => !matchAny(p, testGlobs));
+        return [
+          scopeGate(diff, contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write),
+          protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []),
+          testsUnmodifiedGate(testHashes, after, diff, testGlobs),
+          testsGreenGate(run),
+          ...(lint ? [lintGate(lint, ctx.repo.lintCommand!, { tracked: await trackedFiles(dir), testGlobs })] : []),
+          diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles),
+          secretScanGate(diff),
+        ];
+      });
+      const deferred = !testRepairUsed && d.out.ok ? d.gates.filter(testLintFailure) : [];
+      if (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g))) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
+      head = d.commit ?? head;
+      if (deferred.length) {
+        testRepairUsed = true;
+        head = await repairTests(ctx, slice, branch, head, testGlobs, deferred[0]);
+        testHashes = await hashTests(head);
+      }
     }
+    skipDeveloper = false;
 
     const r = await stage<Review>(ctx, 'reviewer', slice, {
       branch, baseRef: head, readOnly: true,
@@ -606,8 +646,16 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
     if (!r.out.ok) throw new Error(`slice ${slice.id}: review stage failed (${r.out.error})`);
     if (r.gates.every((g) => g.passed)) { feedback = undefined; break; }
     feedback = r.out.output!.findings;
-    emit(ctx, 'slice.review-loop', { sliceId: slice.id, loop: loop + 1, blocking: feedback.filter((f) => f.severity === 'blocker' || f.severity === 'major').length });
+    emit(ctx, 'slice.review-loop', { sliceId: slice.id, loop: loop + 1, blocking: feedback.filter(blocking).length });
     if (loop === deps.config.pipeline.maxReviewLoops) throw new Error(`slice ${slice.id}: review not approved after ${loop + 1} loop(s)`);
+    const testFindings = feedback.filter((f) => blocking(f) && matchAny(f.file, testGlobs));
+    if (testFindings.length) {
+      const rev = await reviseTests(ctx, slice, branch, base, head, testGlobs, feedback, testFindings.length, loop + 1);
+      head = rev.head;
+      testFiles = (await diffFor(ctx, base, head)).files.map((f) => f.path).filter((p) => matchAny(p, testGlobs));
+      testHashes = await hashTests(head);
+      skipDeveloper = rev.green && feedback.filter(blocking).every((f) => testFindings.includes(f));
+    }
   }
 
   // d. Security: deterministic scanners + security agent
