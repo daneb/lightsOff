@@ -30,11 +30,14 @@ export function toolShadow(s: Shadow, f: ToolFacts, monitor: Pick<TripwireMonito
   /** The policies' trips for the decisions of one call, counting strikes as the monitor does. */
   const policyTrips = (decisions: PolicyDecision[]): string[] => {
     const counted = decisions.flatMap((d, i) => tripsOf(d).filter((t) => i === decisions.length - 1 || PATH_TRIPWIRES.includes(t.tripwire)));
-    return counted.map((t) => {
+    const trips: string[] = [];
+    for (const t of counted) {
+      // As in TripwireMonitor, a trip of an unarmed tripwire still adds its strikes, so count before leaving it out.
       strikes += t.strikes;
       const severity = t.tripwire === 'tool-violation' && strikes >= TripwireMonitor.STRIKE_LIMIT ? 'critical' : t.severity;
-      return { tripwire: t.tripwire, severity };
-    }).filter((t) => armed(t.tripwire)).map((t) => `${t.tripwire}/${t.severity}`).sort();
+      if (armed(t.tripwire)) trips.push(`${t.tripwire}/${severity}`);
+    }
+    return trips.sort();
   };
 
   return (ev, trips, fired) => {
