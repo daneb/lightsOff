@@ -49,6 +49,7 @@ const CREDENTIAL_GRACE_MS = 60_000;
 export function stageClaims(
   inv: Pick<AgentInvocation, 'stream' | 'stageId' | 'issuedFor' | 'track' | 'sliceId'>,
   contract: IssuedContract, driver: string, looseShell: boolean, grants: string[], now: number,
+  policyHash?: string,
 ): StageClaims {
   return {
     runId: inv.issuedFor.runId ?? inv.stream.replace(/[^A-Za-z0-9_-]/g, '_'),
@@ -62,6 +63,7 @@ export function stageClaims(
     track: inv.track ?? '',
     ...(inv.sliceId === undefined ? {} : { sliceId: inv.sliceId }),
     grants,
+    ...(policyHash === undefined ? {} : { policyHash }),
     nonce: randomToken(12),
     issuedAt: now,
     expiresAt: now + contract.budgets.timeoutMs + CREDENTIAL_GRACE_MS,
@@ -98,12 +100,12 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const contract = issue(inv.contract, inv.issuedFor);
   const driver = deps.drivers.forRole(role);
 
-  ledger.append({ stream: inv.stream, type: 'contract.issued', actor: 'agent:supervisor', payload: { stageId: inv.stageId, role, driver: driver.name, contract } });
+  ledger.append({ stream: inv.stream, type: 'contract.issued', actor: 'agent:supervisor', payload: { stageId: inv.stageId, role, driver: driver.name, contract, policyHash: deps.policies.hash } });
 
   const grants = inv.grants ?? [];
   const looseShell = driver.looseShell ?? false;
   // One credential per turn; only its identity is recorded, never the token.
-  const cred = deps.credentials.issue(stageClaims(inv, contract, driver.name, looseShell, grants, Date.now()));
+  const cred = deps.credentials.issue(stageClaims(inv, contract, driver.name, looseShell, grants, Date.now(), deps.policies.hash));
   const who = { principal: cred.principal, credentialId: cred.credentialId };
   ledger.append({ stream: inv.stream, type: 'identity.issued', actor: 'factory', payload: { stageId: inv.stageId, role, ...who, claims: cred.claims } });
 
