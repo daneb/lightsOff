@@ -282,8 +282,9 @@ and still gets real Cedar's checking where it matters, in CI.
 3. **Shadow mode.** Both run on every check. The old code still decides. Any disagreement is a `policy.mismatch`
    event and a failed test. It names both results. A policy error, a comparison that fails, and a deny that no policy
    explains (nothing permits it) are mismatches too, and none of them can stop a run. Merges, plan approvals and
-   changed files, with the gates that check them, are compared in `src/agents/shadow.ts`. Tool calls and network
-   connections come next.
+   changed files, with the gates that check them, are compared in `src/agents/shadow.ts`; agent tool calls in
+   `src/agents/shadow-tools.ts`; network connections and `factory-run` calls in `src/agents/shadow-network.ts`.
+   Installs while a repo is being set up are not compared yet.
 4. **Replay.** A script walks past ledgers (the self-hosting runs in [SELF-HOSTING.md](SELF-HOSTING.md) and the
    red-team drills), rebuilds each request from recorded inputs, and checks that the new engine gives the same
    decision and the same trips, severities and reasons. Real Cedar checks the same requests. Events from before
