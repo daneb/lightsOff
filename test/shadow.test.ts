@@ -191,3 +191,11 @@ test('shadowChanges: decide throws returns undefined per file and records a mism
   assert.deepEqual(shadowChanges(h.s, change(['src/a.ts', 'docs/x.md']), []), [undefined, undefined]);
   assert.equal(h.of('policy.mismatch').filter((p) => (p.errors as unknown[]).length > 0).length, 2);
 });
+test('shadowChanges: a policy error is a mismatch even when the trips agree', T, () => {
+  const h = harness(small(`@id("t.scope") @tripwire("scope-breach") @severity("high") forbid (principal, action, resource);
+@id("e.bad") forbid (principal, action, resource) when { context.nope };`));
+  shadowChanges(h.s, change(['src/a.ts']), [trip('scope-breach', 'high', 'src/a.ts')]);
+  const [m] = h.of('policy.mismatch');
+  assert.deepEqual(m.today, m.policy);
+  assert.deepEqual((m.errors as { policy: string }[]).map((e) => e.policy), ['e.bad']);
+});

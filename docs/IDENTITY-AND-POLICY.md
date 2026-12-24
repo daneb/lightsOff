@@ -269,7 +269,7 @@ and still gets real Cedar's checking where it matters, in CI.
 * **Overlays only narrow.** A repo may add policies in `factory.config.json` (user-owned, not agent-reachable), but
   only `forbid`s. The loader refuses a `permit` in an overlay.
 * **Every decision is logged.** `policy.decided`: principal, action, resource, decision, matching policy ids,
-  `policyHash`, and the hash of the context in the blob store. Allowed tool calls fold into the existing `tool.call`
+  `policyHash`, and the hash of the whole request (context and entities) in the blob store, so it can be decided again. Allowed tool calls fold into the existing `tool.call`
   telemetry event to keep volume down; everything else is its own event.
 
 ## 8. Migration: identical behaviour, proven by replay
@@ -280,7 +280,10 @@ and still gets real Cedar's checking where it matters, in CI.
 2. **Write the policy and evaluator** next to the old code, with the existing tests in `test/safety.test.ts`,
    `merge-policy.test.ts`, `sandbox.test.ts` and the split and pending-approval tests as the first oracle.
 3. **Shadow mode.** Both run on every check. The old code still decides. Any disagreement is a `policy.mismatch`
-   event and a failed test.
+   event and a failed test. It names both results. A policy error, a comparison that fails, and a deny that no policy
+   explains (nothing permits it) are mismatches too, and none of them can stop a run. Merges, plan approvals and
+   changed files, with the gates that check them, are compared in `src/agents/shadow.ts`. Tool calls and network
+   connections come next.
 4. **Replay.** A script walks past ledgers (the self-hosting runs in [SELF-HOSTING.md](SELF-HOSTING.md) and the
    red-team drills), rebuilds each request from recorded inputs, and checks that the new engine gives the same
    decision and the same trips, severities and reasons. Real Cedar checks the same requests. Events from before
