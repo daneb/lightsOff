@@ -64,7 +64,7 @@ Its attributes, the **claims**:
 | `role` | `developer` | Contract |
 | `driver` | `claude-code`, with `looseShell` | Driver registry |
 | `contractId`, `contractHash` | `ct_9f…` | `issue()` |
-| `policyHash` | `sha256:4be…` | The loaded policy set (§5) |
+| `policyHash` | `4be…` (64 hex digits) | The loaded policy set (§5) |
 | `track`, `grants` | `S`, `[]` | Plan |
 | `issuedAt`, `expiresAt` | stage start; start + `budgets.timeoutMs` + 60 s | Factory clock |
 | `credentialId` | `cr_` + first 16 hex of the tag's SHA-256 | Derived |
@@ -254,9 +254,14 @@ and still gets real Cedar's checking where it matters, in CI.
 * **Agents can never change the policy.** The files live in `src/safety/policy/`, a protected path. The policy is
   loaded from the factory's own install, never from the repo an agent works on. A change to it goes through a PR
   to lightsOff itself, which never auto-merges.
-* **Versioned and hashed.** At start the factory writes `policy.loaded`: each file's path and SHA-256, the set's hash,
-  and the evaluator's version. The text goes into the blob store. Every credential and `contract.issued` carries
-  `policyHash`. The auditor's `chain-verified` gate checks that every `policy.decided` names a hash that was loaded.
+* **Versioned and hashed.** At start the factory writes `policy.loaded`: each file's name and SHA-256, the set's hash,
+  and the evaluator's version, which is one hash over the `.ts` files in `src/safety/policy/`. (Those files import a few
+  helpers from outside that folder, such as `matchAny`; the version doesn't cover them.) The text goes into the blob
+  store. A policy file that doesn't parse stops the factory from starting. Every credential, `contract.issued` and stage
+  commit carries `policyHash`.
+* **Checked in every run.** The `chain-verified` gate requires each `contract.issued`, `identity.issued` and
+  `policy.decided` of a run to name the policy in force at that point: the last `policy.loaded` before it, not just any
+  that was loaded once. It runs before the PR step and again in the audit, so failed and halted runs are checked too.
 * **Deny by default.** No matching `permit` means deny. A `forbid` always beats a `permit`.
 * **Errors deny.** Cedar skips a policy whose condition errors, so an erroring `forbid` silently allows. Our
   evaluator treats any error in any policy as a deny for the whole request and logs `policy.error`. (Stricter than
