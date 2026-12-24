@@ -45,6 +45,15 @@ test('AC1: policy.loaded is the first event boot appends, before factory.booted'
   assert.ok(added.findIndex((e) => e.type === 'factory.booted') > 0);
 });
 
+test('AC1: policy.loaded comes before boot deals with a run that was in flight', T, (t) => {
+  const deps = createDeps(config(t), { mock: new MockDriver(0) });
+  t.after(() => deps.ledger.close());
+  deps.ledger.append({ stream: 'run:run_old', type: 'run.started', actor: 'factory', payload: { runId: 'run_old', workId: 'wk_old', title: 't' } });
+  new Factory(deps).boot();
+  const types = deps.ledger.all().map((e) => e.type);
+  assert.deepEqual(types.slice(0, 3), ['run.started', 'policy.loaded', 'run.abandoned']);
+});
+
 test('AC1: policy.loaded payload is exactly { policyHash, evaluator, files } with name and sha256 per file in load order', T, (t) => {
   const { deps, added } = booted(t);
   const loaded = added.find((e) => e.type === 'policy.loaded');
