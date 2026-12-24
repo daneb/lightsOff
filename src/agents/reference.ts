@@ -1,4 +1,5 @@
 import type { Spec } from '../contracts/schemas.ts';
+import { inlineCode } from './markdown.ts';
 
 /** Collapse each run of white space (newlines included) to one space, and trim. */
 const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -44,7 +45,7 @@ export function missingReference(request: string, spec: Spec): string[] {
 /** The note appended to the spec review message when reference lines are missing; empty when none are. */
 export function missingReferenceNote(missing: string[], total: number): string {
   if (!missing.length) return '';
-  const items = missing.slice(0, 5).map((line) => `- \`${line}\``);
+  const items = missing.slice(0, 5).map((line) => `- ${line.includes('`') ? inlineCode(line) : `\`${line}\``}`);
   if (missing.length > 5) items.push(`- and ${missing.length - 5} more`);
   return `\n\n**${missing.length} of ${total} reference lines from the request are not in this spec.** Later agents see only the spec. Missing:\n${items.join('\n')}`;
 }
