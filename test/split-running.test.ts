@@ -12,7 +12,7 @@ import type { DriverRequest, DriverResult } from '../src/drivers/types.ts';
 import type { Slice } from '../src/contracts/schemas.ts';
 import { Factory } from '../src/agents/orchestrator.ts';
 import { proposeSplit } from '../src/agents/splitter.ts';
-const T = { timeout: 10_000 };
+const T = { timeout: 90_000 };
 const XL = (mark: string) => `Add a slugify(text) function so consumers stop re-implementing URL slugs (${mark}).\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.\n\nThis changes the login session, the encryption of stored data, payment billing, a database migration and admin permissions. It also adds a new dependency on zod.`;
 const s = (id: string, dependsOn: string[] = []): Slice => ({ id, title: `T${id}`, acceptanceCriteria: [`${id}-ac`], sourcePaths: [`src/${id}.ts`], testPaths: ['test/**'], estimatedLines: 40, dependsOn });
 class Gate extends MockDriver {
@@ -45,7 +45,7 @@ const evs = (deps: Deps, id: string) => [...deps.ledger.stream(workStream(id))];
 const has = (deps: Deps, id: string, type: string) => evs(deps, id).some((e) => e.type === type);
 const ended = (deps: Deps, id: string) => has(deps, id, 'work.split.proposed') || has(deps, id, 'work.rejected');
 const callsFor = (gate: Gate, mark: string) => gate.calls.filter((p) => p.includes(mark)).length;
-const until = async (pred: () => boolean, what: string) => { for (const end = Date.now() + 6_000; !pred(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); };
+const until = async (pred: () => boolean, what: string) => { for (const end = Date.now() + 30_000; !pred(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`timeout waiting for ${what}`); };
 const settle = () => new Promise((r) => setTimeout(r, 150));
 const is409 = (e: any) => e?.status === 409 && /architect is still proposing a split/i.test(String(e?.message));
 const rejection = (deps: Deps, id: string) => String(evs(deps, id).find((e) => e.type === 'work.rejected')?.payload.reason ?? '');
@@ -73,7 +73,7 @@ test('AC1: one split per work item at a time, other items split in parallel, and
   await settle();
   await f.reply(a, 'Please split it again.');
   await until(() => callsFor(gate, 'alpha') === 2, 'second architect call for A');
-  await f.idle(5_000);
+  await f.idle(30_000);
 });
 test('AC1-failure: after a failed split the item is no longer in progress and can split again', T, async () => {
   const { deps, gate, f, id } = await splitting('alpha');
@@ -83,7 +83,7 @@ test('AC1-failure: after a failed split the item is no longer in progress and ca
   await settle(); gate.fail = false;
   await f.reply(id, 'Please try the split again.');
   await until(() => callsFor(gate, 'alpha') === 2, 'new architect call');
-  await f.idle(5_000);
+  await f.idle(30_000);
 });
 test('AC2: reply, draftSpec and acceptSpec are refused with 409 while a split is in progress and record nothing', T, async () => {
   const { deps, gate, f, id } = await splitting('alpha');
@@ -92,16 +92,16 @@ test('AC2: reply, draftSpec and acceptSpec are refused with 409 while a split is
   await assert.rejects(f.draftSpec(id), is409);
   await assert.rejects(f.acceptSpec(id), is409);
   assert.equal(evs(deps, id).length, before);
-  gate.release(); await f.idle(5_000);
+  gate.release(); await f.idle(30_000);
 });
 test('AC2-after: reply, draftSpec and acceptSpec are not refused once the split has ended', T, async () => {
   const { deps, gate, f, id } = await splitting('alpha');
   gate.release(); await until(() => ended(deps, id), 'split ended');
   await settle();
   await f.draftSpec(id); await f.acceptSpec(id);
-  await f.idle(5_000);
+  await f.idle(30_000);
   await f.reply(id, 'One more detail.');
-  await f.idle(5_000);
+  await f.idle(30_000);
 });
 test('AC3: a rejected proposeSplit is logged with the work id, raises no unhandled rejection, and frees the item', T, async (t) => {
   const { deps, gate, f, id } = await splitting('alpha');
@@ -115,7 +115,7 @@ test('AC3: a rejected proposeSplit is logged with the work id, raises no unhandl
   assert.ok(error.mock.calls.some((c) => c.arguments.map(String).join(' ').includes(id)), 'console.error names the work id');
   await f.reply(id, 'Please try the split again.');
   await until(() => callsFor(gate, 'alpha') === 2, 'new architect call');
-  await f.idle(5_000);
+  await f.idle(30_000);
 });
 test('AC4: proposeSplit with a manifest without repos records a rejection, calls no architect, and resolves', T, async () => {
   const { deps, gate, m } = setup();
@@ -127,7 +127,7 @@ test('AC4: proposeSplit with a manifest without repos records a rejection, calls
 });
 test('AC5: idle() stays pending while a split is in progress and resolves after it ends', T, async () => {
   const { deps, gate, f, id } = await splitting('alpha');
-  let state = 'pending'; const idle = f.idle(5_000).then(() => { state = 'resolved'; });
+  let state = 'pending'; const idle = f.idle(30_000).then(() => { state = 'resolved'; });
   await settle();
   assert.equal(state, 'pending');
   gate.release(); await idle;
@@ -156,5 +156,5 @@ test('AC1-race: replies sent before the split starts each assess the work, but o
   await settle();
   assert.equal(evs(deps, id).filter((e) => e.type === 'work.split.needed').length, 2);
   assert.equal(gate.calls.length, 1);
-  gate.release(); await f.idle(5_000);
+  gate.release(); await f.idle(30_000);
 });

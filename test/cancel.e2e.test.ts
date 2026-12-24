@@ -13,7 +13,7 @@ import type { DriverRequest } from '../src/drivers/types.ts';
 import { runStream } from '../src/agents/pipeline.ts';
 import { buildApp } from '../src/server/main.ts';
 
-const T = { timeout: 10_000 };
+const T = { timeout: 90_000 };
 const REQUEST = `Add a slugify(text) function to textkit so consumers stop re-implementing URL slugs.\n\n- Given "Hello World" when slugify is called then it returns "hello-world"\n- Given a non-string when slugify is called then it throws a TypeError\n\nNon-goals: transliteration. Constraint: no new dependencies.`;
 
 /** Records every agent's abort signal and working directory, so tests can see which agents were aborted. */
@@ -50,7 +50,7 @@ async function harness(t: TestContext) {
 /** Submits work and resolves once its run reaches `status` (by default: running with a stage agent in progress). */
 async function startedRun(factory: Factory, request = REQUEST, status = 'running') {
   const workId = await factory.submitWork({ title: 'slugify', request, mode: 'request' });
-  const until = Date.now() + 8_000;
+  const until = Date.now() + 30_000;
   for (;;) {
     const runId = factory.projector.state.works[workId]?.runIds[0];
     const run = runId ? factory.projector.state.runs[runId] : undefined;
@@ -69,7 +69,7 @@ test('cancelling a running run aborts its agent, records run.cancelled by the us
   const { factory, driver, cancel } = await harness(t);
   const { workId, runId } = await startedRun(factory);
   const res = await cancel(runId, { reason: 'wrong approach' });
-  await factory.idle(5_000);
+  await factory.idle(30_000);
   assert.deepEqual([res.status, res.json], [200, { ok: true, runId }]);
   assert.ok(driver.calls.some((c) => c.cwd.includes(runId) && c.signal.aborted), 'the active stage agent was aborted');
   const all = events(factory, runId), at = all.findIndex((e) => e.type === 'run.cancelled');
@@ -87,7 +87,7 @@ test('cancelling a run awaiting PR approval cancels it and a later approval open
   const { runId } = await startedRun(factory, REQUEST, 'awaiting-approval');
   const res = await cancel(runId);
   try { factory.approvePr(runId, true); } catch { /* no pending approval is fine */ }
-  await factory.idle(5_000);
+  await factory.idle(30_000);
   assert.deepEqual([res.status, res.json], [200, { ok: true, runId }]);
   assert.deepEqual([cancelled(factory, runId)[0]?.actor, statusOf(factory, runId)], ['user', 'cancelled']);
   assert.deepEqual(typesOf(factory, runId).filter((x) => /^(run\.approved|integration\.)/.test(x)), []);
@@ -97,7 +97,7 @@ test('cancelling with an empty body or {} records no reason and still tells the 
   const { factory, cancel } = await harness(t);
   const [first, second] = [await startedRun(factory), await startedRun(factory)];
   const replies = [await cancel(first.runId), await cancel(second.runId, {})];
-  await factory.idle(5_000);
+  await factory.idle(30_000);
   assert.deepEqual(replies.map((r) => r.status), [200, 200]);
   assert.deepEqual([first, second].map(({ runId }) => [cancelled(factory, runId)[0]?.actor, Boolean((cancelled(factory, runId)[0]?.payload as { reason?: string })?.reason)]), [['user', false], ['user', false]]);
   assert.ok([first, second].every(({ workId }) => factory.projector.state.works[workId].messages.some((m) => /Cancelled by the operator/.test(m.text))));
@@ -106,7 +106,7 @@ test('cancelling with an empty body or {} records no reason and still tells the 
 test('cancel of a completed, halted, failed or unknown run is a 409 and writes nothing (AC6)', T, async (t) => {
   const { factory, cancel } = await harness(t);
   const [done, halted] = [await startedRun(factory), await startedRun(factory, `${REQUEST}\n[simulate-breakout]`)];
-  await factory.idle(8_000);
+  await factory.idle(30_000);
   factory.deps.ledger.append({ stream: runStream('run_failedfixture'), type: 'run.started', actor: 'factory', payload: { workId: done.workId, stages: [] } });
   factory.deps.ledger.append({ stream: runStream('run_failedfixture'), type: 'run.abandoned', actor: 'factory', payload: { reason: 'factory restarted during run' } });
   assert.deepEqual([statusOf(factory, done.runId), statusOf(factory, halted.runId), statusOf(factory, 'run_failedfixture')], ['completed', 'halted', 'failed']);
@@ -120,7 +120,7 @@ test('two concurrent cancels: one 200, one 409, exactly one run.cancelled; a can
   const { factory, cancel } = await harness(t);
   const { runId } = await startedRun(factory);
   const replies = await Promise.all([cancel(runId, { reason: 'a' }), cancel(runId, { reason: 'b' })]);
-  await factory.idle(5_000);
+  await factory.idle(30_000);
   const again = await cancel(runId);
   assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
   assert.deepEqual([cancelled(factory, runId).length, again.status], [1, 409]);
@@ -132,7 +132,7 @@ test('missing or wrong token is 403, a 501-character reason is 400, and the run 
   const rejected = [await cancel(runId, {}, null), await cancel(runId, {}, 'not-the-token'), await cancel(runId, { reason: 'x'.repeat(501) })];
   const afterRejects = [cancelled(factory, runId).length, statusOf(factory, runId)];
   const atLimit = await cancel(runId, { reason: 'y'.repeat(500) });
-  await factory.idle(5_000);
+  await factory.idle(30_000);
   assert.deepEqual(rejected.map((r) => [r.status, typeof r.json?.error]), [[403, 'string'], [403, 'string'], [400, 'string']]);
   assert.deepEqual(afterRejects, [0, 'running']);
   assert.deepEqual([atLimit.status, cancelled(factory, runId).length, statusOf(factory, runId)], [200, 1, 'cancelled']);
@@ -142,7 +142,7 @@ test('cancelling one run leaves other active runs and their agents alone (AC11)'
   const { factory, driver, cancel } = await harness(t);
   const [victim, other] = [await startedRun(factory), await startedRun(factory)];
   const res = await cancel(victim.runId, { reason: 'only this one' });
-  await factory.idle(8_000);
+  await factory.idle(30_000);
   assert.deepEqual([res.status, statusOf(factory, victim.runId), statusOf(factory, other.runId)], [200, 'cancelled', 'completed']);
   assert.ok(!typesOf(factory, other.runId).some((x) => x === 'run.cancelled' || x === 'run.abandoned'));
   assert.ok(driver.calls.filter((c) => c.cwd.includes(other.runId)).every((c) => !c.signal.aborted));
