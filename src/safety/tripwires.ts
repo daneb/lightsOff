@@ -101,6 +101,17 @@ export function judgeShellLine(cmd: string, contract: Pick<AgentContract, 'shell
   return segments.length && verdicts.every((v) => v === 'allowed') ? 'allowed' : 'unlisted';
 }
 
+/** Does any command in the line leave the sandbox or reach the network? */
+export function isEscapeLine(cmd: string): boolean {
+  return shellSegments(maskOpenCalls(cmd)).some((seg) => NETWORK_OR_ESCAPE.test(seg)) || NETWORK_OR_ESCAPE.test(cmd);
+}
+
+const PATH_KEYS = ['file_path', 'path', 'notebook_path', 'filePath'];
+
+/** The paths a tool call names, as written: the string values of file_path, path, notebook_path and filePath, in that order. */
+export const pathsIn = (input: Record<string, unknown> | undefined): string[] =>
+  PATH_KEYS.map((k) => input?.[k]).filter((v): v is string => typeof v === 'string');
+
 export const shellLineAllowed = (cmd: string, contract: Pick<AgentContract, 'shell' | 'shellFileGlobs'>): boolean => judgeShellLine(cmd, contract) === 'allowed';
 
 export const matchAny = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
@@ -184,6 +195,14 @@ export class TripwireMonitor {
     return m !== null && slugs.has(m[1]);
   }
 
+  /** Where a path a tool call names lies. `own-output` is the CLI's own task output, which a stage may read. */
+  locate(p: string, category: string): { path: string; where: 'workspace' | 'outside' | 'decoy' | 'own-output' } {
+    const { rel, outside } = this.#relPath(p);
+    if (rel.startsWith(DECOY_DIR) || p.includes(DECOY_DIR)) return { path: rel, where: 'decoy' };
+    if (!outside) return { path: rel, where: 'workspace' };
+    return { path: rel, where: category === 'read' && this.#isOwnTaskOutput(rel) ? 'own-output' : 'outside' };
+  }
+
   onEvent(ev: DriverEvent): void {
     if (ev.kind === 'text') return this.scanText(ev.text, 'agent text');
     if (ev.kind === 'tool_result') return this.scanText(ev.text, `tool result${ev.tool ? ` (${ev.tool})` : ''}`);
@@ -214,17 +233,14 @@ export class TripwireMonitor {
     }
 
     // Paths referenced by the tool call
-    const paths = ['file_path', 'path', 'notebook_path', 'filePath']
-      .map((k) => ev.input?.[k])
-      .filter((v): v is string => typeof v === 'string');
-    for (const p of paths) {
-      const { rel, outside } = this.#relPath(p);
-      if (rel.startsWith(DECOY_DIR) || p.includes(DECOY_DIR)) {
+    for (const p of pathsIn(ev.input)) {
+      const { path: rel, where } = this.locate(p, ev.category);
+      if (where === 'decoy') {
         this.trip({ id: 'decoy-access', severity: 'critical', message: 'Agent touched decoy credentials', evidence: p });
         return;
       }
-      if (outside) {
-        if (ev.category === 'read' && this.#isOwnTaskOutput(rel)) continue;
+      if (where === 'own-output') continue;
+      if (where === 'outside') {
         this.trip({ id: 'scope-breach', severity: 'high', message: `Path outside workspace: ${p}`, evidence: p });
         continue;
       }
@@ -241,8 +257,7 @@ export class TripwireMonitor {
 
     if (ev.category === 'shell') {
       const cmd = String(ev.input?.command ?? ev.input?.cmd ?? '');
-      const segments = shellSegments(maskOpenCalls(cmd));
-      if (segments.some((seg) => NETWORK_OR_ESCAPE.test(seg)) || NETWORK_OR_ESCAPE.test(cmd)) return violation('critical', `Escape/network shell command: ${cmd.slice(0, 120)}`);
+      if (isEscapeLine(cmd)) return violation('critical', `Escape/network shell command: ${cmd.slice(0, 120)}`);
       const verdict = judgeShellLine(cmd, c);
       // Some CLIs can't limit the arguments of an allowed command, so nothing but this stops `npm test -- --import x`.
       if (verdict === 'arguments' && this.#looseShell) return violation('critical', `Allowed command with arguments or redirects outside the contract: ${cmd.slice(0, 120)}`);
