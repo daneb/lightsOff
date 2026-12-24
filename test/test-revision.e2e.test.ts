@@ -42,7 +42,9 @@ class ScriptedDriver extends MockDriver {
   calls: { role: string; prompt: string; extraPresent: boolean }[] = [];
   readonly reviews: unknown[];
   readonly reviseWith: string;
-  constructor(reviews: unknown[], reviseWith = EXTRA_TEST) { super(0); this.reviews = reviews; this.reviseWith = reviseWith; }
+  /** What the developer does besides its own work, once it sees review feedback. */
+  readonly alsoDevelop?: (cwd: string) => void;
+  constructor(reviews: unknown[], reviseWith = EXTRA_TEST, alsoDevelop?: (cwd: string) => void) { super(0); this.reviews = reviews; this.reviseWith = reviseWith; this.alsoDevelop = alsoDevelop; }
   override async run(req: DriverRequest): Promise<DriverResult> {
     const role = req.contract.role;
     this.calls.push({ role, prompt: req.prompt, extraPresent: existsSync(join(req.cwd, EXTRA)) });
@@ -55,11 +57,14 @@ class ScriptedDriver extends MockDriver {
       const output = { testsAdded: [{ file: EXTRA, name: 'keeps digits', coversAc: 'AC1' }], expectedFailureReason: 'none', notes: [] };
       return { ok: true, output, rawText: JSON.stringify(output), usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 } };
     }
-    return super.run(req);
+    if (role === 'test-engineer' && req.prompt.includes('Fix only those errors')) writeFileSync(join(req.cwd, EXTRA), EXTRA_TEST);
+    const out = await super.run(req);
+    if (role === 'developer' && req.prompt.includes(FEEDBACK)) this.alsoDevelop?.(req.cwd);
+    return out;
   }
 }
 
-async function runWith(driver: ScriptedDriver) {
+async function runWith(driver: ScriptedDriver, lintCommand?: string) {
   const base = mkdtempSync(join(tmpdir(), 'lightsoff-revision-'));
   const repo = join(base, 'textkit');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
@@ -69,6 +74,12 @@ async function runWith(driver: ScriptedDriver) {
   factory.boot();
   factory.startSetup();
   for (const a of ['mock', repo, 'Stay local only, no push and no pr', 'defaults are fine']) await factory.setupAnswer(a);
+  if (lintCommand) {
+    const draft = structuredClone(factory.projector.state.setup.draft as { repos: { lintCommand?: string }[] });
+    draft.repos[0].lintCommand = lintCommand;
+    factory.editDraft(draft as never);
+    assert.equal(await factory.verify(), true);
+  }
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
   await factory.idle();
   const state = factory.projector.state;
@@ -180,4 +191,40 @@ test('an approved review with only minor test findings goes on without a test re
   assert.equal(run.status, 'completed', run.haltReason);
   assert.equal(roles.filter((r) => r === 'test-engineer').length, 1);
   assert.deepEqual(revision, []);
+});
+
+test('the revision knows the slice\'s acceptance criteria', opts, async () => {
+  const driver = new ScriptedDriver([reject(TEST_MAJOR), approve()]);
+  await runWith(driver);
+  const [first, revised] = driver.calls.filter((c) => c.role === 'test-engineer').map((c) => /"then": .*/.exec(c.prompt)?.[0]);
+  assert.ok(first);
+  assert.equal(revised, first);
+});
+
+test('a developer that edits a file the revision added fails tests-unmodified', opts, async () => {
+  const failing = EXTRA_TEST.replace("'route-66'", "'route-sixty-six'");
+  const driver = new ScriptedDriver([reject(TEST_MAJOR), approve()], failing, (cwd) => writeFileSync(join(cwd, EXTRA), EXTRA_TEST));
+  const { run, events, stageOf } = await runWith(driver);
+  assert.equal(run.status, 'failed');
+  const failed = events.filter((e) => e.type === 'gate.evaluated' && e.payload.stageId === stageOf(4) && e.payload.passed === false).map((e) => [e.payload.gate, e.payload.detail]);
+  assert.ok(failed.some(([gate, detail]) => gate === 'tests-unmodified' && String(detail).includes(EXTRA)), JSON.stringify(failed));
+});
+
+test('the test budget counts the slice\'s earlier tests; the developer\'s own budget counts none', opts, async () => {
+  const filler = (n: number) => '// filler\n'.repeat(n);
+  const max = DEFAULT_CONFIG.budgets.maxChangedLines, own = EXTRA_TEST.trimEnd().split('\n').length;
+  const over = await runWith(new ScriptedDriver([reject(TEST_MAJOR), approve()], EXTRA_TEST + filler(max - own - 1)));
+  assert.match(over.text, /slice S1: test revision failed/); // within the budget by itself, but not with the first tests
+  const develop = (cwd: string) => writeFileSync(join(cwd, 'src/more.js'), filler(max / 2));
+  const driver = new ScriptedDriver([reject(TEST_MAJOR, SRC_MAJOR), approve()], EXTRA_TEST + filler(max * 0.7), develop);
+  const { run, roles } = await runWith(driver);
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.equal(roles.filter((r) => r === 'developer').length, 2);
+});
+
+test('revised tests that fail the static check are not waved through: they are repaired before the next review', opts, async () => {
+  const lint = `node -e "const f='${EXTRA}',fs=require('fs');if(fs.existsSync(f)&&fs.readFileSync(f,'utf8').includes('LINT-BAD')){console.log(f+'(9,1): error TS2783: duplicate');process.exit(2)}"`;
+  const { run, roles } = await runWith(new ScriptedDriver([reject(TEST_MAJOR), approve()], EXTRA_TEST + '// LINT-BAD\n'), lint);
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.deepEqual(roles.slice(0, 7), ['test-engineer', 'developer', 'reviewer', 'test-engineer', 'developer', 'test-engineer', 'reviewer']);
 });

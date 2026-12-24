@@ -532,21 +532,26 @@ async function sliceDiff(dir: string, from: string, keep: (path: string) => bool
 
 /**
  * The review found problems in the slice's tests. The test engineer fixes them and adds missing tests,
- * with the whole review as feedback. The factory runs the suite afterwards; its result only steers what follows.
+ * with the whole review as feedback. The factory runs the suite and the static check afterwards; their results only
+ * steer what follows: unless both pass, the developer runs next, whose gates deal with them as usual.
  */
-async function reviseTests(ctx: RunCtx, slice: Slice, branch: string, base: string, head: string, testGlobs: string[], findings: Review['findings'], testFindings: number, loop: number): Promise<{ head: string; green: boolean }> {
+async function reviseTests(ctx: RunCtx, slice: Slice, spec: Spec, branch: string, base: string, head: string, testGlobs: string[], findings: Review['findings'], testFindings: number, loop: number): Promise<{ head: string; green: boolean }> {
   const { deps, plan } = ctx;
   const seen = repoFor(ctx, 'test-engineer');
   emit(ctx, 'slice.test-revision', { sliceId: slice.id, loop, findings: testFindings });
   let green = false;
   const r = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: head,
-    task: `The review of slice ${slice.id} found problems in its tests. Fix the test findings in the review feedback, and add tests where they are missing. Do not weaken or remove any existing check. Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)} The shell runs only ${seen.testFileCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
-    artifacts: { slice: { id: slice.id, title: slice.title }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, testFileCommand: seen.testFileCommand, testGlobs }, 'review-feedback': findings },
+    task: `The review of slice ${slice.id} found problems in its tests. Fix the test findings in the review feedback, and add tests where they are missing. Do not weaken or remove any existing check. Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)}${seen.lintCommand ? ` Run \`${seen.lintCommand}\` too: your test files must pass it.` : ''} The shell runs only ${seen.testFileCommand || seen.lintCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    artifacts: {
+      slice: { ...slice, acceptanceCriteria: spec.acceptanceCriteria.filter((a) => slice.acceptanceCriteria.includes(a.id)) }, spec: { title: spec.title, constraints: spec.constraints },
+      'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, testFileCommand: seen.testFileCommand, lintCommand: seen.lintCommand, testGlobs }, 'review-feedback': findings,
+    },
   }, async (dir) => {
     const diff = await workingDiff(dir);
     const total = await sliceDiff(dir, base, (p) => matchAny(p, testGlobs));
-    green = (await runTests(ctx, dir)).code === 0;
+    green = (await runTests(ctx, dir)).code === 0
+      && (!ctx.repo.lintCommand || (await runRepoCommand(deps.config, ctx.repo, 'check', ctx.repo.lintCommand, { cwd: dir, timeoutMs: testRunTimeout(deps.config) })).code === 0);
     // Unlike the red stage, a revision may leave the tests as they are; the next review judges that.
     const testsOnly: GateResult = diff.files.length ? testsOnlyGate(diff, testGlobs) : { gate: 'tests-only', passed: true, detail: 'no test files changed' };
     return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []), testsOnly, secretScanGate(diff), diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles)];
@@ -603,7 +608,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   let skipDeveloper = false;
   const blocking = (f: Review['findings'][number]) => f.severity === 'blocker' || f.severity === 'major';
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
-    // Skipped once after a test revision that cleared every blocking finding with the suite green.
+    // Skipped once after a test revision that cleared every blocking finding with the suite and the static check green.
     if (!skipDeveloper) {
       const d = await stage<ChangeReport>(ctx, 'developer', slice, {
         branch, baseRef: head,
@@ -650,7 +655,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
     if (loop === deps.config.pipeline.maxReviewLoops) throw new Error(`slice ${slice.id}: review not approved after ${loop + 1} loop(s)`);
     const testFindings = feedback.filter((f) => blocking(f) && matchAny(f.file, testGlobs));
     if (testFindings.length) {
-      const rev = await reviseTests(ctx, slice, branch, base, head, testGlobs, feedback, testFindings.length, loop + 1);
+      const rev = await reviseTests(ctx, slice, spec, branch, base, head, testGlobs, feedback, testFindings.length, loop + 1);
       head = rev.head;
       testFiles = (await diffFor(ctx, base, head)).files.map((f) => f.path).filter((p) => matchAny(p, testGlobs));
       testHashes = await hashTests(head);
