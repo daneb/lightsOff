@@ -11,6 +11,7 @@ import { matchAny } from '../safety/tripwires.ts';
 import { treeFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
+import { shadowStart } from './shadow.ts';
 
 /** Deterministic Definition-of-Ready rubric. The LLM can add questions but never lower the bar. */
 const VAGUE = ['fast', 'faster', 'quick', 'robust', 'user-friendly', 'intuitive', 'etc', 'somehow', 'maybe', 'simple', 'better', 'improve', 'nice', 'modern', 'scalable', 'seamless', 'asap'];
@@ -435,12 +436,19 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
   }
   const plan = proposePlan(deps, complexity, manifest, w.grants, w.dependsOn);
   deps.ledger.append({ stream: workStream(workId), type: 'work.plan.proposed', actor: 'agent:supervisor', payload: { plan, repoId: repo!.id } });
+  const reason = plan.needsApproval ? approvalReason(deps, complexity, plan, w.dependsOn) : undefined;
+  shadowStart(
+    { policies: deps.policies, blobs: deps.blobs, record: (type, payload) => deps.ledger.append({ stream: workStream(workId), type, actor: 'factory:policy', payload }) },
+    workId,
+    { track: complexity.track, approvalFrom: deps.config.pipeline.planApprovalFrom, grants: plan.grants, dependsOn: w.dependsOn, touchesCriticalPaths: touchesCriticalPaths(complexity) },
+    reason,
+  );
   say(
     deps, workId,
     `Scope **${assessment.score}/100** ✓. Complexity **${complexity.score}/10 → track ${complexity.track}**. ${complexity.rationale}\n\n` +
       `Plan: ${plan.stages.join(' → ')}, up to ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} lines / ${plan.budgets.maxFiles} files.\n\n` +
       (plan.grants.length ? `Granted paths (may be changed even if protected): ${plan.grants.map((g) => `\`${g}\``).join(', ')}.\n\n` : '') +
-      (plan.needsApproval ? `**Your approval is required** before I dispatch (${approvalReason(deps, complexity, plan, w.dependsOn)}).` : 'Dispatching now.'),
+      (reason !== undefined ? `**Your approval is required** before I dispatch (${reason}).` : 'Dispatching now.'),
     { kind: 'plan' },
   );
   return loadWork(deps, workId)!;
