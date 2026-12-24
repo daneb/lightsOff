@@ -248,7 +248,7 @@ test('runAgent: issues exactly one credential per turn with the specified claims
   assert.deepEqual({ ...c, nonce: undefined, issuedAt: 0, expiresAt: c.expiresAt - c.issuedAt }, {
     runId: 'run_abc_1_x', stageId: 'st_dev', workId: '', role: 'developer', driver: 'claude-code', looseShell: false,
     contractId: out.contract.contractId, contractHash: out.contract.hash, track: '', sliceId: 'S1', grants: ['src/x'],
-    nonce: undefined, issuedAt: 0, expiresAt: out.contract.budgets.timeoutMs + 60_000,
+    nonce: undefined, issuedAt: 0, expiresAt: out.contract.budgets.timeoutMs + 60_000, policyHash: deps.policies.hash,
   });
   assert.ok(wrappers[0]!.includes(issued[0]!.token));
 });

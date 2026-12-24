@@ -115,23 +115,23 @@ async function oneRun() {
     const ofStage = (type: string) => events.filter((x) => x.type === type && x.payload.stageId === stageId);
     return { stageId, role, commit, trailers, issued: ofStage('identity.issued'), contracts: ofStage('contract.issued') };
   });
-  return { runId, stages, turns: driver.turns, seq: factory.deps.ledger.head.seq };
+  return { runId, stages, turns: driver.turns, seq: factory.deps.ledger.head.seq, policyHash: (factory.deps as Partial<FactoryDeps>).policies?.hash };
 }
 
 let shared: ReturnType<typeof oneRun> | undefined;
 const result = () => (shared ??= oneRun());
 
 test('AC2: a two-turn stage commit names the last turn identity, with the existing trailers first and unchanged', T, async () => {
-  const { runId, stages, turns } = await result();
+  const { runId, stages, turns, policyHash } = await result();
   const te = stages.find((s) => s.role === 'test-engineer')!;
   assert.equal(turns, 2, 'the test engineer ran a correction turn');
   assert.equal(te.issued.length, 2);
   const last = te.issued.at(-1)!.payload as { principal: string; credentialId: string };
   const contract = (te.contracts.at(-1)!.payload as { contract: { contractId: string } }).contract.contractId;
-  assert.deepEqual(te.trailers.map(([k]) => k), ['Factory-Run', 'Factory-Stage', 'Factory-Role', 'Factory-Contract', 'Factory-Ledger-Seq', 'Factory-Principal', 'Factory-Credential']);
+  assert.deepEqual(te.trailers.map(([k]) => k), ['Factory-Run', 'Factory-Stage', 'Factory-Role', 'Factory-Contract', 'Factory-Ledger-Seq', 'Factory-Principal', 'Factory-Credential', 'Factory-Policy']);
   assert.deepEqual(te.trailers.slice(0, 4), [['Factory-Run', runId], ['Factory-Stage', te.stageId], ['Factory-Role', 'test-engineer'], ['Factory-Contract', contract]]);
   assert.match(te.trailers[4]![1], /^\d+$/);
-  assert.deepEqual(te.trailers.slice(5), [['Factory-Principal', last.principal], ['Factory-Credential', last.credentialId]]);
+  assert.deepEqual(te.trailers.slice(5), [['Factory-Principal', last.principal], ['Factory-Credential', last.credentialId], ['Factory-Policy', policyHash]]);
 });
 
 test('AC2: the two-turn stage commit credential is the last turn, not the first', T, async () => {
@@ -144,11 +144,11 @@ test('AC2: the two-turn stage commit credential is the last turn, not the first'
 });
 
 test('AC2: the developer single-turn stage commit names its identity.issued principal and credentialId after the five trailers', T, async () => {
-  const { runId, stages } = await result();
+  const { runId, stages, policyHash } = await result();
   const dev = stages.find((s) => s.role === 'developer')!;
   const last = dev.issued.at(-1)!.payload as { principal: string; credentialId: string };
   const contract = (dev.contracts.at(-1)!.payload as { contract: { contractId: string } }).contract.contractId;
-  assert.deepEqual(dev.trailers.map(([k]) => k), ['Factory-Run', 'Factory-Stage', 'Factory-Role', 'Factory-Contract', 'Factory-Ledger-Seq', 'Factory-Principal', 'Factory-Credential']);
+  assert.deepEqual(dev.trailers.map(([k]) => k), ['Factory-Run', 'Factory-Stage', 'Factory-Role', 'Factory-Contract', 'Factory-Ledger-Seq', 'Factory-Principal', 'Factory-Credential', 'Factory-Policy']);
   assert.deepEqual(dev.trailers.slice(0, 4), [['Factory-Run', runId], ['Factory-Stage', dev.stageId], ['Factory-Role', 'developer'], ['Factory-Contract', contract]]);
-  assert.deepEqual(dev.trailers.slice(5), [['Factory-Principal', last.principal], ['Factory-Credential', last.credentialId]]);
+  assert.deepEqual(dev.trailers.slice(5), [['Factory-Principal', last.principal], ['Factory-Credential', last.credentialId], ['Factory-Policy', policyHash]]);
 });
