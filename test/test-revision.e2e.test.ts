@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
@@ -37,7 +37,7 @@ const TEST_MINOR: Finding = { severity: 'minor', file: 'test/slugify.test.js', l
 const reject = (...findings: Finding[]) => ({ verdict: 'request-changes', summary: 'changes needed', findings });
 const approve = (...findings: Finding[]) => ({ verdict: 'approve', summary: 'fine', findings });
 
-/** Scripted reviews; a test engineer that writes an extra test file once it sees review feedback. */
+/** Scripted reviews; a test engineer that writes an extra test file and edits the first one once it sees review feedback. */
 class ScriptedDriver extends MockDriver {
   calls: { role: string; prompt: string; extraPresent: boolean }[] = [];
   readonly reviews: unknown[];
@@ -54,6 +54,7 @@ class ScriptedDriver extends MockDriver {
     }
     if (role === 'test-engineer' && req.prompt.includes(FEEDBACK)) {
       writeFileSync(join(req.cwd, EXTRA), this.reviseWith);
+      appendFileSync(join(req.cwd, 'test/slugify.test.js'), '// revised\n');
       const output = { testsAdded: [{ file: EXTRA, name: 'keeps digits', coversAc: 'AC1' }], expectedFailureReason: 'none', notes: [] };
       return { ok: true, output, rawText: JSON.stringify(output), usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 } };
     }
@@ -165,6 +166,14 @@ test('other blockers remaining send the developer next, with all findings and th
   const dev = driver.calls.filter((c) => c.role === 'developer')[1];
   assert.ok(dev.prompt.includes('TESTMAJOR') && dev.prompt.includes('SRCMAJOR'));
   assert.ok(dev.extraPresent, 'the revised test file is in the developer workspace');
+  assert.ok(dev.prompt.includes(EXTRA), 'the developer is told about the added test file');
+});
+
+test('skipping the developer lasts for one review: a later finding in the source still goes to the developer', opts, async () => {
+  const driver = new ScriptedDriver([reject(TEST_MAJOR), reject(SRC_MAJOR), approve()]);
+  const { run, roles } = await runWith(driver);
+  assert.equal(run.status, 'completed', run.haltReason);
+  assert.deepEqual(roles.slice(0, 8), ['test-engineer', 'developer', 'reviewer', 'test-engineer', 'reviewer', 'developer', 'reviewer', 'security']);
 });
 
 test('reviews that keep failing stop after maxReviewLoops + 1 reviews, with no revision after the last', opts, async () => {
