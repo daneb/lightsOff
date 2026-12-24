@@ -19,6 +19,7 @@ import { sandboxState } from '../sandbox/sandbox.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { policyEvents, runAudit } from './auditor.ts';
 import { shadowChanges, shadowGates, shadowMerge, type ChangeFacts, type Shadow } from './shadow.ts';
+import { shadowConnections } from './shadow-network.ts';
 import { commentOnIssueOnce } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
@@ -158,7 +159,9 @@ async function stage<T>(
   let keepWorktree = false;
   try {
     if (ctx.repo.installCommand) {
-      const inst = await runRepoCommand(deps.config, ctx.repo, 'install', ctx.repo.installCommand, { cwd: dir, timeoutMs: 600_000 });
+      const inst = await runRepoCommand(deps.config, ctx.repo, 'install', ctx.repo.installCommand, {
+        cwd: dir, timeoutMs: 600_000, onConnect: shadowConnections(shadowOf(ctx), { install: { stageId } }),
+      });
       if (inst.code !== 0) throw new Error(`install failed: ${(inst.stderr || inst.stdout).slice(-300)}`);
     }
     const contract = contractFor(role, { config: deps.config, repo: repoFor(ctx, role), slice });

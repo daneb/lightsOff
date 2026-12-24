@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId, randomToken } from '../core/canonical.ts';
+import { criticalPathsFor } from '../core/config.ts';
 import { newSpanId, type SpanContext } from '../core/telemetry.ts';
 import { issue, summarize, type AgentContract, type IssuedContract } from '../contracts/contract.ts';
 import { systemPromptFor } from '../contracts/playbooks.ts';
@@ -17,8 +18,8 @@ import { plantDecoy } from '../sandbox/workspace.ts';
 import { buildContext, type Artifacts } from './context.ts';
 import type { FactoryDeps } from './deps.ts';
 import type { Shadow } from './shadow.ts';
+import { shadowCommands, shadowConnections } from './shadow-network.ts';
 import { toolShadow } from './shadow-tools.ts';
-import { criticalPathsFor } from '../core/config.ts';
 
 export interface AgentInvocation {
   contract: AgentContract;
@@ -147,12 +148,15 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
 
   const identityAttrs = { 'agent.principal': who.principal, 'agent.credential_id': who.credentialId };
   let lastTextAt = 0;
+
+  // Shadow mode: the policies judge tool calls, connections and `factory-run` calls; a cancelled run records nothing more.
   const shadow: Shadow = {
     policies: deps.policies, blobs,
     record: (type, payload) => { if (!inv.signal?.aborted) ledger.append({ stream: inv.stream, type, actor: 'factory:policy', payload }); },
   };
+  const agent = { runId: cred.claims.runId, stageId: inv.stageId, role, driver: driver.name, looseShell };
   const judgeTool = toolShadow(shadow, {
-    runId: inv.issuedFor.runId ?? inv.stream, stageId: inv.stageId, role, driver: driver.name, looseShell, track: inv.track ?? '', contract,
+    ...agent, track: inv.track ?? '', contract,
     sets: { write: contract.fs.write, protected: protectedPaths, granted: grants, tests: inv.testGlobs ?? [], critical: inv.repo ? criticalPathsFor(config, inv.repo.id) : [] },
   }, monitor);
 
@@ -184,6 +188,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const sandbox = await openAgentSandbox(config, driver, {
     contract, cwd, env: scrubbedEnv(driver.name, canary), repo: inv.repo, commandTimeoutMs: testRunTimeout(config),
     credentials: deps.credentials, credential,
+    onConnect: shadowConnections(shadow, { agent }), onCommand: shadowCommands(shadow, agent, contract),
     onDenied: (target) => {
       if (denied.size >= 50 || denied.has(target)) return;
       denied.add(target);

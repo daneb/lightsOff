@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createDeps } from '../src/agents/deps.ts';
 import { Factory } from '../src/agents/orchestrator.ts';
 import { runStream } from '../src/agents/pipeline.ts';
+import { runAgent } from '../src/agents/runtime.ts';
+import { contractFor } from '../src/contracts/roles.ts';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
 import type { DriverRequest } from '../src/drivers/types.ts';
@@ -66,3 +68,18 @@ test('a cancelled run records no judged tool call after run.cancelled', T, async
   assert.ok(cancelled && types.includes('run.cancelled'));
   assert.deepEqual(types.slice(types.indexOf('run.cancelled')).filter((t) => t.startsWith('policy.')), []);
 });
+
+for (const stream of ['run:run_1', 'work:wk_1']) {
+  test(`on ${stream}, the policies judge a tool call by the principal its credential names`, T, async (t) => {
+    const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home: join(mkdtempSync(join(tmpdir(), 'lightsoff-shadow-')), '.factory') });
+    config.drivers.default = 'mock';
+    const deps = createDeps(config, { mock: new EditingDriver(['notes/a.md']) });
+    t.after(() => deps.ledger.close());
+    await runAgent(deps, { contract: contractFor('developer', { config }), stream, stageId: 'st1', trace: { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16) }, task: 't', artifacts: {} as never, issuedFor: {} });
+    const events = [...deps.ledger.stream(stream)];
+    const call = events.find((e) => e.type === 'agent.telemetry' && e.payload.name === 'tool.call')!.payload.attributes as Record<string, unknown>;
+    const [hash] = events.find((e) => e.type === 'policy.decided' && e.payload.check === 'tool')!.payload.requestHashes as string[];
+    const { principal } = JSON.parse(String(deps.blobs.get(hash))) as { principal: { type: string; id: string } };
+    assert.equal(`${principal.type}::"${principal.id}"`, call['agent.principal']);
+  });
+}

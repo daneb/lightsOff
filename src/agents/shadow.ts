@@ -29,7 +29,7 @@ export interface ChangeFacts {
   armed: TripwireId[];
 }
 
-interface Comparison<P> {
+export interface Comparison<P> {
   today: P;
   policy: (d: PolicyDecision, request: PolicyRequest) => P;
   agree: (today: P, policy: P) => boolean;
@@ -40,7 +40,7 @@ const messageOf = (err: unknown) => String(err instanceof Error ? err.message : 
 const sameList = <T>(a: T[], b: T[]) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Decides one request, records it, and records a mismatch on disagreement, errors or failure. Never throws. */
-function judge<P>(s: Shadow, head: Record<string, unknown>, build: () => PolicyRequest, c: Comparison<P>): PolicyDecision | undefined {
+export function judge<P>(s: Shadow, head: Record<string, unknown>, build: () => PolicyRequest, c: Comparison<P>): PolicyDecision | undefined {
   let base: Record<string, unknown> = { ...head, policyHash: s.policies?.hash };
   try {
     const request = build();
