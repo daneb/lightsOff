@@ -172,7 +172,7 @@ async function stage<T>(
       contract, stream: ctx.stream, stageId, trace: ctx.trace, task: opts.task, cwd: dir, repo: ctx.repo,
       artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints }, issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
       protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
-      track: ctx.plan.track, sliceId: slice?.id,
+      track: ctx.plan.track, sliceId: slice?.id, testGlobs: changeFacts?.sets.tests,
     });
     await checkSource(ctx, stageId, role);
 
@@ -218,7 +218,7 @@ async function stage<T>(
         artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints, ...(trim ? { trim: true } : {}) },
         issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
         protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
-        track: ctx.plan.track, sliceId: slice?.id,
+        track: ctx.plan.track, sliceId: slice?.id, testGlobs: changeFacts?.sets.tests,
       });
       out.usage = sumUsage(first.usage, out.usage);
       out.durationMs += first.durationMs;

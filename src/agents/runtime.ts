@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { newId, randomToken } from '../core/canonical.ts';
+import { criticalPathsFor } from '../core/config.ts';
 import { newSpanId, type SpanContext } from '../core/telemetry.ts';
 import { issue, summarize, type AgentContract, type IssuedContract } from '../contracts/contract.ts';
 import { systemPromptFor } from '../contracts/playbooks.ts';
@@ -18,6 +19,7 @@ import { buildContext, type Artifacts } from './context.ts';
 import type { FactoryDeps } from './deps.ts';
 import type { Shadow } from './shadow.ts';
 import { shadowCommands, shadowConnections } from './shadow-network.ts';
+import { toolShadow } from './shadow-tools.ts';
 
 export interface AgentInvocation {
   contract: AgentContract;
@@ -42,6 +44,8 @@ export interface AgentInvocation {
   track?: string;
   /** The slice this stage works on, if any, bound into the stage credential. */
   sliceId?: string;
+  /** The stage's test globs, used as the `tests` path set when the policies judge tool calls in shadow mode. */
+  testGlobs?: string[];
 }
 
 /** How long a stage credential outlives the contract's timeout. */
@@ -144,13 +148,28 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
 
   const identityAttrs = { 'agent.principal': who.principal, 'agent.credential_id': who.credentialId };
   let lastTextAt = 0;
+
+  // Shadow mode: the policies judge tool calls, connections and `factory-run` calls; a cancelled run records nothing more.
+  const shadow: Shadow = {
+    policies: deps.policies, blobs,
+    record: (type, payload) => { if (!inv.signal?.aborted) ledger.append({ stream: inv.stream, type, actor: 'factory:policy', payload }); },
+  };
+  const agent = { runId: cred.claims.runId, stageId: inv.stageId, role, driver: driver.name, looseShell };
+  const judgeTool = toolShadow(shadow, {
+    ...agent, track: inv.track ?? '', contract,
+    sets: { write: contract.fs.write, protected: protectedPaths, granted: grants, tests: inv.testGlobs ?? [], critical: inv.repo ? criticalPathsFor(config, inv.repo.id) : [] },
+  }, monitor);
+
   const onEvent = (ev: DriverEvent) => {
+    const before = monitor.trips.length;
     monitor.onEvent(ev);
+    const verdict = judgeTool(ev, monitor.trips.slice(before), before);
+    const policyAttrs = verdict ? { 'policy.decision': verdict.decision, 'policy.ids': verdict.policies } : {};
     const base = { 'agent.role': role, 'agent.driver': driver.name, 'stage.id': inv.stageId, ...identityAttrs };
     if (ev.kind === 'tool_use') {
       // Kept for good, so secrets come out first; the count tells a replay that this input isn't the one the monitor saw.
       const { text: input, redacted } = redactSecrets(JSON.stringify(ev.input) ?? 'null');
-      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': input.slice(0, 400), ...inputHash(input), ...(redacted ? { 'tool.input_redacted': redacted } : {}) });
+      telemetry.event(inv.stream, span, 'tool.call', { ...base, 'tool.name': ev.tool, 'tool.category': ev.category, 'tool.input': input.slice(0, 400), ...inputHash(input), ...(redacted ? { 'tool.input_redacted': redacted } : {}), ...policyAttrs });
     } else if (ev.kind === 'usage') {
       telemetry.event(inv.stream, span, 'llm.usage', { ...base, 'llm.input_tokens': ev.inputTokens, 'llm.output_tokens': ev.outputTokens, 'llm.cost_usd': ev.costUsd ?? 0, 'llm.model': ev.model ?? '' });
     } else if (ev.kind === 'text' && Date.now() - lastTextAt > 750) {
@@ -166,12 +185,6 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const denied = new Set<string>();
   // The sandbox gets the credential only when the agent may run the repo's commands through `factory-run`.
   const credential = inv.repo && contract.shell.length ? cred : undefined;
-  // Shadow mode: the policies judge connections and `factory-run` calls; a cancelled run records nothing more.
-  const shadow: Shadow = {
-    policies: deps.policies, blobs,
-    record: (type, payload) => { if (!inv.signal?.aborted) ledger.append({ stream: inv.stream, type, actor: 'factory:policy', payload }); },
-  };
-  const agent = { runId: cred.claims.runId, stageId: inv.stageId, role, driver: driver.name, looseShell };
   const sandbox = await openAgentSandbox(config, driver, {
     contract, cwd, env: scrubbedEnv(driver.name, canary), repo: inv.repo, commandTimeoutMs: testRunTimeout(config),
     credentials: deps.credentials, credential,
