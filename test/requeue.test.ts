@@ -115,3 +115,17 @@ test('approving a plan of work that is already queued does not queue it twice', 
   await factory.idle();
   assert.equal(work(second).runIds.length, 1);
 });
+
+test('an older assessment that ends last does not start work whose newer plan needs approval', T, async () => {
+  const { factory, driver, second, work } = await setup();
+  const older = gate();
+  driver.supervisor = older;
+  const firstReply = factory.reply(second, SIMPLE);
+  await waitFor(() => older.entered, 'the first reply assessment to block');
+  await factory.reply(second, NEEDS_APPROVAL);
+  older.open();
+  await firstReply;
+  driver.specWriter.open();
+  await factory.idle();
+  assert.equal(work(second).runIds.length, 0);
+});

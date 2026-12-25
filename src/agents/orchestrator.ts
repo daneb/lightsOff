@@ -424,8 +424,8 @@ export class Factory {
     this.#runs.set(handle.runId, handle);
     void handle.done.finally(() => this.#autoAssess(handle.runId)).then((outcome) => {
       this.#runs.delete(handle.runId);
-      this.#active--;
       this.#launched.delete(workId);
+      this.#active--;
       if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
       this.#pump();
     });
