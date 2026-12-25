@@ -10,6 +10,8 @@ const BILLING = /can['’]t use your Claude subscription/i;
 export const FALLBACK_HOLD_MS = 30 * 60_000;
 /** Start again a little after the stated reset, so the provider's clock has turned over too. */
 export const RESET_SLACK_MS = 2 * 60_000;
+/** The longest delay setTimeout honours (2^31 - 1 ms); longer delays fire after 1 ms. */
+export const MAX_TIMER_MS = 2_147_483_647;
 
 export interface UsageLimit {
   resetAt: string;

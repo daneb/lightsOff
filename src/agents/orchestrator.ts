@@ -6,6 +6,7 @@ import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
 import { recordPolicies } from './policy-record.ts';
 import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
+import { MAX_TIMER_MS } from './quota.ts';
 import { proposeSplit } from './splitter.ts';
 import * as supervisor from './supervisor.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
@@ -363,7 +364,7 @@ export class Factory {
       this.#heldUntil = 0;
       this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
       this.#pump();
-    }, Math.max(0, until - Date.now()));
+    }, Math.min(MAX_TIMER_MS, Math.max(0, until - Date.now())));
     this.#holdTimer.unref?.();
   }
 
