@@ -1,6 +1,7 @@
 import { elapsed, post, runDuration, timeOf, useNow, type LedgerEvent } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { Badge, Empty, formatUsd, Meter, Panel, ROLE_META, Stat, statusTone } from '../components/ui';
+import { holdBanner } from '../hold';
 
 const FEED_TONE: Record<string, string> = { 'tripwire.tripped': 'red', 'gate.evaluated': 'sky', 'stage.started': 'cyan', 'stage.completed': 'green', 'stage.failed': 'red', 'contract.issued': 'violet', 'run.halted': 'red', 'audit.report': 'violet', 'agent.telemetry': 'muted' };
 
@@ -27,6 +28,7 @@ export function Command({ state, feed, go }: { state: any; feed: LedgerEvent[]; 
   const k = state.kpis;
   const gateRate = k.gatesPassed + k.gatesFailed ? Math.round((k.gatesPassed / (k.gatesPassed + k.gatesFailed)) * 100) : 100;
   const budget = state.setup.manifest?.constraints?.maxChangedLines ?? state.config?.budgets?.maxChangedLines ?? 200;
+  const hold = state.quotaHold ? holdBanner(state.quotaHoldKind, new Date(state.quotaHold).toLocaleTimeString()) : null;
 
   return (
     <div className="grid-command">
@@ -45,9 +47,10 @@ export function Command({ state, feed, go }: { state: any; feed: LedgerEvent[]; 
         </div>
       )}
 
-      {state.quotaHold && (
+      {hold && (
         <div className="banner amber" role="status">
-          <strong>Paused: driver usage limit.</strong> Queued work starts again at {new Date(state.quotaHold).toLocaleTimeString()}.{' '}
+          <strong>{hold.title}</strong> {hold.text}{' '}
+          {hold.link && <><a href={hold.link.href} target="_blank" rel="noreferrer">{hold.link.label}</a>{' '}</>}
           <button className="btn" onClick={() => post('/api/quota/release').catch(() => {})}>Resume queue</button>
         </div>
       )}
