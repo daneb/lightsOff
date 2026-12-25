@@ -16,7 +16,7 @@
     "build:web": "vite build --config web/vite.config.ts",
     "build:site": "rm -rf _site && cp -R site _site && cp -R docs/images _site/images",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
-    "test": "node --test --test-concurrency=1 'test/**/*.test.ts'",
+    "test": "node --test --test-concurrency=4 'test/**/*.test.ts'",
     "demo:repo": "bash scripts/make-demo-repo.sh",
     "check:licenses": "node scripts/check-licenses.ts",
     "setup": "pnpm install && pnpm build:web && pnpm demo:repo"
