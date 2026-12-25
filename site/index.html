@@ -92,7 +92,7 @@
       <p>A last agent grades the whole run from its record, without access to the code. Failed and halted runs are graded too.</p>
       <dl><dt>May change</dt><dd>Nothing</dd><dt>You get</dt><dd>A score, what it cost and what to improve</dd></dl></article>
   </div>
-  <p class="small">This is the route for a small change. Larger ones add an architect and wait for you to approve the plan. Very large ones are turned away with a request to split them.</p>
+  <p class="small">This is the route for a small change. Larger ones add an architect and wait for you to approve the plan. Very large ones come back as a proposed split.</p>
 </section>
 
 <section class="port" id="port" aria-labelledby="port-title">
@@ -172,20 +172,21 @@
 </section>
 
 <section class="status" id="status" aria-labelledby="status-title">
-  <h2 id="status-title">58% of its real runs finish</h2>
-  <p class="lead">lightsOff is an early alpha that builds parts of itself. By 22 December 2026 it had made 106 real runs with Claude Code. We leave out 18 that say nothing about its work: 13 hit an AI usage limit, 1 couldn’t use our AI subscription, and 4 were cancelled repeats of work already finished. This is how the other 88 ended.</p>
-  <div class="bar" role="img" aria-label="Of 88 runs, 51 completed, 2 were turned down by us, 11 went over the line limit, 21 failed for other reasons and 3 were cut off by a restart"><i class="done"></i><i class="declined"></i><i class="size"></i><i class="other"></i><i class="restart"></i></div>
+  <h2 id="status-title">59% of its real runs finish</h2>
+  <p class="lead">lightsOff is an early alpha that builds parts of itself. By 25 December 2026, 150 real runs with Claude Code had ended. We leave out 18 that say nothing about its work: 13 hit an AI usage limit, 1 couldn’t use our AI subscription, and 4 were cancelled repeats of work already finished. This is how the other 132 ended.</p>
+  <div class="bar" role="img" aria-label="Of 132 runs, 78 completed, 2 were turned down by us, 8 were stopped by us partway, 11 went over the line limit, 30 failed for other reasons and 3 were cut off by a restart"><i class="done"></i><i class="declined"></i><i class="stopped"></i><i class="size"></i><i class="other"></i><i class="restart"></i></div>
   <ul class="key">
-    <li class="done"><b>51</b> completed</li>
+    <li class="done"><b>78</b> completed</li>
     <li class="declined"><b>2</b> turned down by us</li>
+    <li class="stopped"><b>8</b> stopped by us partway</li>
     <li class="size"><b>11</b> over the line limit</li>
-    <li class="other"><b>21</b> failed for other reasons</li>
+    <li class="other"><b>30</b> failed for other reasons</li>
     <li class="restart"><b>3</b> cut off by a restart</li>
   </ul>
   <div class="recount">
-    <p><b>What changed.</b> This page used to count usage limits as failures, and showed 26 of 57 runs completed. Counted the new way, 53% finished before 20 December and 64% have since. The newer group is only 39 runs.</p>
-    <p><b>By piece of work.</b> Some runs were a second try at the same request. Judged by its last run, 51 of 83 requests finished, or 61%. If we reworded a failed request and sent it as a new one, the first still counts as a failure.</p>
-    <p><b>What it doesn’t tell you.</b> A completed run passed every check in the factory. That doesn’t prove the code is right: the two wrong versions in the port are among the 51.</p>
+    <p><b>What changed.</b> This page used to count usage limits as failures, and showed 26 of 57 runs completed. Counted the new way, 53% finished before 20 December and 63% have since. The newer group is 83 runs.</p>
+    <p><b>By piece of work.</b> Some runs were a second try at the same request. Judged by its last run, 77 of 124 requests finished, or 62%. If we reworded a failed request and sent it as a new one, the first still counts as a failure.</p>
+    <p><b>What it doesn’t tell you.</b> A completed run passed every check in the factory. That doesn’t prove the code is right: the two wrong versions in the port are among the 78.</p>
   </div>
   <div class="two">
     <div><h3>Good for today</h3><ul><li>Small fixes and features</li><li>Repos with a fast, reliable test command</li><li>npm, pnpm, Yarn, Bun and Rust projects, and Python packages written in Rust</li><li>Work you’ll review before merging</li></ul></div>
