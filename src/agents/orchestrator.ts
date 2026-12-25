@@ -15,6 +15,10 @@ const RESTART_REASON = 'factory restarted during run';
 const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
+type HoldKind = 'billing' | 'limit';
+/** A usage limit marked `kind: 'billing'` is a billing stop; any other is a plain usage limit. */
+const holdKind = (usageLimit: { kind?: string } | null | undefined): HoldKind => (usageLimit?.kind === 'billing' ? 'billing' : 'limit');
+
 type SplitItem = { key: string; title: string; request: string; dependsOn: string[] };
 
 /** Items ordered so each comes after its dependencies; undefined when a key is unknown or the graph has a cycle. */
@@ -56,6 +60,8 @@ export class Factory {
   readonly maxParallelRuns: number;
   /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
   #heldUntil = 0;
+  /** Whether the hold in force is a billing stop or a usage limit; only meaningful while #heldUntil is in force. */
+  #heldKind: HoldKind = 'limit';
   /** workId → the run a usage limit interrupted, to resume from when the work is dispatched again. */
   readonly #resumeFor = new Map<string, string>();
   #holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -114,17 +120,18 @@ export class Factory {
   }
 
   /** The usage-limit failure of a run that hasn't been resumed yet, with its ledger seq. */
-  #usageLimitFailure(runId: string): { seq: number; resetAt: string } | undefined {
+  #usageLimitFailure(runId: string): { seq: number; resetAt: string; kind: HoldKind } | undefined {
     const events = this.deps.ledger.stream(runStream(runId));
     if (events.some((e) => e.type === 'run.superseded')) return undefined;
     const failed = events.findLast((e) => e.type === 'run.failed');
-    const resetAt = (failed?.payload as { usageLimit?: { resetAt?: string } | null } | undefined)?.usageLimit?.resetAt;
-    return failed && resetAt ? { seq: failed.seq, resetAt } : undefined;
+    const usageLimit = (failed?.payload as { usageLimit?: { resetAt?: string; kind?: string } | null } | undefined)?.usageLimit;
+    const resetAt = usageLimit?.resetAt;
+    return failed && resetAt ? { seq: failed.seq, resetAt, kind: holdKind(usageLimit) } : undefined;
   }
 
   /** Requeue work held for a usage limit before the stop, in interruption order, under one hold until the latest reset. */
   #recoverHeld() {
-    const recovered: { workId: string; runId: string; seq: number; resetAt: string }[] = [];
+    const recovered: { workId: string; runId: string; seq: number; resetAt: string; kind: HoldKind }[] = [];
     for (const w of Object.values(this.projector.state.works)) {
       if (w.status !== 'waiting-quota') continue;
       const runId = w.runIds.at(-1);
@@ -139,7 +146,7 @@ export class Factory {
       this.#resumeFor.set(r.workId, r.runId);
     }
     const latest = recovered.reduce((a, b) => (Date.parse(b.resetAt) > Date.parse(a.resetAt) ? b : a));
-    if (Date.parse(latest.resetAt) > Date.now()) this.#holdUntil(latest.workId, latest.runId, latest.resetAt);
+    if (Date.parse(latest.resetAt) > Date.now()) this.#holdUntil(latest.workId, latest.runId, latest.resetAt, latest.kind);
     this.#pump();
   }
 
@@ -362,19 +369,25 @@ export class Factory {
     return this.#heldUntil > Date.now() ? new Date(this.#heldUntil).toISOString() : null;
   }
 
-  #hold(workId: string, runId: string, resetAt: string) {
+  /** The kind of the hold in force ('billing' or 'limit'); null whenever quotaHold is. */
+  get quotaHoldKind(): HoldKind | null {
+    return this.quotaHold ? this.#heldKind : null;
+  }
+
+  #hold(workId: string, runId: string, resetAt: string, kind: HoldKind) {
     // The interrupted work goes back to the front of the queue, once, and resumes from the interrupted run.
     if (!this.#queue.includes(workId)) this.#queue.unshift(workId);
     this.#resumeFor.set(workId, runId);
-    this.#holdUntil(workId, runId, resetAt);
+    this.#holdUntil(workId, runId, resetAt, kind);
   }
 
   /** Pause dispatch until resetAt, unless a hold at least as long is already in force. */
-  #holdUntil(workId: string, runId: string, resetAt: string) {
+  #holdUntil(workId: string, runId: string, resetAt: string, kind: HoldKind) {
     const until = Date.parse(resetAt);
     if (until <= this.#heldUntil) return;
     this.#heldUntil = until;
-    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue] } });
+    this.#heldKind = kind;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue], ...(kind === 'billing' ? { kind: 'billing' } : {}) } });
     clearTimeout(this.#holdTimer);
     this.#armHoldTimer(until);
   }
@@ -426,7 +439,7 @@ export class Factory {
       this.#runs.delete(handle.runId);
       this.#launched.delete(workId);
       this.#active--;
-      if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
+      if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt, holdKind(outcome.usageLimit));
       this.#pump();
     });
     return handle;
