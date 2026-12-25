@@ -144,3 +144,20 @@ test('AC6: an older assessment that ends after a removed and a newer one began d
   await factory.idle(15_000);
   assert.equal(work(id).runIds.length, runs);
 });
+
+test('an older assessment that ends first leaves approval refused while the newest is under way', T, async () => {
+  const { factory, driver, id } = await awaitingApproval();
+  const older = gate(), newest = gate();
+  driver.gates.push(older, newest);
+  const olderReply = factory.reply(id, NEEDS_APPROVAL);
+  await waitFor(() => older.entered, 'the older assessment to block');
+  const newestReply = factory.reply(id, NEEDS_APPROVAL);
+  await waitFor(() => newest.entered, 'the newest assessment to block');
+  older.open();
+  await olderReply;
+  assert.throws(() => factory.approvePlan(id), (e: Status) => e.status === 409);
+  newest.open();
+  await newestReply;
+  assert.doesNotThrow(() => factory.approvePlan(id));
+  await factory.idle(15_000);
+});
