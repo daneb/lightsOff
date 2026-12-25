@@ -15,6 +15,8 @@ import { createWorktree, defaultBranch, detectProfile, ensureMirror, isRemote, r
 import type { FactoryDeps } from './deps.ts';
 import { checkRepoLocation, repoKey } from './repo-location.ts';
 import { runAgent } from './runtime.ts';
+import type { Shadow } from './shadow.ts';
+import { shadowConnections } from './shadow-network.ts';
 
 /**
  * The Analyst runs factory setup: a short structured interview, then probes that verify
@@ -249,6 +251,14 @@ function recordProbe(deps: FactoryDeps, p: Probe): Probe {
   return p;
 }
 
+/** Shadow mode for setup: policy decisions go to the setup's stream; a failure to record never fails the setup. */
+function setupShadow(deps: FactoryDeps): Shadow {
+  return {
+    policies: deps.policies, blobs: deps.blobs,
+    record: (type, payload) => { try { deps.ledger.append({ stream: STREAM, type, actor: 'factory:policy', payload }); } catch { /* shadow mode must not fail setup */ } },
+  };
+}
+
 const LOCAL_NETWORK_NOTE = process.platform === 'darwin'
   ? '`localNetwork` is on: the tests of this repo can reach every server on this machine, not only the ones they start'
   : '`localNetwork` is on, and changes nothing on Linux: each run has its own private loopback';
@@ -330,7 +340,8 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
       if (enriched.testCommand) {
         let installed = true;
         if (enriched.installCommand) {
-          const inst = await runRepoCommand(deps.config, enriched, 'install', enriched.installCommand, { cwd: dir, timeoutMs: 600_000 });
+          const onConnect = shadowConnections(setupShadow(deps), { install: { repoId: repo.id } });
+          const inst = await runRepoCommand(deps.config, enriched, 'install', enriched.installCommand, { cwd: dir, timeoutMs: 600_000, onConnect });
           installed = inst.code === 0;
           probes.push(recordProbe(deps, { id: 'repo-install', target: repo.id, ok: inst.code === 0, required: true, detail: inst.code === 0 ? `\`${enriched.installCommand}\` ok` : `\`${enriched.installCommand}\` failed (exit ${inst.code}). Set \`installCommand\` in the manifest if this isn't how the repo installs.`, ...(inst.code === 0 ? {} : { output: outputTail(inst.stderr + '\n' + inst.stdout) }) }));
         }

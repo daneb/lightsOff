@@ -284,7 +284,7 @@ and still gets real Cedar's checking where it matters, in CI.
    explains (nothing permits it) are mismatches too, and none of them can stop a run. Merges, plan approvals and
    changed files, with the gates that check them, are compared in `src/agents/shadow.ts`; agent tool calls in
    `src/agents/shadow-tools.ts`; network connections and `factory-run` calls in `src/agents/shadow-network.ts`.
-   Installs while a repo is being set up are not compared yet.
+   Installs are compared both in a run and while a repo is being set up; those are in the setup's own stream.
 4. **Replay.** A script walks past ledgers (the self-hosting runs in [SELF-HOSTING.md](SELF-HOSTING.md) and the
    red-team drills), rebuilds each request from recorded inputs, and checks that the new engine gives the same
    decision and the same trips, severities and reasons. Real Cedar checks the same requests. Events from before

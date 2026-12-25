@@ -10,7 +10,8 @@ import { judge, type Comparison, type Shadow } from './shadow.ts';
  */
 
 type AgentFacts = Parameters<typeof agentPrincipal>[0];
-export type Caller = { agent: AgentFacts } | { install: { stageId: string } };
+/** An install names the stage it runs for, or the repo whose setup verification runs it. */
+export type Caller = { agent: AgentFacts } | { install: { stageId: string } | { repoId: string } };
 
 /** Different targets recorded per observer, at most. */
 const MAX_TARGETS = 50;
@@ -28,7 +29,7 @@ export function shadowConnections(s: Shadow, caller: Caller): OnConnect {
   const seen = new Set<string>();
   const head = 'agent' in caller
     ? { check: 'connect', stageId: caller.agent.stageId, role: caller.agent.role }
-    : { check: 'connect', stageId: caller.install.stageId };
+    : { check: 'connect', ...caller.install };
   return ({ host, port, allowed }, hosts) => {
     const key = `${host.toLowerCase()}:${port}:${allowed}`;
     if (host.length > MAX_HOST || seen.has(key) || seen.size >= MAX_TARGETS) return;
