@@ -38,7 +38,7 @@ export interface RunView {
   track: string;
   status: 'running' | 'awaiting-approval' | 'completed' | 'halted' | 'failed' | 'cancelled' | 'interrupted';
   /** Folded from a truthy `run.failed.usageLimit`: the run was stopped by a driver usage limit. */
-  usageLimit?: { resetAt: string; stated: string | null };
+  usageLimit?: { resetAt: string; stated: string | null; kind?: string };
   /** Kind of the last valid `run.declined` event; a declined run that completes counts in `kpis.declined`. */
   declined?: 'pr' | 'design';
   startedAt: string;
@@ -339,8 +339,8 @@ export class Projector {
   }
 
   /** Mark a run as stopped by a driver usage limit; only the factory's own `run.failed.usageLimit` triggers this. */
-  #interrupt(r: RunView, limit: { resetAt: string; stated?: string | null }): void {
-    r.usageLimit = { resetAt: limit.resetAt, stated: limit.stated ?? null };
+  #interrupt(r: RunView, limit: { resetAt: string; stated?: string | null; kind?: string }): void {
+    r.usageLimit = { resetAt: limit.resetAt, stated: limit.stated ?? null, ...(limit.kind ? { kind: limit.kind } : {}) };
     this.state.kpis.gatesFailed -= this.#limitGates.get(r.id) ?? 0;
     this.#limitGates.delete(r.id);
     for (const st of r.stages) if (st.status === 'failed' && isLimitText(st.error)) st.status = 'interrupted';
