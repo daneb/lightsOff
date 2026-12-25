@@ -61,7 +61,7 @@ export class Factory {
   readonly maxParallelRuns: number;
   /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
   #heldUntil = 0;
-  /** Whether the hold in force is a billing stop or a usage limit; only meaningful while #heldUntil is in force. */
+  /** Whether the hold in force is a billing stop, an expired sign-in or a usage limit; only meaningful while #heldUntil is in force. */
   #heldKind: HoldKind = 'limit';
   /** workId → the run a usage limit interrupted, to resume from when the work is dispatched again. */
   readonly #resumeFor = new Map<string, string>();
