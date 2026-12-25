@@ -1,7 +1,7 @@
 // Markdown helpers that show untrusted text exactly, on one line.
 
 /** Each run of white space that contains a line break becomes one space. */
-export const oneLine = (text: string) => text.replace(/[^\S\r\n]*[\r\n]\s*/g, ' ');
+export const oneLine = (text: string) => text.replace(/\s+/g, (run) => (/[\r\n]/.test(run) ? ' ' : run));
 
 /** `text` as Markdown inline code that shows exactly that text, on one line. */
 export function inlineCode(text: string): string {
