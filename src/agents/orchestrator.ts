@@ -49,6 +49,10 @@ export class Factory {
   /** workId → its split in progress. */
   readonly #splits = new Map<string, Promise<void>>();
   #active = 0;
+  /** Work ids with a run from #launch until that run has ended; the ledger projection catches up too late. */
+  readonly #launched = new Set<string>();
+  /** workId → number of its latest assessment; only the latest may start or split the work. */
+  readonly #assessments = new Map<string, number>();
   readonly maxParallelRuns: number;
   /** While a driver usage limit holds, nothing is dispatched; work waits in the queue. */
   #heldUntil = 0;
@@ -226,12 +230,15 @@ export class Factory {
   async reply(workId: string, text: string) {
     this.#guard();
     this.#refuseWhileSplitting(workId);
+    if (this.#launched.has(workId)) throw httpError(409, `work ${workId} has an active run; reply once it has ended`);
+    this.#dequeue(workId);
     if (/\b(draft|write) (the |a )?spec\b/i.test(text)) {
       this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
       return this.draftSpec(workId);
     }
+    const isLatest = this.#beginAssessment(workId);
     const w = await supervisor.reply(this.deps, workId, text, this.manifest());
-    this.#maybeDispatch(w);
+    if (isLatest()) this.#maybeDispatch(w);
   }
 
   async draftSpec(workId: string) {
@@ -293,8 +300,16 @@ export class Factory {
   }
 
   async #assessAndMaybeDispatch(workId: string) {
+    const isLatest = this.#beginAssessment(workId);
     const w = await supervisor.assess(this.deps, workId, this.manifest());
-    this.#maybeDispatch(w);
+    if (isLatest()) this.#maybeDispatch(w);
+  }
+
+  /** Mark a new assessment of the work as the latest; the returned check tells whether it still is when it ends. */
+  #beginAssessment(workId: string): () => boolean {
+    const n = (this.#assessments.get(workId) ?? 0) + 1;
+    this.#assessments.set(workId, n);
+    return () => this.#assessments.get(workId) === n;
   }
 
   /**
@@ -330,9 +345,16 @@ export class Factory {
     if (this.#splits.has(workId)) throw httpError(409, `work ${workId}: the Architect is still proposing a split`);
   }
 
+  /** Queue work for dispatch, unless it is already queued or has an active run. */
   #enqueue(workId: string) {
+    if (this.#queue.includes(workId) || this.#launched.has(workId)) return;
     this.#queue.push(workId);
     this.#pump();
+  }
+
+  #dequeue(workId: string) {
+    const queued = this.#queue.indexOf(workId);
+    if (queued >= 0) this.#queue.splice(queued, 1);
   }
 
   /** When dispatch is paused for a driver usage limit, until when (ISO); else null. */
@@ -394,6 +416,7 @@ export class Factory {
 
   #launch(workId: string, m: EnvironmentManifest, resume?: ResumeFrom) {
     this.#active++;
+    this.#launched.add(workId);
     const handle = startRun(this.deps, workId, m, {
       awaitPr: (runId) => new Promise<boolean>((resolve) => this.#pendingPr.set(runId, resolve)),
       awaitDesign: (runId) => new Promise<boolean>((resolve) => this.#pendingDesign.set(runId, resolve)),
@@ -402,6 +425,7 @@ export class Factory {
     void handle.done.finally(() => this.#autoAssess(handle.runId)).then((outcome) => {
       this.#runs.delete(handle.runId);
       this.#active--;
+      this.#launched.delete(workId);
       if (outcome.usageLimit) this.#hold(workId, handle.runId, outcome.usageLimit.resetAt);
       this.#pump();
     });
