@@ -23,6 +23,7 @@ import { shadowConnections } from './shadow-network.ts';
 import { commentOnIssueOnce } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
+import { inlineCode } from './markdown.ts';
 import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent, testRunTimeout, type AgentOutcome } from './runtime.ts';
@@ -131,9 +132,9 @@ const trimTask = (lines: number, budget: number, testCommand?: string) =>
 const REPORT_CLAIM = 'report claims tests in files that were not written:';
 const isReportClaim = (g: GateResult) => g.gate === 'tests-red' && g.detail.startsWith(REPORT_CLAIM);
 
-const reportTask = (wrong: string[], written: string[]) =>
-  `Your report's \`testsAdded\` names files you did not write: ${wrong.map((f) => `\`${f}\``).join(', ')}. ` +
-  `The test files you wrote are: ${written.map((f) => `\`${f}\``).join(', ') || '(none)'}. ` +
+export const reportTask = (wrong: string[], written: string[]) =>
+  `Your report's \`testsAdded\` names files you did not write: ${wrong.map(inlineCode).join(', ')}. ` +
+  `The test files you wrote are: ${written.map(inlineCode).join(', ') || '(none)'}. ` +
   `Return the report again with every \`testsAdded\` entry pointing at one of the files you wrote. Don't change what any test checks.`;
 
 const sumUsage = (a: AgentOutcome['usage'], b: AgentOutcome['usage']): AgentOutcome['usage'] =>
