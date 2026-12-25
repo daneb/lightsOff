@@ -5,6 +5,8 @@ const LIMIT = /\b(hit your [\w -]*limit|usage limit (reached|exceeded)|quota (ex
 const RESETS = /\bresets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\))?/i;
 /** A Claude subscription that can't be used (e.g. payment past due): held like a limit with no stated reset. */
 const BILLING = /can['’]t use your Claude subscription/i;
+/** An expired Claude OAuth sign-in: held like a limit with no stated reset, until someone signs in again. */
+const SIGN_IN = /OAuth (?:access )?token has expired/i;
 
 /** Wait this long when a limit is hit but its reset time can't be read. */
 export const FALLBACK_HOLD_MS = 30 * 60_000;
@@ -17,15 +19,16 @@ export interface UsageLimit {
   resetAt: string;
   /** The reset as the provider stated it, e.g. "3am (Africa/Johannesburg)". */
   stated: string | null;
-  /** Set only for a Claude subscription billing failure; absent for a usage limit. */
-  kind?: 'billing';
+  /** Set only for a Claude subscription billing failure or an expired sign-in; absent for a usage limit. */
+  kind?: 'billing' | 'sign-in';
 }
 
-/** Is this driver error a usage limit (or a Claude subscription billing failure)? If so, when may the factory try again? */
+/** Is this driver error a usage limit (or a billing failure, or an expired sign-in)? If so, when may the factory try again? */
 export function usageLimit(message: string, now = new Date()): UsageLimit | null {
   if (!LIMIT.test(message)) {
-    if (!BILLING.test(message)) return null;
-    return { resetAt: new Date(now.getTime() + FALLBACK_HOLD_MS).toISOString(), stated: null, kind: 'billing' };
+    const kind = BILLING.test(message) ? 'billing' : SIGN_IN.test(message) ? 'sign-in' : null;
+    if (!kind) return null;
+    return { resetAt: new Date(now.getTime() + FALLBACK_HOLD_MS).toISOString(), stated: null, kind };
   }
   const m = message.match(RESETS);
   const at = m ? nextLocalTime(now, Number(m[1]), Number(m[2] ?? 0), m[3]?.toLowerCase() as 'am' | 'pm' | undefined, m[4]) : null;

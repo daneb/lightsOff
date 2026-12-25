@@ -15,9 +15,10 @@ const RESTART_REASON = 'factory restarted during run';
 const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
-type HoldKind = 'billing' | 'limit';
-/** A usage limit marked `kind: 'billing'` is a billing stop; any other is a plain usage limit. */
-const holdKind = (usageLimit: { kind?: string } | null | undefined): HoldKind => (usageLimit?.kind === 'billing' ? 'billing' : 'limit');
+type HoldKind = 'billing' | 'sign-in' | 'limit';
+/** A usage limit marked `kind: 'billing'` or `kind: 'sign-in'` keeps that kind; any other is a plain usage limit. */
+const holdKind = (usageLimit: { kind?: string } | null | undefined): HoldKind =>
+  usageLimit?.kind === 'billing' || usageLimit?.kind === 'sign-in' ? usageLimit.kind : 'limit';
 
 type SplitItem = { key: string; title: string; request: string; dependsOn: string[] };
 
@@ -378,7 +379,7 @@ export class Factory {
     return this.#heldUntil > Date.now() ? new Date(this.#heldUntil).toISOString() : null;
   }
 
-  /** The kind of the hold in force ('billing' or 'limit'); null whenever quotaHold is. */
+  /** The kind of the hold in force ('billing', 'sign-in' or 'limit'); null whenever quotaHold is. */
   get quotaHoldKind(): HoldKind | null {
     return this.quotaHold ? this.#heldKind : null;
   }
@@ -396,7 +397,7 @@ export class Factory {
     if (until <= this.#heldUntil) return;
     this.#heldUntil = until;
     this.#heldKind = kind;
-    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue], ...(kind === 'billing' ? { kind: 'billing' } : {}) } });
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue], ...(kind !== 'limit' ? { kind } : {}) } });
     clearTimeout(this.#holdTimer);
     this.#armHoldTimer(until);
   }
