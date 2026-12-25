@@ -3,6 +3,7 @@ import { elapsed, post, runDuration, timeOf, useNow } from '../api';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
 import { canMarkFalseAlarm, markFalseAlarm } from '../false-alarm';
+import { stopText, stopTitle } from '../stop';
 import { Badge, Empty, formatUsd, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
 const RESTART_REASON = 'factory restarted during run';
@@ -180,8 +181,8 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
         </div>
       ) : r.status === 'interrupted' ? (
         <div className="banner amber">
-          <strong>Interrupted: driver usage limit.</strong>
-          {r.usageLimit && <> Resets {r.usageLimit.stated ?? new Date(r.usageLimit?.resetAt).toLocaleString()}.</>}
+          <strong>{stopTitle(r.usageLimit?.kind) ?? 'Interrupted: driver usage limit.'}</strong>
+          {r.usageLimit && <> {stopText(r.usageLimit?.kind, r.usageLimit?.stated, r.usageLimit?.resetAt)}</>}
           {r.supersededBy && <> Superseded by <a href={`#runs/${r.supersededBy}`} onClick={(e) => { e.preventDefault(); go(`runs/${r.supersededBy}`); }}>{r.supersededBy}</a>.</>}
         </div>
       ) : r.status === 'failed' && r.haltReason ? <div className="banner red"><strong>Run failed.</strong> {r.haltReason}</div> : null}
