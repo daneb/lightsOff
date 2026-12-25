@@ -1,8 +1,9 @@
 # Agent identity and policy
 
-_Design, not yet built. Status: proposed, 2026-12-21. Work items: [#107](https://github.com/daneb/lightsOff/issues/107). Roadmap: [§4 item 6](ROADMAP.md#then-harden)._
+_Status, 2026-12-25: stage identity is built. The policies run in [shadow mode](#8-migration-identical-behaviour-proven-by-replay): they are
+evaluated and logged, but the older TypeScript rules still decide. Commit signing is not built. Work items: [#107](https://github.com/daneb/lightsOff/issues/107). Roadmap: [§4 item 6](ROADMAP.md#then-harden)._
 
-This page proposes two things:
+This is the design, written on 2026-12-21 before the work began. "Today" in §1 means that date. It proposes two things:
 
 1. **Agent identity.** Every stage gets a short-lived identity, issued by the factory, that the gateway and
    `factory-run` check, and that shows in the ledger, commits, PRs and issue comments.

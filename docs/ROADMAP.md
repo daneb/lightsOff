@@ -3,14 +3,14 @@
 Where lightsOff stands, what is known to be broken or missing, and what comes next.
 How we test and prove it is in [TEST-PLAN.md](TEST-PLAN.md).
 
-_Last reviewed: 2026-12-22, at commit `fb5eec6`._
+_Last reviewed: 2026-12-22, at commit `fb5eec6`. Run figures and §4 item 6 updated 2026-12-25._
 
 ## 1. Status: credible alpha, not yet proven
 
 The design is complete and the mechanics are tested with the `mock` driver. With Claude Code it runs end
-to end and builds parts of itself. By 2026-12-22 10:45 UTC, 51 of 88 counted runs completed (58%). Of the rest, 11 went
-over the line budget, 3 were cut off by a restart, 2 were declined and 21 failed for other reasons. Judged by its last
-run, 51 of 83 work items finished (61%).
+to end and builds parts of itself. By 2026-12-25 11:15 UTC, 78 of 132 counted runs completed (59%). Of the rest, 11 went
+over the line budget, 8 were stopped by us partway, 3 were cut off by a restart, 2 were declined and 30 failed for other
+reasons. Judged by its last run, 77 of 124 work items finished (62%).
 
 Following [the counting rule](TEST-PLAN.md#4-proof-criteria), 18 more runs are left out: 13 usage limits, 1 stop because
 the Claude subscription couldn't be used and 4 cancelled repeats. Three of those stops (two usage limits on 2026-12-13
@@ -22,7 +22,7 @@ and the subscription one) came before the factory recorded them as interruptions
 | Contracts, least-knowledge context, gates | Solid with mock | Unit + e2e tests |
 | Tripwires (canary, decoy, tool policy, scope, tamper) | Solid with mock, partly tuned on real Claude | Breakout drill halts and quarantines; real-run false positives fixed (symlinked paths, benign `cat`/`ls`) |
 | Analyst setup + landscape verification | Works with mock and real Claude | Real Claude extraction call succeeded |
-| Pipeline with real Claude Code | **Works, not yet reliable** | 90 runs on this repo, 15 on the inflectrs port and 1 on another repo; see [SELF-HOSTING.md](SELF-HOSTING.md) |
+| Pipeline with real Claude Code | **Works, not yet reliable** | 134 runs on this repo, 15 on the inflectrs port and 1 on another repo; see [SELF-HOSTING.md](SELF-HOSTING.md) |
 | Architect / M-track slicing with a real model | Works | Multi-slice M and L runs on this repo |
 | Push / draft-PR path | Works | 65 of 65 pushes and 63 of 65 PRs succeeded; both failures were repos with no GitHub remote. Of the 70 PRs from factory branches, 69 were merged and 1 was closed because its code was wrong |
 | Copilot driver | **Partly tested** | CLI 1.0.114 completes a stage in the sandbox against a fake local model; no run with a Copilot login |
@@ -123,8 +123,9 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
    scope, protected paths, grants, network hosts, merge decisions) as one Cedar-syntax policy set, deny by default,
    hashed into the ledger, every decision logged. Behaviour stays identical, proven by replaying past ledgers. Supports
    release criterion 2 (containment, [§5](#5-public-release)) by making what the drills test explicit and auditable;
-   it does not replace them. Design: [IDENTITY-AND-POLICY.md](IDENTITY-AND-POLICY.md), work items #107. Start after the Linux drills;
-   not a release blocker.
+   it does not replace them. Design: [IDENTITY-AND-POLICY.md](IDENTITY-AND-POLICY.md), work items #107. Not a release
+   blocker. **Built:** the credentials, the commit and PR records, and the policies, which run in shadow mode next to the
+   old rules. **To do:** let the policies decide, and sign commits.
 
 ### Later: scale
 
