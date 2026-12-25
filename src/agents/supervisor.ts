@@ -135,7 +135,13 @@ export function blankNonGoals(text: string, spec?: Spec): string {
   if (!spec) return text;
   const section = nonGoalsSection(spec);
   if (text.includes(section)) return blankAll(text, section);
-  return spec.nonGoals.reduce((out, g) => blankAll(out, `- ${g}`), text);
+  return spec.nonGoals.reduce((out, g) => blankWholeLines(out, `- ${g}`), text);
+}
+
+/** Blank (same length) each occurrence of `line` that starts at the text start or after a line feed and ends at the text end or before one. */
+function blankWholeLines(text: string, line: string): string {
+  const literal = line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(`(?<=^|\\n)${literal}(?=\\n|$)`, 'g'), ' '.repeat(line.length));
 }
 
 const PARAM_SENSE = /\b(?:functions?|methods?|arguments?|parameters?|keywords?|modules?|upstream(?:['’]s)?)\b/i;
