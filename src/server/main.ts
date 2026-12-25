@@ -62,7 +62,7 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
 
   const r = new Router();
   r.on('GET', '/api/session', () => ({ token, readOnly: factory.readOnly }));
-  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, quotaHold: factory.quotaHold, quotaHoldKind: factory.quotaHoldKind,interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths } }));
+  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, quotaHold: factory.quotaHold, quotaHoldKind: factory.quotaHoldKind, interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths } }));
   r.on('GET', '/api/ledger', (req) => {
     const url = new URL(req.url!, 'http://x');
     const after = Number(url.searchParams.get('after') ?? 0);

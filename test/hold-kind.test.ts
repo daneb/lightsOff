@@ -158,3 +158,44 @@ test('AC5: limit with the later reset wins over a following earlier billing', T,
   assert.equal(factory.quotaHoldKind, 'limit');
   await close(factory);
 });
+
+/** A usage-limit message whose stated reset (in UTC) is about `minutes` from now. */
+function limitIn(minutes: number) {
+  const d = new Date(Date.now() + minutes * MIN), h = d.getUTCHours();
+  return `You've hit your usage limit · resets ${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')}${h < 12 ? 'am' : 'pm'} (UTC)`;
+}
+async function waitFor(cond: () => boolean) {
+  const until = Date.now() + 15_000;
+  while (!cond()) {
+    assert.ok(Date.now() < until, 'timed out');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+/** Two runs at once: the first stops with `first`; the second stops with `second` once the first one's hold is in force. */
+async function overlap(first: string, second: string) {
+  const mock = new MockDriver(0);
+  const fail = (error: string) => ({ ok: false, rawText: '', error, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 } });
+  let calls = 0;
+  let current: Factory | undefined;
+  const { factory } = await setup({ name: 'mock', probe: () => mock.probe(), run: async (req: DriverRequest) => {
+    if (req.contract.role !== 'spec-writer' || calls >= 2) return mock.run(req);
+    if (++calls === 1) { await waitFor(() => calls >= 2); return fail(first); }
+    await waitFor(() => !!current?.quotaHold);
+    return fail(second);
+  } });
+  current = factory;
+  await Promise.all(['one', 'two'].map((title) => factory.submitWork({ title, request: REQUEST, mode: 'request' })));
+  await waitFor(() => Object.values(factory.projector.state.works).every((w) => w.status === 'waiting-quota'));
+  return factory;
+}
+test('a second stop with an earlier reset leaves the kind of the hold in force', T, async () => {
+  const factory = await overlap(limitIn(120), BILLING);
+  assert.deepEqual([held(factory).length, factory.quotaHoldKind], [1, 'limit']);
+  await close(factory);
+});
+test('a second stop with a later reset replaces the hold and its kind', T, async () => {
+  const factory = await overlap(BILLING, limitIn(120));
+  assert.deepEqual([held(factory).length, factory.quotaHoldKind], [2, 'limit']);
+  assert.equal('kind' in (held(factory)[1].payload as object), false);
+  await close(factory);
+});

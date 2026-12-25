@@ -19,7 +19,7 @@ type HoldKind = 'billing' | 'limit';
 /** A usage limit marked `kind: 'billing'` is a billing stop; any other is a plain usage limit. */
 const holdKind = (usageLimit: { kind?: string } | null | undefined): HoldKind => (usageLimit?.kind === 'billing' ? 'billing' : 'limit');
 
-type SplitItem ={ key: string; title: string; request: string; dependsOn: string[] };
+type SplitItem = { key: string; title: string; request: string; dependsOn: string[] };
 
 /** Items ordered so each comes after its dependencies; undefined when a key is unknown or the graph has a cycle. */
 function topoOrder(items: SplitItem[]): SplitItem[] | undefined {
