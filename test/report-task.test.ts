@@ -63,6 +63,7 @@ test('oneLine turns runs with a line break into one space and leaves others', T,
   assert.equal(oneLine('a\t \tb'), 'a\t \tb');
   assert.equal(oneLine('a\nb'), 'a b');
   assert.equal(oneLine('a \t\n\t b'), 'a b');
+  assert.equal(oneLine('a\rb'), 'a b');
   assert.equal(oneLine('a\r\nb'), 'a b');
   assert.equal(oneLine('a\r\n\r\n  b'), 'a b');
   assert.equal(oneLine('\n'), ' ');
