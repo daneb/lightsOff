@@ -41,6 +41,8 @@ function packageUrl(name: string): string {
 }
 
 function hasInstallScripts(manifest: unknown): boolean {
+  // Set for native add-ons, which npm builds on install even without a script of their own.
+  if (own(manifest, 'gypfile') === true || own(manifest, 'hasInstallScript') === true) return true;
   const scripts = own(manifest, 'scripts');
   return INSTALL_SCRIPTS.some((key) => ownString(scripts, key) !== undefined);
 }

@@ -147,3 +147,30 @@ test('AC7: a missing time object leaves both times out', T, async () => {
   assert.equal(r.createdAt, undefined);
   assert.equal(r.publishedAt, undefined);
 });
+
+test('preinstall and install scripts count as install scripts too', T, async () => {
+  for (const script of ['preinstall', 'install', 'postinstall']) {
+    const r = await lookup('pkg', '1.0.0', answer(200, { ...BODY, versions: { '1.0.0': { scripts: { [script]: 'node x.js' } } } }));
+    assert.equal(r.installScripts, true, script);
+  }
+});
+
+test('an error status is an error even when the body looks like a package', T, async () => {
+  const r = await lookup('pkg', '1.0.0', answer(503, BODY));
+  assert.equal(r.exists, false);
+  assert.match(r.error ?? '', /503/);
+});
+
+test('parts of the answer with the wrong type never make lookup reject', T, async () => {
+  for (const body of ['x', 7, [], { versions: null }, { versions: 'x' }, { versions: [] }, { versions: { '1.0.0': null }, time: null }, { versions: { '1.0.0': { scripts: 'x' } }, time: 'x' }]) {
+    const r = await lookup('pkg', '1.0.0', answer(200, body));
+    assert.equal(typeof r.exists, 'boolean', JSON.stringify(body));
+  }
+});
+
+test('a native add-on runs a build on install even without a script', T, async () => {
+  for (const mark of ['gypfile', 'hasInstallScript']) {
+    const r = await lookup('pkg', '1.0.0', answer(200, { ...BODY, versions: { '1.0.0': { [mark]: true } } }));
+    assert.equal(r.installScripts, true, mark);
+  }
+});
