@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shadowGates, shadowMerge, shadowStart, type Shadow } from '../src/agents/shadow.ts';
+import { permits, shadowGates, shadowMerge, shadowStart, type Shadow } from '../src/agents/shadow.ts';
 import { shadowCommands, shadowConnections } from '../src/agents/shadow-network.ts';
 import type { GateResult } from '../src/safety/gates.ts';
 import type { MergeFacts } from '../src/safety/merge-policy.ts';
@@ -113,4 +113,23 @@ test('shadowGates skips the protected-paths gate for the architect only', T, () 
   shadowGates(developer.s, { stageId: 's1', role: 'developer' }, [], [gate('protected-paths')]);
   shadowGates(scope.s, { stageId: 's1', role: 'architect' }, [], [gate('scope')]);
   assert.deepEqual([architect.events.length, developer.of('policy.mismatch').length, scope.of('policy.mismatch').length], [0, 1, 1]);
+});
+
+// Added by hand: rules the tests above don't pin down.
+test('permits needs a decision that allows and has no errors', T, () => {
+  const allow = { decision: 'allow' as const, policies: [], errors: [] };
+  assert.deepEqual([permits(allow), permits({ ...allow, decision: 'deny' }), permits({ ...allow, errors: [{ policy: 'p', message: 'm' }] }), permits(undefined)], [true, false, false, false]);
+});
+test('shadowMerge keeps a reason only today gives, ahead of the policies\' own', T, () => {
+  const r = shadowMerge(harness().s, PR, { ...lowRisk, slices: 2 }, { auto: false, reasons: ['only today'] });
+  assert.deepEqual([r.auto, r.reasons], [false, ['only today', '2 slices (stacked PRs)']]);
+});
+test('shadowConnections judges an overlong host by the hosts of that call, whatever today said', T, () => {
+  const host = `${'a'.repeat(250)}.invalid`, observe = shadowConnections(harness().s, { agent: AGENT });
+  assert.deepEqual([observe({ host, port: 443, allowed: true }, HOSTS), observe({ host, port: 443, allowed: false }, [`${host}:443`])], [false, true]);
+});
+test('a policy that fails is named in the refusal, with its error', T, () => {
+  const h = harness(erroring).s, why = "policy x.bad failed: missing attribute 'nope'";
+  assert.deepEqual(shadowMerge(h, PR, lowRisk, LOW), { auto: false, reasons: [why], policies: [] });
+  assert.equal(shadowStart(h, 'w1', plain, undefined), why);
 });
