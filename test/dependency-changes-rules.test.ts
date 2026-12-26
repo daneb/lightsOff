@@ -58,3 +58,10 @@ test('pnpm-lock.yaml: local packages are skipped, and a git source is kept as wr
     '  g@git+ssh://git@example.com/r.git#abc:', '    resolution: {commit: abc, repo: git+ssh://git@example.com/r.git, type: git}');
   assert.deepEqual(changedDependencies({}, lock), [{ name: 'g', version: '', direct: false, resolved: 'git+ssh://git@example.com/r.git#abc' }]);
 });
+
+test('a manifest that points a locked package at another source is a change, even with the lockfile untouched', T, () => {
+  const lock = npm({ 'node_modules/a': { version: '1.0.0', resolved: 'https://registry.npmjs.org/a/-/a-1.0.0.tgz' } });
+  assert.deepEqual(changedDependencies({ ...deps({ a: '^1' }), ...lock }, { ...deps({ a: 'git+https://other.example/a.git' }), ...lock }), [
+    { name: 'a', version: '', direct: true, resolved: 'git+https://other.example/a.git' },
+  ]);
+});

@@ -142,7 +142,8 @@ function collect(manifests: Manifests): { entries: Entry[]; directNames: Set<str
     else if (base === 'pnpm-lock.yaml') lockEntries.push(...readPnpmLock(text));
   }
   const lockNames = new Set(lockEntries.map((e) => e.name));
-  const entries = [...lockEntries, ...pkgEntries.filter((e) => !lockNames.has(e.name))];
+  // A source outside the registry is always kept: the lockfile may not have caught up with it yet.
+  const entries = [...lockEntries, ...pkgEntries.filter((e) => e.resolved !== undefined || !lockNames.has(e.name))];
   return { entries, directNames: new Set(pkgEntries.map((e) => e.name)) };
 }
 
