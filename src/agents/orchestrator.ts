@@ -221,7 +221,7 @@ export class Factory {
   // ── Setup (Analyst) ──
   startSetup() { this.#guard(); analyst.startSetup(this.deps); }
   async setupAnswer(text: string) { this.#guard(); await analyst.answer(this.deps, text); }
-  editDraft(draft: analyst.DraftManifest) { this.#guard(); analyst.editDraft(this.deps, draft); }
+  editDraft(draft: unknown) { this.#guard(); analyst.editDraft(this.deps, draft); }
   addRepo(input: { location: string; testCommand?: string }) { this.#guard(); return analyst.addRepo(this.deps, input); }
   removeRepo(id: string) { this.#guard(); return analyst.removeRepo(this.deps, id); }
   async verify() { this.#guard(); return analyst.verify(this.deps); }
