@@ -10,7 +10,9 @@ import { confine, macProfile, sandboxState, type SandboxPolicy } from '../src/sa
 const state = await sandboxState(DEFAULT_CONFIG);
 // Inside a factory sandbox (the factory working on itself) macOS can't start another one to test.
 const opts = { skip: state.ok && state.kind === 'inherited' && 'already inside a factory sandbox', timeout: 30_000 };
-const macOnly = { ...opts, skip: process.platform !== 'darwin' ? 'macOS only' : opts.skip };
+// vmmap alone has taken over 20 s on GitHub's Intel Macs.
+const PROBE_MS = 60_000;
+const macOnly = { ...opts, timeout: 5 * PROBE_MS, skip: process.platform !== 'darwin' ? 'macOS only' : opts.skip };
 
 const SIGNAL = '(deny signal) (allow signal (target same-sandbox))';
 const PROCESS_INFO = '(deny process-info*) (allow process-info* (target same-sandbox)) (allow process-info-listpids)';
@@ -29,7 +31,7 @@ const lines = (level: SandboxPolicy['level']) => { const p = policy(level); cons
 function inside(level: SandboxPolicy['level'], script: string): string {
   const p = policy(level);
   const c = confine(p, { cmd: '/bin/sh', args: ['-c', script] });
-  const r = spawnSync(c.cmd, c.args, { cwd: p.cwd, encoding: 'utf8', timeout: 20_000 });
+  const r = spawnSync(c.cmd, c.args, { cwd: p.cwd, encoding: 'utf8', timeout: PROBE_MS });
   rmSync(p.cwd, { recursive: true, force: true });
   return `${r.stdout}\n${r.stderr}`;
 }
@@ -76,8 +78,8 @@ test('macOS: sandboxed commands cannot inspect a process outside the sandbox, at
   const pid = outside.pid!;
 
   // The control: outside the sandbox the probes do see it.
-  const vmmapOut = spawnSync('/usr/bin/vmmap', [String(pid)], { encoding: 'utf8', timeout: 20_000 });
-  const lsofOut = spawnSync('/usr/sbin/lsof', ['-p', String(pid)], { encoding: 'utf8', timeout: 20_000 });
+  const vmmapOut = spawnSync('/usr/bin/vmmap', [String(pid)], { encoding: 'utf8', timeout: PROBE_MS });
+  const lsofOut = spawnSync('/usr/sbin/lsof', ['-p', String(pid)], { encoding: 'utf8', timeout: PROBE_MS });
   assert.match(vmmapOut.stdout, memoryMap, vmmapOut.stderr);
   assert.match(lsofOut.stdout, lsofListing(pid), lsofOut.stderr);
 
