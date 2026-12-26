@@ -20,7 +20,7 @@ import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, p
 import { policyEvents, runAudit } from './auditor.ts';
 import { shadowChanges, shadowGates, shadowMerge, type ChangeFacts, type Shadow } from './shadow.ts';
 import { shadowConnections } from './shadow-network.ts';
-import { closingLines, commentOnIssueOnce } from './issues.ts';
+import { closingLines, commentOnIssueOnce, type MergeDecisionSummary } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
 import { inlineCode } from './markdown.ts';
@@ -764,7 +764,7 @@ async function isFactoryRepo(location: string): Promise<boolean> {
 }
 
 /** Tell the issue about the PR once per prUrl, recorded on the work stream. Never fails the run. */
-async function notifyIssue(ctx: RunCtx, prUrl: string | undefined, decision: { auto: boolean; reasons: string[] }) {
+async function notifyIssue(ctx: RunCtx, prUrl: string | undefined, decision: MergeDecisionSummary) {
   const stream = workStream(ctx.workId);
   try {
     await commentOnIssueOnce({
@@ -788,9 +788,8 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
     criticalPaths: criticalPathsFor(deps.config, ctx.repo.id), protectedPaths: protectedPathsFor(deps.config, ctx.repo),
     tripwires, securityFindings: ctx.securityFindings,
   };
-  const decision = mergeDecision(facts);
-  shadowMerge(shadowOf(ctx), prUrls[0], facts, decision);
-  emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, prUrl: prUrls[0], facts }, 'factory:merge-policy');
+  const decision = shadowMerge(shadowOf(ctx), prUrls[0], facts, mergeDecision(facts));
+  emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, policies: decision.policies, prUrl: prUrls[0], facts }, 'factory:merge-policy');
   await notifyIssue(ctx, prUrls[0], decision);
   if (!decision.auto) return;
   const headSha = await resolveRef(ctx.mirror, branches[0]);

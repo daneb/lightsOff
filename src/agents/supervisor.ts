@@ -442,14 +442,14 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     return loadWork(deps, workId)!;
   }
   const plan = proposePlan(deps, complexity, manifest, w.grants, w.dependsOn);
-  deps.ledger.append({ stream: workStream(workId), type: 'work.plan.proposed', actor: 'agent:supervisor', payload: { plan, repoId: repo!.id } });
-  const reason = plan.needsApproval ? approvalReason(deps, complexity, plan, w.dependsOn) : undefined;
-  shadowStart(
+  const reason = shadowStart(
     { policies: deps.policies, blobs: deps.blobs, record: (type, payload) => deps.ledger.append({ stream: workStream(workId), type, actor: 'factory:policy', payload }) },
     workId,
     { track: complexity.track, approvalFrom: deps.config.pipeline.planApprovalFrom, grants: plan.grants, dependsOn: w.dependsOn, touchesCriticalPaths: touchesCriticalPaths(complexity) },
-    reason,
+    plan.needsApproval ? approvalReason(deps, complexity, plan, w.dependsOn) : undefined,
   );
+  plan.needsApproval = reason !== undefined;
+  deps.ledger.append({ stream: workStream(workId), type: 'work.plan.proposed', actor: 'agent:supervisor', payload: { plan, repoId: repo!.id } });
   say(
     deps, workId,
     `Scope **${assessment.score}/100** ✓. Complexity **${complexity.score}/10 → track ${complexity.track}**. ${complexity.rationale}\n\n` +

@@ -106,12 +106,16 @@ export async function readIssue(gh: Gh, repo: string, ref: string): Promise<Issu
   return { title, request, issue: link };
 }
 
-export interface MergeDecisionSummary { auto: boolean; reasons: string[] }
+/** `policies` holds the ids of the policies that decided, when known. */
+export interface MergeDecisionSummary { auto: boolean; reasons: string[]; policies?: string[] }
 
 /** The issue comment for a PR, built only from factory data (never issue content). */
 export function issueCommentText(prUrl: string, decision: MergeDecisionSummary): string {
-  if (decision.auto) return `${prUrl}\n\nThe factory will merge it when CI passes.`;
-  return `${prUrl}\n\nIt needs a human review because:\n${decision.reasons.map((r) => `- ${r}`).join('\n')}`;
+  const text = decision.auto
+    ? `${prUrl}\n\nThe factory will merge it when CI passes.`
+    : `${prUrl}\n\nIt needs a human review because:\n${decision.reasons.map((r) => `- ${r}`).join('\n')}`;
+  const policies = decision.policies ?? [];
+  return policies.length ? `${text}\n\nDecided by: ${policies.map((p) => `\`${p}\``).join(', ')}` : text;
 }
 
 /** Post `text` as a comment on the issue; gh arguments are separate argv elements. Never throws. */
