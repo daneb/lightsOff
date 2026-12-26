@@ -13,6 +13,7 @@ import { sandboxState } from '../sandbox/sandbox.ts';
 import { redactSecrets } from '../safety/scanners.ts';
 import { createWorktree, defaultBranch, detectProfile, ensureMirror, isRemote, removeWorktree, trackedFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
+import { probeHint } from './probe-hints.ts';
 import { checkRepoLocation, repoKey } from './repo-location.ts';
 import { runAgent } from './runtime.ts';
 import type { Shadow } from './shadow.ts';
@@ -236,6 +237,8 @@ interface Probe {
   detail: string;
   /** The last lines of command output, for failures. */
   output?: string;
+  /** A one-line remediation hint, for failures that have one. */
+  hint?: string;
   data?: Record<string, unknown>;
 }
 
@@ -246,7 +249,9 @@ export function outputTail(text: string, maxLines = 15): string {
   return lines.slice(-maxLines).map((l) => (l.length > 220 ? `${l.slice(0, 217)}…` : l)).join('\n').replace(/```/g, "'''");
 }
 
-function recordProbe(deps: FactoryDeps, p: Probe): Probe {
+function recordProbe(deps: FactoryDeps, probe: Probe): Probe {
+  const hint = probeHint(probe);
+  const p: Probe = hint === undefined ? probe : { ...probe, hint };
   deps.ledger.append({ stream: STREAM, type: 'env.probe.result', actor: 'factory:probe', payload: { ...p } });
   return p;
 }
@@ -293,7 +298,7 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
 
   if (draft.permissions.push || draft.permissions.openPr !== 'none') {
     const gh = await exec('gh', ['auth', 'status'], { cwd: process.cwd(), timeoutMs: 20_000, env: testEnv() });
-    probes.push(recordProbe(deps, { id: 'gh-cli', target: 'github', ok: gh.code === 0, required: draft.permissions.openPr !== 'none', detail: gh.code === 0 ? 'gh authenticated' : 'gh not authenticated: run `gh auth login` (SSO) or disable PR opening' }));
+    probes.push(recordProbe(deps, { id: 'gh-cli', target: 'github', ok: gh.code === 0, required: draft.permissions.openPr !== 'none', detail: gh.code === 0 ? 'gh authenticated' : 'gh not authenticated' }));
   }
 
   const verifiedRepos: RepoSpec[] = [];
@@ -381,8 +386,8 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
     say(deps, `✅ **Landscape verified.** ${verifiedRepos.length} repo(s) are factory-ready with green baselines, using driver **${parsed.driver.name}**. Head to **Work** to submit a spec.`);
     return true;
   }
-  deps.ledger.append({ stream: STREAM, type: 'env.manifest.blocked', actor: 'agent:analyst', payload: { failed: failed.map((f) => ({ id: f.id, target: f.target, detail: f.detail })) } });
-  say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}${f.output ? `\n\`\`\`\n${f.output}\n\`\`\`` : ''}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
+  deps.ledger.append({ stream: STREAM, type: 'env.manifest.blocked', actor: 'agent:analyst', payload: { failed: failed.map((f) => ({ id: f.id, target: f.target, detail: f.detail, ...(f.hint ? { hint: f.hint } : {}) })) } });
+  say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}${f.hint ? ` — ${f.hint}` : ''}${f.output ? `\n\`\`\`\n${f.output}\n\`\`\`` : ''}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
   return false;
 }
 

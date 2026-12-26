@@ -124,6 +124,7 @@ export function Setup({ state }: { state: any }) {
               <div>
                 <div><strong>{p.id}</strong> <span className="mono dim">{p.target}</span></div>
                 <div className="xs dim"><Md text={p.detail} /></div>
+                {!p.ok && p.hint && <div className="xs"><Md text={p.hint} /></div>}
                 {p.output && <details className="xs"><summary className="dim">output</summary><pre className="md-pre">{p.output}</pre></details>}
               </div>
             </div>
