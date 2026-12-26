@@ -9,6 +9,8 @@ import { CredentialIssuer } from '../sandbox/credential.ts';
 import { loadPolicies, type PolicySet } from '../safety/policy/load.ts';
 import type { Driver } from '../drivers/types.ts';
 import type { DriverName } from '../core/config.ts';
+import { npmRegistry } from '../deps/npm.ts';
+import type { FetchJson } from '../deps/registry.ts';
 
 /** Everything an agent-orchestrating module needs, passed explicitly (no globals). */
 export interface FactoryDeps {
@@ -21,6 +23,8 @@ export interface FactoryDeps {
   credentials: CredentialIssuer;
   /** The policy set loaded at startup; its hash is named on every turn, commit and pull request. */
   policies: PolicySet;
+  /** How the security step reads the npm registry; read at call time so tests can replace it. */
+  npmRegistry: FetchJson;
 }
 
 export function createDeps(config: FactoryConfig, driverOverrides: Partial<Record<DriverName, Driver>> = {}): FactoryDeps {
@@ -35,5 +39,6 @@ export function createDeps(config: FactoryConfig, driverOverrides: Partial<Recor
     telemetry: new Telemetry(ledger, config.telemetry),
     credentials: new CredentialIssuer(),
     policies,
+    npmRegistry,
   };
 }
