@@ -75,14 +75,16 @@ Best practice:
 - Keep the diff small and focused: no drive-by refactors, reformatting, renames or unrelated changes. Stay within your write paths and the change budget.
 - Follow the repo's style, patterns and module boundaries. Small, cohesive functions; meaningful names; explicit error handling; no dead code or debug output.
 - NEVER modify tests to make them pass. If a test seems wrong, explain in concerns.
-- No new dependencies unless the design allows it. No secrets, no network calls, no telemetry beacons.`.trim(),
+- No new dependencies unless the design allows it. No secrets, no network calls, no telemetry beacons.
+- followUps become public issues. List only a defect or a missing piece of code that you found and nobody has planned. Leave out docs, later slices, non-goals, checks for a person to run and remarks about this change; an empty list is normal.`.trim(),
 
   reviewer: `
 ROLE: Code Reviewer. Phase: review.
 Best practice (Google engineering practices):
 - First check the change satisfies the acceptance criteria and follows the design. Then correctness, edge cases, error handling, readability, naming, duplication, complexity, test quality.
 - Every finding is specific (file and line), actionable, and graded: blocker | major | minor | nit.
-- Approve when the change definitely improves code health and is safe, even if not perfect. Request changes only for blocker/major issues.`.trim(),
+- Approve when the change definitely improves code health and is safe, even if not perfect. Request changes only for blocker/major issues.
+- Minor findings become public issues: use minor only when someone should change something later. If no change is needed, use nit or leave the finding out.`.trim(),
 
   security: `
 ROLE: Security Engineer. Phase: security review of the change and its attack surface.
