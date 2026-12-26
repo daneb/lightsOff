@@ -58,21 +58,48 @@ export function judge<P>(s: Shadow, head: Record<string, unknown>, build: () => 
   }
 }
 
-export function shadowMerge(s: Shadow, prUrl: string, facts: MergeFacts, today: MergeDecision): void {
-  judge(s, { check: 'merge' }, () => mergeRequest(prUrl, facts), {
+/** True only when the policies allowed it without errors. */
+export function permits(d: PolicyDecision | undefined): boolean {
+  return d !== undefined && d.decision === 'allow' && d.errors.length === 0;
+}
+
+/** The policies' refusal reasons; empty when they permit. */
+function refusalOf(d: PolicyDecision | undefined, request: PolicyRequest | undefined): string[] {
+  if (d === undefined || request === undefined) return ['the policies could not be checked'];
+  if (permits(d)) return [];
+  const reasons = reasonsOf(d, request);
+  return reasons.length > 0 ? reasons : ['no policy allows it'];
+}
+
+/** Calls `judge` and keeps the request it built, so the refusal can be explained. */
+function judged<P>(s: Shadow, head: Record<string, unknown>, build: () => PolicyRequest, c: Comparison<P>): { d: PolicyDecision | undefined; refusal: string[] } {
+  let request: PolicyRequest | undefined;
+  const d = judge(s, head, () => (request = build()), c);
+  return { d, refusal: refusalOf(d, request) };
+}
+
+/** Today's decision when the policies permit; otherwise a refusal that adds the policies' reasons. */
+export function shadowMerge(s: Shadow, prUrl: string, facts: MergeFacts, today: MergeDecision): MergeDecision & { policies: string[] } {
+  const { d, refusal } = judged(s, { check: 'merge' }, () => mergeRequest(prUrl, facts), {
     today,
     policy: (d, request) => ({ auto: d.decision === 'allow', reasons: reasonsOf(d, request) }),
     agree: (a, b) => a.auto === b.auto && (a.auto || sameList(a.reasons, b.reasons)),
   });
+  const policies = d?.policies.map((p) => p.id) ?? [];
+  if (refusal.length === 0) return { auto: today.auto, reasons: today.reasons, policies };
+  // When today allows it, its reasons say why the change is low risk, so they do not belong in a refusal.
+  const reasons = [...new Set([...(today.auto ? [] : today.reasons), ...refusal])];
+  return { auto: false, reasons, policies };
 }
 
-/** `reason` is today's approval reason, or undefined when no approval is needed. */
-export function shadowStart(s: Shadow, workId: string, facts: Parameters<typeof startRequest>[1], reason: string | undefined): void {
-  judge(s, { check: 'start' }, () => startRequest(workId, facts), {
+/** `reason` is today's approval reason, or undefined when no approval is needed. Returns the reason approval is needed, if any. */
+export function shadowStart(s: Shadow, workId: string, facts: Parameters<typeof startRequest>[1], reason: string | undefined): string | undefined {
+  const { refusal } = judged(s, { check: 'start' }, () => startRequest(workId, facts), {
     today: { approval: reason !== undefined, reasons: reason === undefined ? [] : [reason] },
     policy: (d, request) => ({ approval: d.decision === 'deny', reasons: reasonsOf(d, request) }),
     agree: (a, b) => a.approval === b.approval && sameList(a.reasons, b.reasons),
   });
+  return reason ?? refusal[0];
 }
 
 const CHANGE_TRIPWIRES: TripwireId[] = ['decoy-access', 'protected-path', 'scope-breach'];
@@ -107,7 +134,8 @@ const GATE_POLICIES: [GateResult['gate'], string][] = [
 export function shadowGates(s: Shadow, who: { stageId: string; role: Role }, decisions: (PolicyDecision | undefined)[], gates: GateResult[]): void {
   for (const g of gates) {
     const by = GATE_POLICIES.find(([gate]) => gate === g.gate)?.[1];
-    if (by === undefined) continue;
+    // The architect's protected-paths gate checks the paths a design names; no file changed, so the policies judged nothing.
+    if (by === undefined || (g.gate === 'protected-paths' && who.role === 'architect')) continue;
     const failed = decisions.some((d) => d?.policies.some((p) => p.id === by));
     if (failed === !g.passed) continue;
     s.record('policy.mismatch', {
