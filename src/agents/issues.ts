@@ -30,6 +30,22 @@ function checkRepo(repo: string): string {
   return repo.toLowerCase();
 }
 
+const CLOSING_LINE = /^closes #\d{1,9}(?:, ?#\d{1,9})*\.?$/i;
+
+/**
+ * The `Closes …` lines for a pull request. A request read from an issue closes only that issue;
+ * a written request closes the issues named on its whole `Closes #N[, #M]` lines, each once.
+ */
+export function closingLines(request: string, issue?: IssueLink): string[] {
+  if (issue) return [`Closes ${issue.repo}#${issue.number}`];
+  const numbers = new Set<number>();
+  for (const line of request.split('\n').map((l) => l.trim())) {
+    if (!CLOSING_LINE.test(line)) continue;
+    for (const m of line.matchAll(/#(\d+)/g)) numbers.add(Number(m[1]));
+  }
+  return [...numbers].map((n) => `Closes #${n}`);
+}
+
 /** The issue number a reference ("#42", "42" or an issue URL) points at in `repo`. */
 export function parseIssueRef(repo: string, ref: string): number {
   const own = checkRepo(repo);

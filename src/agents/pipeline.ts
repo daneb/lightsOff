@@ -20,7 +20,7 @@ import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, p
 import { policyEvents, runAudit } from './auditor.ts';
 import { shadowChanges, shadowGates, shadowMerge, type ChangeFacts, type Shadow } from './shadow.ts';
 import { shadowConnections } from './shadow-network.ts';
-import { commentOnIssueOnce } from './issues.ts';
+import { closingLines, commentOnIssueOnce } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
 import { inlineCode } from './markdown.ts';
@@ -823,10 +823,11 @@ async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Sl
   if (manifest.permissions.openPr === 'none') return [];
 
   const urlByBranch = new Map<string, string>();
+  const closing = closingLines(ctx.request, ctx.issue);
   for (const { index: i, base, dep, depBranch } of prPlan(slices, branches, pushed, ctx.repo.defaultBranch ?? 'main')) {
     const branch = branches[i];
     const stacked = base === depBranch ? `\n\n**Stacked on slice ${dep}** (\`${depBranch}\`${urlByBranch.has(depBranch) ? `, ${urlByBranch.get(depBranch)}` : ''}): merge that first.` : '';
-    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`, policy \`${ctx.deps.policies.hash.slice(0, 16)}\`.\n\n${stageFooter(ctx.deps.ledger.stream(ctx.stream), slices[i].id)}${ctx.issue ? `\n\nCloses ${ctx.issue.repo}#${ctx.issue.number}` : ''}`;
+    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`, policy \`${ctx.deps.policies.hash.slice(0, 16)}\`.\n\n${stageFooter(ctx.deps.ledger.stream(ctx.stream), slices[i].id)}${closing.length ? `\n\n${closing.join('\n')}` : ''}`;
     const args = ['pr', 'create', '--head', branch, '--base', base, '--title', `${spec.title} (${slices[i].id})`, '--body', body];
     if (manifest.permissions.openPr === 'draft') args.push('--draft');
     const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
