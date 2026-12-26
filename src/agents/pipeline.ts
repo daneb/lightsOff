@@ -11,6 +11,7 @@ import { isFileCommand } from '../contracts/test-file.ts';
 import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityFinding, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
 import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
+import { checkDependencies } from '../deps/check.ts';
 import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink, type MergeFacts } from '../safety/merge-policy.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, reapProcessesUnder } from '../sandbox/exec.ts';
@@ -702,7 +703,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
 
   // d. Security: deterministic scanners + security agent
   const prDiff = await diffFor(ctx, base, head);
-  const det = [...secretScan(prDiff.patch), ...riskyCodeScan(prDiff.patch)];
+  const depFindings = await checkDependencies(ctx.mirror, base, head, prDiff.files.map((f) => f.path), deps.npmRegistry);
+  const det = [...secretScan(prDiff.patch), ...riskyCodeScan(prDiff.patch), ...depFindings];
   const surface = surfaceDelta(prDiff.patch);
   emit(ctx, 'security.scan', { sliceId: slice.id, findings: det, surface });
   ctx.securityFindings += countSecurityFindings(det, []);
