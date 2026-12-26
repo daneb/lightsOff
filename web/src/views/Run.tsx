@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { elapsed, post, runDuration, timeOf, useNow } from '../api';
+import { AssessmentPanel } from '../components/AssessmentPanel';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
 import { canMarkFalseAlarm, markFalseAlarm } from '../false-alarm';
@@ -220,6 +221,7 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           {r.stages.map((s: any) => <StageRow key={s.stageId} s={s} runId={r.id} />)}
         </Panel>
         <div className="stack">
+          <AssessmentPanel key={r.id} run={r} />
           <Panel title={<>Audit {audit && <Badge tone={audit.overall >= 80 ? 'green' : audit.overall >= 60 ? 'amber' : 'red'}>{audit.overall}/100</Badge>}</>} right={audit && <RunMetrics r={r} />}>
             {!audit ? <Empty>The Auditor reviews the run when it ends.</Empty> : (
               <>
