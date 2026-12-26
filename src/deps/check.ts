@@ -6,6 +6,7 @@ import { lookup, type FetchJson, type PackageFacts } from './registry.ts';
 
 const MANIFEST_NAMES = new Set(['package.json', 'package-lock.json', 'pnpm-lock.yaml']);
 const MAX_OUTPUT_BYTES = 100_000_000;
+const GIT_TIMEOUT_MS = 60_000;
 const MAX_CONCURRENT = 8;
 const MAX_LOOKUPS = 1000;
 
@@ -15,17 +16,18 @@ function isManifest(path: string): boolean {
 }
 
 async function git(dir: string, args: string[]): Promise<string> {
-  const r = await exec('git', args, { cwd: dir, maxOutputBytes: MAX_OUTPUT_BYTES });
+  const r = await exec('git', args, { cwd: dir, maxOutputBytes: MAX_OUTPUT_BYTES, timeoutMs: GIT_TIMEOUT_MS });
+  if (r.timedOut) throw new Error(`git ${args.join(' ')}: timed out`);
   if (r.truncated) throw new Error(`git ${args.join(' ')}: output truncated`);
   if (r.code !== 0) throw new Error(`git ${args.join(' ')} exited ${r.code}: ${r.stderr.trim()}`);
   return r.stdout;
 }
 
 async function readManifests(dir: string, ref: string): Promise<Manifests> {
-  const listing = await git(dir, ['ls-tree', '-r', '-z', '--name-only', ref]);
+  const listing = await git(dir, ['ls-tree', '-r', '-z', '--name-only', '--end-of-options', ref]);
   const manifests: Manifests = {};
   for (const path of listing.split('\0').filter((p) => p !== '' && isManifest(p))) {
-    manifests[path] = await git(dir, ['show', `${ref}:${path}`]);
+    manifests[path] = await git(dir, ['show', '--end-of-options', `${ref}:${path}`]);
   }
   return manifests;
 }

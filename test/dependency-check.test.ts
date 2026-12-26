@@ -158,3 +158,40 @@ test('AC6: an error thrown by fetchJson resolves to a finding with its message',
   assert.match(findings[0]?.message ?? '', /registry exploded/);
   assert.ok((findings[0]?.remediation ?? '').length > 0);
 });
+
+test('files below node_modules are neither a changed manifest nor read', T, async (t) => {
+  const text = '{"dependencies":{"left":"1.0.0"}}', inside = ['node_modules/q/package.json', 'packages/a/node_modules/q/package.json'];
+  const { dir, shas } = makeRepo(t, [{ 'package.json': '{}' }, { 'package.json': '{ }', [inside[0]!]: text, [inside[1]!]: text }]);
+  const { stats, fetchJson } = counting();
+  for (const changed of [inside, ['package.json', ...inside]]) {
+    assert.deepEqual(await checkDependencies(dir, shas[0]!, shas[1]!, changed, fetchJson, NOW), []);
+  }
+  assert.equal(stats.calls, 0);
+});
+
+test('a package from another source is reported without a lookup', T, async (t) => {
+  const { dir, shas } = makeRepo(t, [{ 'package.json': '{}' }, { 'package.json': '{"dependencies":{"left":"github:o/r"}}' }]);
+  const { stats, fetchJson } = counting();
+  const findings = await checkDependencies(dir, shas[0]!, shas[1]!, ['package.json'], fetchJson, NOW);
+  assert.deepEqual([findings.length, stats.calls], [1, 0]);
+  assert.match(findings[0]!.message, /github:o\/r/);
+});
+
+test('package-lock.json is read, and the age of a package is measured from `now`', T, async (t) => {
+  const lock = (packages: object) => JSON.stringify({ lockfileVersion: 3, packages });
+  const { dir, shas } = makeRepo(t, [{ 'package-lock.json': lock({}) }, { 'package-lock.json': lock({ 'node_modules/left': { version: '1.0.0' } }) }]);
+  const { fetchJson } = counting(async () => ({ status: 200, body: { versions: { '1.0.0': {} }, time: { '1.0.0': '2025-12-30T00:00:00.000Z' } } }));
+  const findings = await checkDependencies(dir, shas[0]!, shas[1]!, ['package-lock.json'], fetchJson, NOW);
+  assert.equal(findings.length, 1);
+  assert.match(findings[0]!.message, /^left@1\.0\.0: .*less than 7 days ago/);
+});
+
+test('a ref that looks like a git option is never taken for one', T, async (t) => {
+  const { dir, shas } = leftRepo(t);
+  const { fetchJson } = counting();
+  for (const [base, head] of [['--name-status', shas[1]!], [shas[0]!, '--name-status']]) {
+    const findings = await checkDependencies(dir, base!, head!, ['package.json'], fetchJson, NOW);
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]!.message, /could not be checked: .*Not a valid object name --name-status/s);
+  }
+});
