@@ -34,6 +34,9 @@ function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/** Queue key for a mirror's `git worktree` commands; its own key so a slow fetch in `ensureMirror` doesn't hold up stages. */
+const worktreesOf = (mirror: string) => `${mirror}#worktrees`;
+
 /**
  * Factory-owned bare mirror. The user's own checkout is never modified.
  *
@@ -82,7 +85,7 @@ export async function createWorktree(mirror: string, dir: string, branch: string
   if (existsSync(dir)) throw new Error(`worktree dir already exists: ${dir}`);
   mkdirSync(resolve(dir, '..'), { recursive: true });
   const target = branch ? ['-B', branch] : ['--detach'];
-  await gitOk(mirror, ['worktree', 'add', '--quiet', ...target, dir, baseRef]);
+  await serialized(worktreesOf(mirror), () => gitOk(mirror, ['worktree', 'add', '--quiet', ...target, dir, baseRef]));
   return dir;
 }
 
@@ -92,10 +95,10 @@ export async function treeFiles(mirror: string, ref: string): Promise<string[]> 
 }
 
 export async function removeWorktree(mirror: string, dir: string): Promise<void> {
-  await git(mirror, ['worktree', 'remove', '--force', dir]);
+  await serialized(worktreesOf(mirror), () => git(mirror, ['worktree', 'remove', '--force', dir]));
   // A process that is still exiting can add files while the tree is being deleted (ENOTEMPTY), so retry.
   if (existsSync(dir)) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  await git(mirror, ['worktree', 'prune']);
+  await serialized(worktreesOf(mirror), () => git(mirror, ['worktree', 'prune']));
 }
 
 /** Plant decoy credentials carrying the canary. Any read or leak of them is a tripwire. */
