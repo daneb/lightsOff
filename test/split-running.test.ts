@@ -70,7 +70,7 @@ test('AC1: one split per work item at a time, other items split in parallel, and
   await settle();
   assert.equal(callsFor(gate, 'alpha'), 1);
   gate.release(); await until(() => ended(deps, a), 'A split ended');
-  await settle();
+  await f.idle(30_000);
   await f.reply(a, 'Please split it again.');
   await until(() => callsFor(gate, 'alpha') === 2, 'second architect call for A');
   await f.idle(30_000);
@@ -80,7 +80,7 @@ test('AC1-failure: after a failed split the item is no longer in progress and ca
   gate.fail = true;
   await assert.rejects(f.reply(id, 'too early'), is409);
   gate.release(); await until(() => has(deps, id, 'work.rejected'), 'work.rejected');
-  await settle(); gate.fail = false;
+  await f.idle(30_000); gate.fail = false;
   await f.reply(id, 'Please try the split again.');
   await until(() => callsFor(gate, 'alpha') === 2, 'new architect call');
   await f.idle(30_000);
@@ -97,7 +97,7 @@ test('AC2: reply, draftSpec and acceptSpec are refused with 409 while a split is
 test('AC2-after: reply, draftSpec and acceptSpec are not refused once the split has ended', T, async () => {
   const { deps, gate, f, id } = await splitting('alpha');
   gate.release(); await until(() => ended(deps, id), 'split ended');
-  await settle();
+  await f.idle(30_000);
   await f.draftSpec(id); await f.acceptSpec(id);
   await f.idle(30_000);
   await f.reply(id, 'One more detail.');
@@ -109,10 +109,11 @@ test('AC3: a rejected proposeSplit is logged with the work id, raises no unhandl
   const error = t.mock.method(console, 'error', () => undefined);
   const append = deps.ledger.append.bind(deps.ledger);
   deps.ledger.append = ((e: { type: string }) => { if (['work.split.proposed', 'work.rejected'].includes(e.type)) throw new Error('disk full'); return append(e as any); }) as any;
-  gate.release(); await settle();
+  const logged = () => error.mock.calls.some((c) => c.arguments.map(String).join(' ').includes(id));
+  gate.release(); await until(logged, 'console.error to name the work id');
+  await settle(); // time for an unhandled rejection to show
   deps.ledger.append = append; process.off('unhandledRejection', onUnhandled);
   assert.deepEqual(unhandled, []);
-  assert.ok(error.mock.calls.some((c) => c.arguments.map(String).join(' ').includes(id)), 'console.error names the work id');
   await f.reply(id, 'Please try the split again.');
   await until(() => callsFor(gate, 'alpha') === 2, 'new architect call');
   await f.idle(30_000);
@@ -136,7 +137,8 @@ test('AC5: idle() stays pending while a split is in progress and resolves after 
 test('AC6-boot: a splitting work with no verified manifest is rejected on boot with a Setup message', T, async () => {
   const { deps, gate, f } = setup(false);
   const id = splitNeeded(deps);
-  f.boot(); await settle();
+  f.boot(); await until(() => has(deps, id, 'work.rejected'), 'work.rejected');
+  await settle();
   assertSetupRejection(deps, gate, id);
 });
 test('AC6-reply: a reply that leaves the work splitting with no verified manifest rejects it with a Setup message', T, async () => {
@@ -144,6 +146,7 @@ test('AC6-reply: a reply that leaves the work splitting with no verified manifes
   f.boot();
   const id = splitNeeded(deps);
   await f.reply(id, 'Any update?');
+  await until(() => has(deps, id, 'work.rejected'), 'work.rejected');
   await settle();
   assertSetupRejection(deps, gate, id);
 });
