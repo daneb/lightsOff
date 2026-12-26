@@ -266,8 +266,20 @@ export class Factory {
   approvePlan(workId: string) {
     this.#guard();
     if (this.#assessments.has(workId)) throw httpError(409, `work ${workId} is being assessed; approve its plan once the assessment has ended`);
+    if (supervisor.loadWork(this.deps, workId)?.status === 'rejected') throw httpError(409, `work ${workId} was rejected; reply to it for a new plan`);
     supervisor.approvePlan(this.deps, workId);
     this.#enqueue(workId);
+  }
+
+  declinePlan(workId: string): { ok: true } {
+    this.#guard();
+    const w = supervisor.loadWork(this.deps, workId);
+    if (!w) throw httpError(404, `unknown work ${workId}`);
+    if (this.#assessments.has(workId)) throw httpError(409, `work ${workId} is being assessed; decline its plan once the assessment has ended`);
+    if (w.status !== 'awaiting-approval') throw httpError(409, `work ${workId} has no plan awaiting approval (status: ${w.status})`);
+    this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.rejected', actor: 'user', payload: { reason: 'plan declined' } });
+    this.#say(workId, 'Plan declined: nothing was started. Reply here to change the request and get a new plan.');
+    return { ok: true };
   }
 
   approvePr(runId: string, ok: boolean) {

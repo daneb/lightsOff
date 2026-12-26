@@ -110,6 +110,7 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
   r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { background('spec draft', () => factory.draftSpec(p.id), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/accept-spec', (_q, _s, p) => { background('accept spec', () => factory.acceptSpec(p.id), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/approve', (_q, _s, p) => { factory.approvePlan(p.id); return { ok: true }; });
+  r.on('POST', '/api/work/:id/decline', (_q, _s, p) => factory.declinePlan(p.id));
   r.on('POST', '/api/work/:id/approve-split', (_q, _s, p) => { factory.approveSplit(p.id); return { ok: true }; });
   r.on('POST', '/api/work/:id/decline-split', (_q, _s, p) => factory.declineSplit(p.id));
   r.on('POST', '/api/runs/:id/approve-pr', (_q, _s, p, b) => { factory.approvePr(p.id, b.ok !== false); return { ok: true }; });
