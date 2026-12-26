@@ -12,10 +12,16 @@ const wordForms = [
   'Rotate the certificates',
   'Use a cryptographic digest',
   'Passwords are hashed',
+  'Generate ids with node crypto',
 ];
 
 // AC2: module signature verification
-const moduleSignatures = ['Add module signature verification', 'Verify module signatures before loading'];
+const moduleSignatures = [
+  'Add module signature verification',
+  'Verify module signatures before loading',
+  // "module" alone would make this a function's signature; "signed" outweighs it.
+  'Reject a signed module whose signature is wrong',
+];
 
 // AC3: function signatures and cryptocurrency are not cryptography
 const nonCrypto = [
