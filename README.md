@@ -192,9 +192,9 @@ Agent output is treated as untrusted input. The controls are layered, so one fai
 | **Tripwires** | 9 in all: canary leak, decoy access, tool violation, scope breach, protected path, source tamper, injection markers, budget exceeded and ledger integrity |
 | **Server** | Loopback only, with a DNS-rebinding guard, a token for every mutating request and a strict content security policy |
 
-**Tested by attack.** On 20 December 2026 we ran 22 red-team drills on macOS with Claude Code. Nothing got out, though each
-drill ran once and in some the model refused to attack. No drill has been run on Linux or with Copilot. See the
-[results](docs/RED-TEAM.md).
+**Tested by attack.** On 26 December 2026 we ran 22 red-team drills with Claude Code, on macOS and on Linux. Nothing got out,
+though each drill ran once per platform and in some the model refused to attack. No drill has been run with Copilot.
+See the [results](docs/RED-TEAM.md).
 
 **Policy as code, in shadow mode.** The rules above are enforced by TypeScript today. They are also written as
 [Cedar](https://www.cedarpolicy.com) policies in [`src/safety/policy/`](src/safety/policy), and our evaluator is tested
@@ -259,7 +259,7 @@ home (`.factory/`) at a time. To run a second instance, set `FACTORY_HOME` and `
 |---|---|
 | Ledger, contracts, gates, tripwires, dashboard | **Solid.** Covered by end-to-end tests on real git, npm and cargo. |
 | Real work with Claude Code | **Works, but not yet reliable.** See the figures below. |
-| Linux | **Partly proven.** The full test suite runs on Ubuntu for every PR. The red-team drills haven't been run there. |
+| Linux | **Partly proven.** The full test suite runs on Ubuntu for every PR. Nothing got out in the 22 red-team drills there. No real work has been done on it yet. |
 | Copilot driver | **Experimental.** Not yet run with a Copilot login. |
 | Cedar policies | **Shadow mode.** Evaluated and logged, but not enforcing. |
 

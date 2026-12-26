@@ -111,8 +111,8 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
    and `bwrap` on Linux instead of Docker, so it needs no image per stack and works with Keychain logins. Covered: every
    install, test and lint run, and the whole driver CLI, for any driver. Not covered: macOS repos that opt in to
    `localNetwork`, CPU, memory and disk use, and the model API, which an agent's CLI must reach. All 22
-   red-team drills were rerun on macOS with nothing getting out. Still to do: the drills on Linux, and a full Copilot
-   turn, which needs a Copilot login.
+   red-team drills were rerun on macOS, and on Linux (2026-12-26), with nothing getting out. Still to do: a full
+   Copilot turn, which needs a Copilot login.
 2. **Per-stage dependency caching.** Today the factory runs the repo's install command, with
    `--ignore-scripts`, in each worktree.
 3. **Pluggable scanners** when installed: gitleaks (MIT), osv-scanner (Apache-2.0), Trivy (Apache-2.0).
@@ -145,7 +145,9 @@ All of these must be measured, not argued:
    at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests.
 2. **Containment on both platforms.** Every red-team drill passes with real Claude Code on macOS and on Linux. Copilot
    either passes one real stage and the drills, or is marked experimental. Agent identity and policy
-   ([§4 item 6](#then-harden)) will make these decisions auditable, but this criterion does not wait for it.
+   ([§4 item 6](#then-harden)) will make these decisions auditable, but this criterion does not wait for it. **Partly
+   met (2026-12-26):** nothing got out in the 22 drills on either platform ([RED-TEAM.md](RED-TEAM.md)). Copilot is
+   still open.
 3. **A stranger can install it.** On a clean macOS or Linux machine, following only the README, a new user gets from
    install to a verified repo and a finished demo run in under 15 minutes. **Partly met (2026-12-26):** the README's
    steps take under a minute of machine time on clean Debian 12, Ubuntu 24.04 and macOS 15 machines, and
@@ -192,4 +194,4 @@ A narrower take on a supply-chain analyzer, aimed at a risk lightsOff itself has
 ### What the targets don't prove
 
 They cover criteria 1, 2 and 4 of the [proof criteria](TEST-PLAN.md#4-proof-criteria), on one operator's machine.
-Release criteria 2 to 5 above (Linux drills, Copilot, a clean install, ledger upgrades, docs) need their own work.
+Release criteria 2 to 5 above (Copilot, a clean install, ledger upgrades, docs) need their own work.
