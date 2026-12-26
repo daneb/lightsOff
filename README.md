@@ -72,7 +72,13 @@ The demo uses simulated agents, so it needs no API key and costs nothing. The sa
 * macOS or Linux
 * [Node.js](https://nodejs.org) 24 or later, [pnpm](https://pnpm.io) 10 or later, and git
 * Linux only: [bubblewrap](https://github.com/containers/bubblewrap) (`sudo apt install bubblewrap`) for the
-  [sandbox](docs/SECURITY.md#the-sandbox). On Ubuntu 24.04 and later, AppArmor must also allow it to create user namespaces.
+  [sandbox](docs/SECURITY.md#the-sandbox). Ubuntu 24.04 blocks it until you turn on the AppArmor profile Ubuntu ships for it:
+
+  ```bash
+  sudo apt install bubblewrap apparmor-profiles
+  sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+  sudo systemctl reload apparmor
+  ```
 
 ### Install and run
 

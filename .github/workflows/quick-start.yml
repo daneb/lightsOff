@@ -1,0 +1,55 @@
+name: Quick start
+
+# Can someone new get lightsOff running from the README alone? Runs its commands on clean machines, then its demo.
+# Not part of CI on PRs, because Mac runners are scarce (see macos.yml).
+on:
+  schedule:
+    - cron: '43 4 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'README.md'
+      - 'package.json'
+      - 'scripts/make-demo-repo.sh'
+      - '.github/quick-start.mjs'
+      - '.github/workflows/quick-start.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick-start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    # The release criterion: install to a finished demo run in under 15 minutes.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The oldest versions the README allows.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The README's Ubuntu commands, as printed
+        if: runner.os == 'Linux'
+        run: |
+          echo 'APT::Get::Assume-Yes "true";' | sudo tee /etc/apt/apt.conf.d/90assume-yes
+          sudo apt-get update -qq
+          node .github/quick-start.mjs --ubuntu-commands | tee ubuntu.sh
+          bash -euo pipefail ubuntu.sh
+      - run: pnpm run setup
+      - name: The README's demo
+        shell: bash
+        run: |
+          pnpm start > server.log 2>&1 &
+          node .github/quick-start.mjs || { cat server.log; exit 1; }

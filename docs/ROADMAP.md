@@ -147,7 +147,9 @@ All of these must be measured, not argued:
    either passes one real stage and the drills, or is marked experimental. Agent identity and policy
    ([§4 item 6](#then-harden)) will make these decisions auditable, but this criterion does not wait for it.
 3. **A stranger can install it.** On a clean macOS or Linux machine, following only the README, a new user gets from
-   install to a verified repo and a finished demo run in under 15 minutes.
+   install to a verified repo and a finished demo run in under 15 minutes. **Partly met (2026-12-26):** the README's
+   steps take under a minute of machine time on clean Debian 12, Ubuntu 24.04 and macOS 15 machines, and
+   `.github/workflows/quick-start.yml` repeats them on the last two every week. Still to do: watch someone new do it by hand.
 4. **Upgrades keep history.** A ledger written by the previous release opens, verifies and replays in the new one.
 5. **The docs match the code.** README, [SECURITY.md](SECURITY.md), [STACKS.md](STACKS.md) and this page describe
    what the release actually does, including its limits.

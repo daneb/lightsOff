@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -147,4 +148,18 @@ test('the macOS tests run in their own workflow, never on a PR: GitHub cancels j
   assert.match(jobBlock(macos, 'test-macos'), /timeout-minutes:\s*\d+/);
   checks.permissions(macos);
   checks.pins(macos);
+});
+
+test('the quick start runs on clean Ubuntu and macOS machines, outside PRs, with the commands the README prints', () => {
+  const quick = read('.github/workflows/quick-start.yml');
+  assert.match(quick, /os: \[ubuntu-[\d.]+, macos-\d+\]/);
+  assert.match(quick, /^  schedule:/m);
+  assert.doesNotMatch(quick, /pull_request/);
+  assert.match(jobBlock(quick, 'quick-start'), /timeout-minutes: 15$/m);
+  checks.permissions(quick);
+  checks.pins(quick);
+
+  const printed = execFileSync(process.execPath, ['.github/quick-start.mjs', '--ubuntu-commands'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }).trim().split('\n');
+  assert.ok(printed.some((c) => c.startsWith('sudo apt install bubblewrap')), printed.join('\n'));
+  for (const command of printed) assert.ok(read('README.md').includes(`\n  ${command}\n`), `not in the README: ${command}`);
 });
