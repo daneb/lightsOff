@@ -53,6 +53,13 @@ test('repo-access probe event without a hint has no hint key at all', LIMIT, () 
   assert.equal('hint' in repo, false);
 });
 
+test('the blocked event carries the hint of each failed probe that has one', LIMIT, () => {
+  const blocked = factory.deps.ledger.all().find((e) => e.type === 'env.manifest.blocked')!.payload as { failed: Payload[] };
+  assert.deepEqual(blocked.failed.map((f) => [f.id, f.hint]), [['driver', probeHint(blocked.failed[0])], ['repo-access', undefined]]);
+  assert.ok(blocked.failed[0].hint);
+  assert.equal('hint' in blocked.failed[1], false);
+});
+
 test('Not ready yet message appends the hint after the failed driver detail', LIMIT, () => {
   assert.ok(notReady().includes('- **driver** (claude-code): spawn claude ENOENT (SSO attested by user) — Install Claude Code (the `claude` CLI) and make sure it is on PATH, then re-run verification.'), notReady());
 });

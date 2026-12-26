@@ -386,7 +386,7 @@ export async function verify(deps: FactoryDeps): Promise<boolean> {
     say(deps, `✅ **Landscape verified.** ${verifiedRepos.length} repo(s) are factory-ready with green baselines, using driver **${parsed.driver.name}**. Head to **Work** to submit a spec.`);
     return true;
   }
-  deps.ledger.append({ stream: STREAM, type: 'env.manifest.blocked', actor: 'agent:analyst', payload: { failed: failed.map((f) => ({ id: f.id, target: f.target, detail: f.detail })) } });
+  deps.ledger.append({ stream: STREAM, type: 'env.manifest.blocked', actor: 'agent:analyst', payload: { failed: failed.map((f) => ({ id: f.id, target: f.target, detail: f.detail, ...(f.hint ? { hint: f.hint } : {}) })) } });
   say(deps, `❌ **Not ready yet.** ${failed.length} required probe(s) failed:\n${failed.map((f) => `- **${f.id}** (${f.target}): ${f.detail}${f.hint ? ` — ${f.hint}` : ''}${f.output ? `\n\`\`\`\n${f.output}\n\`\`\`` : ''}`).join('\n')}\n\nFix these, edit the manifest if needed, and re-run verification.`);
   return false;
 }
