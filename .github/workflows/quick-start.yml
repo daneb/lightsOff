@@ -27,7 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15-intel]
+    # An Intel Mac, because arm64 ones are the scarcer kind (see macos.yml).
     runs-on: ${{ matrix.os }}
     # The release criterion: install to a finished demo run in under 15 minutes.
     timeout-minutes: 15
