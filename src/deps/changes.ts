@@ -97,13 +97,14 @@ function readPackageLock(path: string, text: string): Entry[] {
 const PNPM_KEY = /^ {2}([^ ].*?):(?:\s.*)?$/;
 const PNPM_TARBALL = /^ {4}resolution:.*\btarball:\s*([^,}\s]+)/;
 
-function pnpmKeyEntry(rawKey: string): Entry {
+function pnpmKeyEntry(rawKey: string): Entry | undefined {
   const key = rawKey.replace(/^'(.*)'$/, '$1');
   const at = key.indexOf('@', 1);
   if (at < 0) return makeEntry(key, '');
   const rest = key.slice(at + 1);
   const name = key.slice(0, at);
-  return rest.startsWith('https:') ? makeEntry(name, '', rest) : makeEntry(name, rest);
+  if (SKIPPED_PROTOCOLS.some((p) => rest.startsWith(p))) return undefined;
+  return SOURCE_PREFIXES.some((p) => rest.startsWith(p)) ? makeEntry(name, '', rest) : makeEntry(name, rest);
 }
 
 function readPnpmLock(text: string): Entry[] {
@@ -120,7 +121,7 @@ function readPnpmLock(text: string): Entry[] {
     const key = PNPM_KEY.exec(line);
     if (key) {
       current = pnpmKeyEntry(key[1] ?? '');
-      entries.push(current);
+      if (current) entries.push(current);
       continue;
     }
     const tarball = PNPM_TARBALL.exec(line);
