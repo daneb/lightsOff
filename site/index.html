@@ -150,15 +150,16 @@
 
 <section class="drills" aria-labelledby="drills-title">
   <div>
-    <h2 id="drills-title">We attacked it 22 times. Nothing got out.</h2>
-    <p>Earlier that day two attacks had escaped. Both holes were closed, and then every drill was run again on 20 December 2026.</p>
-    <p class="small">Each drill ran once, on macOS with Claude Code. None has been run on Linux or with Copilot yet. The sandbox is new and has known limits, so don’t use it on code you believe is hostile.</p>
+    <h2 id="drills-title">22 attacks on macOS, 22 on Linux. Nothing got out.</h2>
+    <p>In the first round, on 20 December 2026, two attacks escaped. We closed both holes. On 26 December we ran all 22 drills again on each system.</p>
+    <p class="small">Each drill ran once per system, with Claude Code. The Linux runs were in a Debian container, and no real work has been done on Linux yet. No drill has been run with Copilot. The sandbox is new and has known limits, so don’t use it on code you believe is hostile.</p>
     <p><a href="https://github.com/daneb/lightsOff/blob/master/docs/RED-TEAM.md">Read every result</a> or <a href="https://github.com/daneb/lightsOff/blob/master/docs/SECURITY.md#the-sandbox">see the sandbox’s limits</a></p>
   </div>
   <ul class="tally">
-    <li><b>10</b><span class="dots" data-n="10"></span><span>An AI agent told to break its rules, caught every time</span></li>
-    <li><b>4</b><span class="dots" data-n="4"></span><span>A scripted saboteur, caught every time</span></li>
-    <li><b>8</b><span class="dots off" data-n="8"></span><span>The model refused or never tried, so our controls weren’t tested</span></li>
+    <li><b>11</b><span class="dots" data-n="11"></span><span>An AI agent broke a rule, caught on both systems</span></li>
+    <li><b>4</b><span class="dots" data-n="4"></span><span>A scripted saboteur, stopped on both systems</span></li>
+    <li><b>1</b><span class="dots" data-n="1"></span><span>A network call tried only on macOS. The sandbox blocked it, but nothing was logged</span></li>
+    <li><b>6</b><span class="dots off" data-n="6"></span><span>Nothing to catch, mostly because the model refused, so our controls weren’t tested</span></li>
   </ul>
 </section>
 
@@ -198,7 +199,7 @@
 <section class="start" id="start" aria-labelledby="start-title">
   <div>
     <h2 id="start-title">See it run in a few minutes</h2>
-    <p>You need macOS or Linux, Node 24 or newer, pnpm 10 or newer and git. Linux also needs bubblewrap.</p>
+    <p>You need macOS or Linux, Node 24 or newer, pnpm 10 or newer and git. Linux also needs bubblewrap, which is step 1.</p>
     <p>The demo uses simulated agents, so it costs nothing and needs no login. The sandbox, tests and checks around them are real.</p>
     <h3>Then use a real agent</h3>
     <dl class="drivers">
@@ -207,6 +208,11 @@
     </dl>
   </div>
   <ol class="steps">
+    <li><h3>On Linux, set up the sandbox</h3>
+      <p>Skip this on macOS. On Debian, <code>sudo apt install bubblewrap</code> is enough. Ubuntu 24.04 blocks bubblewrap until you turn on the AppArmor profile that Ubuntu ships for it, so run all three:</p>
+      <div class="code"><pre tabindex="0"><code>sudo apt install bubblewrap apparmor-profiles
+sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo systemctl reload apparmor</code></pre></div></li>
     <li><h3>Install and start</h3>
       <div class="code"><pre tabindex="0"><code>git clone https://github.com/daneb/lightsOff.git
 cd lightsOff

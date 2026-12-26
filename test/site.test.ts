@@ -47,6 +47,18 @@ test('the run figures add up and match the README and the roadmap', () => {
   assert.match(read('docs/ROADMAP.md'), /78 of 132 counted runs completed \(59%\)/);
 });
 
+test('the drill tally covers all 22 drills, and each row of dots matches its figure', () => {
+  const rows = [...html.matchAll(/<li><b>(\d+)<\/b><span class="dots(?: off)?" data-n="(\d+)">/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  for (const [figure, dots] of rows) assert.equal(dots, figure);
+  assert.equal(rows.reduce((a, [figure]) => a + figure, 0), 22);
+});
+
+test('the site gives the same Ubuntu sandbox commands as the README', () => {
+  const commands = [...read('README.md').matchAll(/^ {2}(sudo .+)$/gm)].map((m) => m[1]);
+  assert.equal(commands.length, 3);
+  assert.ok(html.includes(commands.join('\n')));
+});
+
 test('each bar in the port chart is as long as the score beside it', () => {
   const rows = [...html.matchAll(/<rect width="(\d+)".*?<td>(\d+)<\/td>/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.equal(rows.length, 10);
