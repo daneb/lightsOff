@@ -152,7 +152,7 @@ test('the macOS tests run in their own workflow, never on a PR: GitHub cancels j
 
 test('the quick start runs on clean Ubuntu and macOS machines, outside PRs, with the commands the README prints', () => {
   const quick = read('.github/workflows/quick-start.yml');
-  assert.match(quick, /os: \[ubuntu-[\d.]+, macos-\d+\]/);
+  assert.match(quick, /os: \[ubuntu-[\d.]+, macos-\d+-intel\]/);
   assert.match(quick, /^  schedule:/m);
   assert.doesNotMatch(quick, /pull_request/);
   assert.match(jobBlock(quick, 'quick-start'), /timeout-minutes: 15$/m);
