@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, get, post } from '../api';
 import { Badge, Empty, Panel } from '../components/ui';
+import { singleFlight } from '../single-flight';
 
 interface BacklogItem { number: number; url: string; title: string; labels: string[]; triaged: boolean; type?: string; priority?: string; size?: string }
 interface TriageResult { number: number; status: string; labelsAdded: string[]; error?: string }
@@ -12,38 +13,9 @@ export function Backlog({ state, go }: { state: any; go: (p: string) => void }) 
   const repos: any[] = state.setup.manifest?.repos ?? [];
   const [picked, setPicked] = useState('');
   const repoId: string | undefined = picked || repos[0]?.id;
-  const [items, setItems] = useState<BacklogItem[] | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [startError, setStartError] = useState('');
-  const [triaging, setTriaging] = useState(false);
-  const [triageError, setTriageError] = useState('');
-  const [results, setResults] = useState<TriageResult[]>([]);
-
-  const load = useCallback(() => {
-    if (!repoId) return;
-    setLoadError('');
-    get<BacklogItem[]>(`/api/backlog/${repoId}`)
-      .then(setItems)
-      .catch((e) => { setItems(null); setLoadError(messageOf(e)); });
-  }, [repoId]);
-  useEffect(() => { setItems(null); setResults([]); setTriageError(''); setStartError(''); load(); }, [load]);
-
-  const start = async (it: BacklogItem) => {
-    setStartError('');
-    try { const { id } = await post('/api/work/from-issue', { repoId, issue: `#${it.number}` }); go(`work/${id}`); }
-    catch (e) { setStartError(messageOf(e)); }
-  };
-
-  const triage = async () => {
-    if (!repoId || triaging) return;
-    setTriaging(true); setTriageError('');
-    try { const { results } = await post<{ repoId: string; results: TriageResult[] }>(`/api/backlog/${repoId}/triage`, { limit: TRIAGE_LIMIT }); setResults(results); load(); }
-    catch (e) { setTriageError(e instanceof ApiError && e.status === 409 ? 'A triage is already running' : messageOf(e)); }
-    finally { setTriaging(false); }
-  };
 
   return (
-    <Panel title="Backlog" right={<button className="btn" disabled={triaging || !repoId} onClick={triage}>{triaging ? 'Triaging…' : 'Triage untriaged'}</button>}>
+    <Panel title="Backlog">
       <div className="form">
         <label>Repository
           <select value={repoId ?? ''} onChange={(e) => setPicked(e.target.value)}>
@@ -52,6 +24,47 @@ export function Backlog({ state, go }: { state: any; go: (p: string) => void }) 
           </select>
         </label>
       </div>
+      {repoId && <RepoBacklog key={repoId} repoId={repoId} go={go} />}
+    </Panel>
+  );
+}
+
+function RepoBacklog({ repoId, go }: { repoId: string; go: (p: string) => void }) {
+  const [items, setItems] = useState<BacklogItem[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [startError, setStartError] = useState('');
+  const [startOnce] = useState(singleFlight);
+  const [starting, setStarting] = useState(false);
+  const [triaging, setTriaging] = useState(false);
+  const [triageError, setTriageError] = useState('');
+  const [results, setResults] = useState<TriageResult[]>([]);
+
+  const load = useCallback(() => {
+    setLoadError('');
+    get<BacklogItem[]>(`/api/backlog/${repoId}`)
+      .then(setItems)
+      .catch((e) => { setItems(null); setLoadError(messageOf(e)); });
+  }, [repoId]);
+  useEffect(() => { load(); }, [load]);
+
+  const start = (it: BacklogItem) => startOnce(async () => {
+    setStarting(true); setStartError('');
+    try { const { id } = await post('/api/work/from-issue', { repoId, issue: `#${it.number}` }); go(`work/${id}`); }
+    catch (e) { setStartError(messageOf(e)); }
+    finally { setStarting(false); }
+  });
+
+  const triage = async () => {
+    if (triaging) return;
+    setTriaging(true); setTriageError('');
+    try { const { results } = await post<{ repoId: string; results: TriageResult[] }>(`/api/backlog/${repoId}/triage`, { limit: TRIAGE_LIMIT }); setResults(results); load(); }
+    catch (e) { setTriageError(e instanceof ApiError && e.status === 409 ? 'A triage is already running' : messageOf(e)); }
+    finally { setTriaging(false); }
+  };
+
+  return (
+    <>
+      <div><button className="btn" disabled={triaging} onClick={triage}>{triaging ? 'Triaging…' : 'Triage untriaged'}</button></div>
       {triageError && <div className="xs no">{triageError}</div>}
       {results.length > 0 && (
         <ul className="xs">{results.map((r) => (
@@ -68,11 +81,11 @@ export function Backlog({ state, go }: { state: any; go: (p: string) => void }) 
               <td className="mono"><a href={it.url} target="_blank" rel="noreferrer">#{it.number}</a></td>
               <td>{it.title}</td><td>{it.type ?? '—'}</td><td>{it.priority ?? '—'}</td><td>{it.size ?? '—'}</td>
               <td>{it.labels.map((l) => <Badge key={l}>{l}</Badge>)}</td>
-              <td><button className="btn" onClick={() => start(it)}>Start</button></td>
+              <td><button className="btn" disabled={starting} onClick={() => start(it)}>Start</button></td>
             </tr>
           ))}</tbody>
         </table>
       )}
-    </Panel>
+    </>
   );
 }
