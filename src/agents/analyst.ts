@@ -225,8 +225,14 @@ export function removeRepo(deps: FactoryDeps, id: string): number {
   return next.repos.length;
 }
 
-export function editDraft(deps: FactoryDeps, draft: DraftManifest): void {
-  deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'user', payload: { draft } });
+/** Record an edited draft, refusing anything that is not a complete environment manifest. */
+export function editDraft(deps: FactoryDeps, draft: unknown): void {
+  const checked = EnvironmentManifest.safeParse(draft);
+  if (!checked.success) {
+    const issues = checked.error.issues.map((i) => `${i.path.join('.') || 'draft'}: ${i.message}`);
+    throw new SetupInputError(`the draft is not a complete environment manifest: ${issues.join('; ')}`);
+  }
+  deps.ledger.append({ stream: STREAM, type: 'env.manifest.drafted', actor: 'user', payload: { draft: checked.data } });
 }
 
 interface Probe {
