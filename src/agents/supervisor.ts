@@ -75,7 +75,7 @@ export function scopeRubric(request: string, repo: RepoSpec | undefined, spec?: 
 
 const RISK_DOMAINS: Array<[string, RegExp, number]> = [
   ['authentication / session', /\b(auth|login|logout|password|session|token|oauth|sso|jwt)\b/i, 2],
-  ['cryptography', /\b(crypt|encrypt|decrypt|sign(ing|ature)|hash(ing)?|tls|certificate)\b/i, 2],
+  ['cryptography', /\b(crypt(?:o(?:graph\w*)?)?|(?:en|de)crypt\w*|sign(?:ing|atures?)|hash(?:ing|es|ed)?|tls|certificates?)\b/i, 2],
   ['payments / billing', /\b(payment|billing|invoice|charge|refund|stripe)\b/i, 2],
   ['data migration / schema', /\b(migration|schema|database|ddl|backfill)\b/i, 2],
   ['concurrency', /\b(concurren|race condition|thread|lock|queue|async worker)\b/i, 1],
@@ -145,7 +145,8 @@ function blankWholeLines(text: string, line: string): string {
 }
 
 const PARAM_SENSE = /\b(?:functions?|methods?|arguments?|parameters?|keywords?|modules?|upstream(?:['’]s)?)\b/i;
-const CRYPTO_SENSE = /\b(?:webhooks?|tokens?|keys?|certificates?|requests?|payloads?)\b/i;
+const CRYPTO_SENSE =
+  /\b(?:webhooks?|tokens?|keys?|certificates?|requests?|payloads?|signed|signing|cryptograph\w*|signatures? (?:verification|validation|checks?)|verif(?:y|ies|ying) (?:the )?module signatures?)\b/i;
 
 /** Blank (same length) "signature" in clauses about function parameters (e.g. "upstream's signature"), unless the clause is crypto-sense. */
 export function blankParameterSignatures(text: string): string {
