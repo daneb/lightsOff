@@ -116,7 +116,7 @@ for (const [grants, decision, says] of PLANS) {
     const r = await work(undefined, grants);
     const decided = of(r.work, 'policy.decided');
     assert.deepEqual(decided.map((e) => [e.actor, e.payload.check, e.payload.decision, e.payload.policyHash]), [['factory:policy', 'start', decision, r.hash]]);
-    assert.ok(decided[0].seq > of(r.work, 'work.plan.proposed')[0].seq);
+    assert.ok(decided[0].seq < of(r.work, 'work.plan.proposed')[0].seq);
     assert.ok(of(r.work, 'work.message').some((e) => says.test(String(e.payload.text))));
     assert.deepEqual(of(r.work, 'policy.mismatch'), []);
   });
