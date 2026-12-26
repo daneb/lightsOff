@@ -65,7 +65,7 @@ export function factsLine(facts: AssessmentFacts): string {
 
 export async function retryAssessment(post: PostFn, runId: string): Promise<RetryResult> {
   try {
-    await post(`/api/runs/${runId}/assessment`);
+    await post(`/api/runs/${encodeURIComponent(runId)}/assessment`);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message ?? String(e) };

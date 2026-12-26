@@ -29,9 +29,12 @@ function RetryButton({ runId }: { runId: string }) {
   const onRetry = async () => {
     setBusy(true);
     setError('');
-    const result = await retryAssessment(post, runId);
-    if (!result.ok) setError(result.error);
-    setBusy(false);
+    try {
+      const result = await retryAssessment(post, runId);
+      if (!result.ok) setError(result.error);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <>
