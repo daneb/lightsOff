@@ -193,3 +193,18 @@ test('AC13: POPULAR is exactly the listed 153 names in order', T, () => {
   assert.equal(POPULAR.length, 153);
   assert.deepEqual([...POPULAR], POPULAR_TEXT.split(' '));
 });
+
+test('a login or token in a source URL stays out of the finding, and the rest of the URL stays in', T, () => {
+  const secret = ['not', 'a', 'real', 'one'].join('-'); // built here, so no scanner takes it for a credential
+  for (const [resolved, shown] of [
+    [`git+https://user:${secret}@git.example/o/r.git#main`, 'git+https://git.example/o/r.git#main'],
+    [`https://${secret}@files.example/a.tgz`, 'https://files.example/a.tgz'],
+    [`https://files.example/a.tgz?token=${secret}#x`, 'https://files.example/a.tgz#x'],
+    ['git@git.example:o/r.git', 'git@git.example:o/r.git'],
+    ['https://files.example/@scope/a.tgz', 'https://files.example/@scope/a.tgz'],
+  ]) {
+    const [f] = dependencyFindings([{ name: 'a', version: '', direct: true, resolved }], new Map(), NOW);
+    assert.ok(f.message.includes(shown), f.message);
+    assert.ok(!f.message.includes(secret), f.message);
+  }
+});

@@ -26,7 +26,7 @@ function findingsFor(change: DependencyChange, facts: PackageFacts | undefined, 
   });
 
   if (change.resolved !== undefined) {
-    return [finding('high', `comes from ${change.resolved}, not the npm registry`, 'Check that this source is trusted, or use the registry version.')];
+    return [finding('high', `comes from ${withoutSecrets(change.resolved)}, not the npm registry`, 'Check that this source is trusted, or use the registry version.')];
   }
   if (!facts || facts.error !== undefined) {
     const reason = facts?.error !== undefined ? `: ${facts.error}` : '';
@@ -53,6 +53,11 @@ function findingsFor(change: DependencyChange, facts: PackageFacts | undefined, 
     out.push(finding('medium', 'runs a script on install', 'Review the install script before merging.'));
   }
   return out;
+}
+
+/** A source may carry a login or token in its URL. Findings are stored and shown, so leave those parts out. */
+function withoutSecrets(source: string): string {
+  return source.replace(/\/\/[^/]*@/, '//').replace(/\?[^#]*/, '');
 }
 
 function lookalikeOf(name: string): string | undefined {
