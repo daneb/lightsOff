@@ -17,7 +17,7 @@ beforeEach(() => {
   writeFileSync(log, '');
   mkdirSync(join(base, 'bin'));
   const script = join(base, 'bin', 'git');
-  writeFileSync(script, `#!/bin/sh\nif [ "$1" = worktree ]; then\n  echo + >> '${log}'; sleep 0.1; '${realGit}' "$@"; c=$?; echo - >> '${log}'; exit $c\nfi\nexec '${realGit}' "$@"\n`);
+  writeFileSync(script, `#!/bin/sh\nif [ "$1" = worktree ]; then\n  echo + >> '${log}'; sleep 0.5; '${realGit}' "$@"; c=$?; echo - >> '${log}'; exit $c\nfi\nexec '${realGit}' "$@"\n`);
   chmodSync(script, 0o755);
   savedPath = process.env.PATH;
   process.env.PATH = `${join(base, 'bin')}${delimiter}${savedPath ?? ''}`;
