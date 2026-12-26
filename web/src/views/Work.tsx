@@ -155,6 +155,7 @@ function WorkDetail({ w, works, go }: { w: any; works: Record<string, any>; go: 
             <div className="chips">{w.plan.stages.map((s: string) => <Badge key={s} tone="sky">{s} {w.plan.drivers[s] ? `· ${w.plan.drivers[s]}` : ''}</Badge>)}</div>
             <div className="xs dim">≤ {w.plan.maxSlices} slice(s) · ≤ {w.plan.budgets.maxChangedLines} lines / {w.plan.budgets.maxFiles} files per PR</div>
             {w.status === 'awaiting-approval' && <button className="btn primary" onClick={() => post(`/api/work/${w.id}/approve`)}>Approve plan & dispatch</button>}
+            {w.status === 'awaiting-approval' && <button className="btn" onClick={() => post(`/api/work/${w.id}/decline`)}>Decline plan</button>}
           </Panel>
         )}
         {w.spec && !w.specAccepted && (
