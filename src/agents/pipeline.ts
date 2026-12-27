@@ -19,7 +19,7 @@ import { agentRepo, runRepoCommand } from '../sandbox/runs.ts';
 import { sandboxState } from '../sandbox/sandbox.ts';
 import { commitStage, createWorktree, ensureMirror, hashFiles, insideWorktree, pushBranch, quarantine, rangeDiff, removeWorktree, repoMap, resolveRef, sourceFingerprint, trackedFiles, treeFiles, workingDiff } from '../sandbox/workspace.ts';
 import { policyEvents, runAudit } from './auditor.ts';
-import { shadowChanges, shadowGates, shadowMerge, type ChangeFacts, type Shadow } from './shadow.ts';
+import { refusedChanges, shadowChanges, shadowGates, shadowMerge, type ChangeFacts, type Shadow } from './shadow.ts';
 import { shadowConnections } from './shadow-network.ts';
 import { closingLines, commentOnIssueOnce, type MergeDecisionSummary } from './issues.ts';
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
@@ -184,7 +184,7 @@ async function stage<T>(
       const tripsBefore = o.monitor.trips.length;
       o.monitor.checkDiff(d);
       const decisions = changeFacts
-        ? shadowChanges(shadowOf(ctx), { ...changeFacts, files: d.files.map((f) => f.path) }, o.monitor.trips.slice(tripsBefore))
+        ? shadowChanges(shadowOf(ctx), { ...changeFacts, files: d.files.map((f) => f.path) }, o.monitor.trips.slice(tripsBefore), (t) => o.monitor.trip(t))
         : [];
       if (o.monitor.halted) throw new Halt(`tripwire: ${o.trips.map((t) => t.id).join(', ')}`);
       const gs: GateResult[] = [];
@@ -193,6 +193,8 @@ async function stage<T>(
       }
       if (o.ok && after) for (const g of await after(dir, o, stageId)) gs.push(gateEvent(ctx, stageId, role, g));
       shadowGates(shadowOf(ctx), { stageId, role }, decisions, gs);
+      const refused = refusedChanges(d.files.map((f) => f.path), decisions, gs);
+      if (refused) gs.push(gateEvent(ctx, stageId, role, refused));
       return { diff: d, gates: gs };
     };
     let diff: Awaited<ReturnType<typeof workingDiff>>;

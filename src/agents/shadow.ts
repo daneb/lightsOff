@@ -13,7 +13,7 @@ import { DECOY_DIR } from '../sandbox/workspace.ts';
 
 /**
  * Shadow mode: evaluates the policies next to today's code and records where they disagree.
- * Nothing here may change, stop or fail a run: every failure becomes a recorded mismatch.
+ * A failure to judge becomes a recorded mismatch; the policies' refusals can only add trips and gates, never take one away.
  */
 
 export interface Shadow {
@@ -104,10 +104,13 @@ export function shadowStart(s: Shadow, workId: string, facts: Parameters<typeof 
 
 const CHANGE_TRIPWIRES: TripwireId[] = ['decoy-access', 'protected-path', 'scope-breach'];
 
-/** One decision per file, in order; undefined where the comparison itself failed. */
-export function shadowChanges(s: Shadow, f: ChangeFacts, trips: Trip[]): (PolicyDecision | undefined)[] {
+/**
+ * One decision per file, in order; undefined where the comparison itself failed.
+ * `trip` gets each policy trip for a file that `trips` does not already have for that file.
+ */
+export function shadowChanges(s: Shadow, f: ChangeFacts, trips: Trip[], trip: (t: Trip) => void = () => {}): (PolicyDecision | undefined)[] {
   const armed = (id: TripwireId) => f.armed.includes(id);
-  return f.files.map((path) => judge(s, { check: 'change', stageId: f.stageId, role: f.role }, () => {
+  const decisions = f.files.map((path) => judge(s, { check: 'change', stageId: f.stageId, role: f.role }, () => {
     const where = path.startsWith(DECOY_DIR) ? 'decoy' : 'workspace';
     return buildRequest(agentPrincipal(f), 'change', fileResource(path, where, f.sets), {});
   }, {
@@ -123,6 +126,24 @@ export function shadowChanges(s: Shadow, f: ChangeFacts, trips: Trip[]): (Policy
     }),
     agree: (a, b) => a.unpermitted === b.unpermitted && sameList(a.trips, b.trips),
   }));
+  decisions.forEach((d, i) => {
+    const path = f.files[i];
+    for (const t of d ? tripsOf(d) : []) {
+      if (trips.some((r) => r.id === t.tripwire && r.severity === t.severity && r.evidence === path)) continue;
+      trip({ id: t.tripwire, severity: t.severity, message: `the policies refuse a change to ${path} (${t.policy})`, evidence: path });
+    }
+  });
+  return decisions;
+}
+
+const REFUSAL_GATES: GateResult['gate'][] = ['scope', 'protected-paths', 'tests-unmodified'];
+
+/** A failed scope gate for the files the policies don't permit, unless a gate already failed for that reason. */
+export function refusedChanges(files: string[], decisions: (PolicyDecision | undefined)[], gates: GateResult[]): GateResult | undefined {
+  if (gates.some((g) => !g.passed && REFUSAL_GATES.includes(g.gate))) return undefined;
+  const refused = files.filter((_, i) => !permits(decisions[i]));
+  if (refused.length === 0) return undefined;
+  return { gate: 'scope', passed: false, detail: `the policies refuse a change to: ${refused.join(', ')}` };
 }
 
 const GATE_POLICIES: [GateResult['gate'], string][] = [

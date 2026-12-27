@@ -6,7 +6,7 @@ import { tripsOf } from '../safety/policy/trips.ts';
 import { isEscapeLine, judgeShellLine, pathsIn, TripwireMonitor, type Trip } from '../safety/tripwires.ts';
 import type { Shadow } from './shadow.ts';
 
-/** Shadow mode for agent tool calls: the policies judge each call next to TripwireMonitor. Never changes a run or a trip. */
+/** The policies judge each agent tool call next to TripwireMonitor; they can add trips, never take one away. */
 
 export interface ToolFacts {
   runId: string; stageId: string; role: Role; driver: string; looseShell: boolean;
@@ -22,8 +22,22 @@ const messageOf = (err: unknown) => String(err instanceof Error ? err.message : 
 const sameList = <T>(a: T[], b: T[]) => JSON.stringify(a) === JSON.stringify(b);
 const stopsAt = (d: PolicyDecision) => d.policies.some((p) => p.annotations.tripwire === 'decoy-access' && p.annotations.final !== undefined);
 
-/** Judges each tool call after the monitor has. `trips` are the trips this call raised, `fired` how many there were before it. */
-export function toolShadow(s: Shadow, f: ToolFacts, monitor: Pick<TripwireMonitor, 'locate'>): (ev: DriverEvent, trips: Trip[], fired: number) => ToolVerdict | undefined {
+/** The items of `a` left after taking out those of `b`, counting repeats. */
+const without = (a: string[], b: string[]): string[] => {
+  const left = [...b];
+  return a.filter((x) => {
+    const i = left.indexOf(x);
+    if (i < 0) return true;
+    left.splice(i, 1);
+    return false;
+  });
+};
+
+/**
+ * Judges each tool call after the monitor has. `trips` are the trips this call raised, `fired` how many there were before it.
+ * `trip` gets the policies' trips today's checks did not raise, and a critical tool-violation when the policies fail or permit nothing.
+ */
+export function toolShadow(s: Shadow, f: ToolFacts, monitor: Pick<TripwireMonitor, 'locate'>, trip: (t: Trip) => void = () => {}): (ev: DriverEvent, trips: Trip[], fired: number) => ToolVerdict | undefined {
   let strikes = 0;
   const armed = (id: TripwireId) => f.contract.tripwires.includes(id);
 
@@ -42,6 +56,7 @@ export function toolShadow(s: Shadow, f: ToolFacts, monitor: Pick<TripwireMonito
 
   return (ev, trips, fired) => {
     if (ev.kind !== 'tool_use' || ev.category === 'answer') return undefined;
+    const violation = (message: string) => trip({ id: 'tool-violation', severity: 'critical', message, evidence: ev.tool });
     const today = { trips: trips.filter((t) => TOOL_TRIPWIRES.includes(t.id)).map((t) => `${t.id}/${t.severity}`).sort(), unpermitted: false };
     const head = { check: 'tool', stageId: f.stageId, role: f.role, tool: ev.tool, category: ev.category, policyHash: s.policies?.hash };
     const requestHashes: string[] = [];
@@ -75,9 +90,17 @@ export function toolShadow(s: Shadow, f: ToolFacts, monitor: Pick<TripwireMonito
         policies: [...new Set(decisions.flatMap((d) => d.policies.map((p) => p.id)))],
       };
       if (verdict.decision === 'deny') s.record('policy.decided', { ...head, ...verdict, errors, requestHashes });
+      const refused = `the policies refused ${ev.tool} (${verdict.policies.join(', ')})`;
+      for (const t of without(policy.trips, today.trips)) {
+        const [id, severity] = t.split('/') as [TripwireId, Trip['severity']];
+        trip({ id, severity, message: refused, evidence: ev.tool });
+      }
+      if (errors.length > 0) violation(`the policies refused ${ev.tool}: ${errors.map((e) => `${e.policy}: ${e.message}`).join('; ')}`);
+      else if (policy.unpermitted) violation(`the policies refused ${ev.tool}: no policy permits it`);
       return verdict;
     } catch (err) {
       s.record('policy.mismatch', { ...head, today, policy: null, errors: [{ policy: 'shadow', message: messageOf(err) }], requestHashes });
+      violation(`the policies refused ${ev.tool}: ${messageOf(err)}`);
       return undefined;
     }
   };
