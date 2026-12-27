@@ -6,6 +6,7 @@ import { newSpanId, type SpanContext } from '../core/telemetry.ts';
 import { issue, summarize, type AgentContract, type IssuedContract } from '../contracts/contract.ts';
 import { systemPromptFor } from '../contracts/playbooks.ts';
 import { jsonSchemaFor } from '../contracts/schemas.ts';
+import { SHELL_FACTS, type ShellFacts } from '../drivers/claude-code.ts';
 import type { DriverEvent } from '../drivers/types.ts';
 import { schemaGate, type GateResult } from '../safety/gates.ts';
 import { redactSecrets } from '../safety/scanners.ts';
@@ -149,7 +150,8 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const identityAttrs = { 'agent.principal': who.principal, 'agent.credential_id': who.credentialId };
   let lastTextAt = 0;
 
-  // The policies judge tool calls, connections and `factory-run` calls; their refusals of tool calls raise trips, the others are blocked. A cancelled run records nothing more.
+  // The policies judge tool calls, connections and `factory-run` calls; their refusals of tool calls raise trips, the others are blocked.
+  // Claude Code's Bash calls are also asked about before they run, by its hook (shell-guard.ts), which blocks a refusal. A cancelled run records nothing more.
   const shadow: Shadow = {
     policies: deps.policies, blobs,
     record: (type, payload) => { if (!inv.signal?.aborted) ledger.append({ stream: inv.stream, type, actor: 'factory:policy', payload }); },
@@ -202,7 +204,9 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     outputKind: contract.output,
     outputJsonSchema: jsonSchemaFor(contract.output),
     cwd,
-    env: sandbox.env,
+    env: contract.shell.length
+      ? { ...sandbox.env, [SHELL_FACTS]: JSON.stringify({ ...agent, track: inv.track ?? '', grants, policyHash: deps.policies.hash } satisfies ShellFacts) }
+      : sandbox.env,
     exec: sandbox.exec,
     signal: inv.signal ? AbortSignal.any([abort.signal, inv.signal]) : abort.signal,
     onEvent,

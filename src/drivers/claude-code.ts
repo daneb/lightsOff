@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { FactoryConfig } from '../core/config.ts';
-import type { AgentContract } from '../contracts/contract.ts';
+import type { AgentContract, Role } from '../contracts/contract.ts';
 import { FILE_SLOT } from '../contracts/test-file.ts';
 import { exec } from '../sandbox/exec.ts';
 import { DECOY_DIR } from '../sandbox/workspace.ts';
@@ -20,22 +20,28 @@ export function categorize(tool: string): ToolCategory {
   return TOOL_CATEGORY[tool] ?? 'other';
 }
 
-const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+/** The environment variable through which the runtime gives the driver this stage's facts, as JSON, for shell-guard.ts. */
+export const SHELL_FACTS = 'FACTORY_SHELL_FACTS';
+
+/** What shell-guard.ts needs to ask the policies about a Bash call: who the agent is, and which policy set the run uses. */
+export interface ShellFacts { runId: string; stageId: string; role: Role; driver: string; looseShell: boolean; track: string; grants: string[]; policyHash: string }
+
+const shQuote =(s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Settings that run shell-guard.ts before every Bash call. `|| exit 2` blocks the call when the guard itself fails,
  * because the CLI treats any other exit code as a pass. It also lets the call through when a hook runs out of time, so
  * the limit is longer than the stage's own: the stage ends first. `--restricted` ignores the repo's settings, not these.
  */
-function shellGuardSettings(contract: AgentContract): string {
-  const policy = Buffer.from(JSON.stringify({ shell: contract.shell, shellFileGlobs: contract.shellFileGlobs })).toString('base64url');
+function shellGuardSettings(contract: AgentContract, facts?: ShellFacts): string {
+  const policy = Buffer.from(JSON.stringify({ shell: contract.shell, shellFileGlobs: contract.shellFileGlobs, facts })).toString('base64url');
   const command = `${shQuote(process.execPath)} ${shQuote(join(import.meta.dirname, 'shell-guard.ts'))} ${policy} || exit 2`;
   const timeout = Math.ceil(contract.budgets.timeoutMs / 1000) + 60;
   return JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout }] }] } });
 }
 
 /** Map a driver-neutral contract onto Claude Code CLI permission flags (least privilege). */
-export function claudeArgs(contract: AgentContract, schema: Record<string, unknown>, systemPrompt: string, model?: string): string[] {
+export function claudeArgs(contract: AgentContract, schema: Record<string, unknown>, systemPrompt: string, model?: string, facts?: ShellFacts): string[] {
   const tools = new Set<string>();
   const allow: string[] = [];
   const a = contract.tools.allow;
@@ -75,7 +81,7 @@ export function claudeArgs(contract: AgentContract, schema: Record<string, unkno
   ];
   if (allow.length) args.push('--allowedTools', ...allow);
   args.push('--disallowedTools', ...deny);
-  if (tools.has('Bash')) args.push('--settings', shellGuardSettings(contract));
+  if (tools.has('Bash')) args.push('--settings', shellGuardSettings(contract, facts));
   if (model) args.push('--model', model);
   return args;
 }
@@ -118,7 +124,9 @@ export class ClaudeCodeDriver implements Driver {
   }
 
   async run(req: DriverRequest): Promise<DriverResult> {
-    const args = claudeArgs(req.contract, req.outputJsonSchema, req.systemPrompt, this.#cfg.model);
+    const factsJson = req.env?.[SHELL_FACTS];
+    const facts = factsJson ? JSON.parse(factsJson) as ShellFacts : undefined;
+    const args = claudeArgs(req.contract, req.outputJsonSchema, req.systemPrompt, this.#cfg.model, facts);
     const usage = { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0 };
     let resultText = '';
     let structured: unknown;
