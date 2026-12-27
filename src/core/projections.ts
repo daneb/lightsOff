@@ -113,6 +113,8 @@ export interface WorkView {
   dependsOn?: string[];
   /** Child works created when this work's split was approved. */
   children?: { key: string; workId: string }[];
+  /** The issue picker started this work. */
+  picked?: true;
 }
 
 export interface FactoryState {
@@ -182,7 +184,7 @@ export class Projector {
     if (e.stream.startsWith('work:')) {
       const id = e.stream.slice(5);
       if (e.type === 'work.created') {
-        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.dependsOn ? { dependsOn: p.dependsOn } : {}) };
+        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.dependsOn ? { dependsOn: p.dependsOn } : {}), ...(p.picked === true ? { picked: true as const } : {}) };
         return;
       }
       const w = s.works[id];
