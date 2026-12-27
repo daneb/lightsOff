@@ -149,7 +149,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const identityAttrs = { 'agent.principal': who.principal, 'agent.credential_id': who.credentialId };
   let lastTextAt = 0;
 
-  // Shadow mode: the policies judge tool calls, connections and `factory-run` calls; a cancelled run records nothing more.
+  // The policies judge tool calls, connections and `factory-run` calls; their refusals of tool calls raise trips. A cancelled run records nothing more.
   const shadow: Shadow = {
     policies: deps.policies, blobs,
     record: (type, payload) => { if (!inv.signal?.aborted) ledger.append({ stream: inv.stream, type, actor: 'factory:policy', payload }); },
@@ -158,7 +158,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   const judgeTool = toolShadow(shadow, {
     ...agent, track: inv.track ?? '', contract,
     sets: { write: contract.fs.write, protected: protectedPaths, granted: grants, tests: inv.testGlobs ?? [], critical: inv.repo ? criticalPathsFor(config, inv.repo.id) : [] },
-  }, monitor);
+  }, monitor, (t) => monitor.trip(t));
 
   const onEvent = (ev: DriverEvent) => {
     const before = monitor.trips.length;
