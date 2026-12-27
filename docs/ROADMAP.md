@@ -177,15 +177,21 @@ has not been measured. The plan was:
   merged PR.
 * **Done when** every upstream test passes against the Rust build, and the wheel builds from a clean checkout.
 
-### Target 2: a dependency-change guard
+### Target 2: a dependency-change guard (npm part done)
 
 A narrower take on a supply-chain analyzer, aimed at a risk lightsOff itself has: agents adding dependencies.
+
+**Status (2026-12-27).** Every run now checks the npm packages its change adds, and fails on a suspicious one.
+[SECURITY.md](SECURITY.md#new-npm-packages) says what it catches and what it misses. lightsOff built it in five small items
+rather than one L item, so work splitting, design approval and the threat model still need a first real use. Still to
+do: checking before the package is installed, PyPI and crates.io, the CLI, and a way for a person to accept a flagged
+package. The plan was:
 
 * **What it does.** For a diff, it flags new or changed dependencies that don't exist in the registry, were published
   only days ago, have install scripts, have names very close to a popular package, or resolve to an unexpected
   registry in the lockfile. npm first, then PyPI and crates.io.
 * **Why this one.** AI agents sometimes name packages that don't exist, and attackers register those names.
-  lightsOff has no check for this today.
+  lightsOff had no check for this.
 * **Testable offline.** Fixture lockfiles and recorded registry responses, so tests repeat with no network.
 * **Run as an L item**, the first real use of work splitting, design approval and the threat model.
 * **Done when** it runs as a lightsOff gate on every slice that changes a manifest or lockfile, and works on its own

@@ -44,6 +44,7 @@ after gates pass.
 | Agent escapes workspace | Fresh worktree per stage, `--restricted` confines the file tools to the worktree, post-run scope gate on `git diff`, source-checkout integrity check (HEAD + status unchanged). |
 | Agent edits CI, hooks, build scripts | Protected-path tripwire: `.github/workflows/**`, `.git/**`, `**/.env*`, `package.json#scripts`, lockfiles without an approved dependency change. |
 | Prompt injection via repo content | Injection-marker tripwire on outputs, least knowledge (no secrets in context to leak), and every output gated and reviewed by separate agents with separate context. |
+| Agent adds a malicious or made-up npm package | The security step looks up every npm package a change adds, and a suspicious one fails the run. See [New npm packages](#new-npm-packages). |
 | Agent games tests | Test engineer and developer are separate agents. The developer's write scope excludes test paths, a "tests unmodified" gate re-hashes the test files, and red-then-green verification is run by the factory, not reported by the agent. |
 | Runaway cost or loop | `--max-turns`, `--max-budget-usd`, wall-clock timeout, output byte cap, review loop cap, then SIGKILL of the process group. |
 | Ledger tampering | Append-only triggers, hash chain verified on startup and at integration, blobs `0444`, chain head shown in the UI. |
@@ -91,6 +92,36 @@ gateways and toolchain folders, for every repo.
 Installs don't read your own `~/.npmrc`, so a private registry's address and login have to be given to the factory: add
 its host to `sandbox.installHosts`, and put an `.npmrc` in the repo's own home, `<factory home>/cache/<repo id>/home`.
 That repo's tests can read it, but have no network to send it over.
+
+## New npm packages
+
+When a slice changes a `package.json`, `package-lock.json` or `pnpm-lock.yaml`, the factory lists the npm packages and
+versions it adds and asks registry.npmjs.org about each one. A new version in a lockfile counts as added.
+
+The run fails if a package:
+
+* isn't in the registry
+* was published less than 7 days ago
+* comes from somewhere other than the npm registry, such as a git address
+* is named in a `package.json` and is one typing mistake away from a popular package
+* can't be checked, for example because the registry is offline or the change adds more than 1,000 packages
+
+A package that runs a script on install is reported, but doesn't fail the run.
+
+What it doesn't cover:
+
+* **What happens before the check.** It runs in the security step, after the tests and the review. By then the factory
+  may have installed the package, without its install scripts, and the tests may have run its code. Both happen in
+  [the sandbox](#the-sandbox), and tests there have no network.
+* **Packages without a lockfile entry.** Only their name is checked: the 7 days count from the package's first release,
+  and install scripts aren't reported.
+* **Other package managers.** `yarn.lock`, PyPI and crates.io aren't checked.
+* **Popular packages** are a fixed list of 153. Look-alikes of names shorter than five letters, or two or more typing
+  mistakes away, aren't noticed.
+* **A private registry set only in a config file** isn't noticed. Its packages are looked up on npm by name, which sends
+  their names to npm.
+* **An established package that turns malicious** passes once the bad version is a week old.
+* **Accepting a flagged package.** There's no way to do that yet; the run fails.
 
 ## Tripwires
 
