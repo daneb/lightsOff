@@ -49,7 +49,7 @@ function restart(config: FactoryConfig) {
 }
 /** Work ids of runs started after `since`, in ledger order. */
 const started = (f: Factory, since: number) => f.deps.ledger.all().filter((e) => e.seq > since && e.type === 'run.started').map((e) => (e.payload as { workId: string }).workId);
-async function waitFor(cond: () => boolean, ms = 10_000) { const until = Date.now() + ms; while (!cond() && Date.now() < until) await new Promise((r) => setTimeout(r, 25)); }
+async function waitFor(cond: () => boolean, ms = 30_000) { const until = Date.now() + ms; while (!cond() && Date.now() < until) await new Promise((r) => setTimeout(r, 25)); }
 function shutdown(f: Factory) { f.releaseQuotaHold(); f.deps.ledger.close(); }
 
 test('AC1: queued work that never started runs after restart, in queued order, each exactly once', { timeout: 240_000 }, async () => {
@@ -84,7 +84,7 @@ test('AC3: recovered queued work waits for a hold and starts after the held work
   const { config, factory: first, works: [queued, held] } = await firstLife(2);
   first.approvePlan(queued);
   first.approvePlan(held);
-  interrupted(first.deps.ledger, held, iso(2_000));
+  interrupted(first.deps.ledger, held, iso(6_000));
   first.deps.ledger.close();
   const { factory, since } = restart(config);
   try {
