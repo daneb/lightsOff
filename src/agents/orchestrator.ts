@@ -100,6 +100,7 @@ export class Factory {
     this.#recoverSplits();
     this.#closeOrphanedHold();
     this.#recoverHeld();
+    this.#recoverQueued();
     ledger.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: { chainEvents: chain.count, head: chain.head } });
     return { chainOk: true };
   }
@@ -149,6 +150,18 @@ export class Factory {
     const latest = recovered.reduce((a, b) => (Date.parse(b.resetAt) > Date.parse(a.resetAt) ? b : a));
     if (Date.parse(latest.resetAt) > Date.now()) this.#holdUntil(latest.workId, latest.runId, latest.resetAt, latest.kind);
     this.#pump();
+  }
+
+  /** Requeue work that was queued but never started before the stop, in queued order, after the held work. */
+  #recoverQueued() {
+    if (!this.manifest()) return; // Without an environment nothing can start; the work stays queued for a later boot.
+    const queuedAt = (workId: string) => this.deps.ledger.stream(supervisor.workStream(workId))
+      .findLast((e) => e.type === 'work.plan.proposed' || e.type === 'work.plan.approved')?.seq ?? 0;
+    Object.values(this.projector.state.works)
+      .filter((w) => w.status === 'queued')
+      .map((w) => ({ workId: w.id, seq: queuedAt(w.id) }))
+      .sort((a, b) => a.seq - b.seq)
+      .forEach(({ workId }) => this.#enqueue(workId));
   }
 
   #dependenciesDone(dependsOn: string[]): boolean {
