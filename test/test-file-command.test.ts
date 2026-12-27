@@ -13,6 +13,7 @@ import { fileCommandFromNodeScript, isFileCommand } from '../src/contracts/test-
 import { claudeArgs } from '../src/drivers/claude-code.ts';
 import { copilotArgs } from '../src/drivers/copilot.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
+import { loadPolicies } from '../src/safety/policy/load.ts';
 import type { Driver, DriverRequest } from '../src/drivers/types.ts';
 import { shellLineAllowed, TripwireMonitor, type Trip } from '../src/safety/tripwires.ts';
 import { detectProfile } from '../src/sandbox/workspace.ts';
@@ -198,7 +199,8 @@ test('tripwire: one test file is allowed; any other argument, path or operator i
 });
 
 test('Claude Code driver: a Bash hook blocks what the tripwire refuses, and fails closed', { timeout: 120_000 }, () => {
-  const args = claudeArgs(contract('developer'), {}, 'sys');
+  const facts = { runId: 'run_1', stageId: 'st_1', role: 'developer' as const, driver: 'claude-code', looseShell: false, track: 'S', grants: [], policyHash: loadPolicies().hash };
+  const args = claudeArgs(contract('developer'), {}, 'sys', undefined, facts);
   assert.ok(args.includes('Bash(node --test *)'));
   const settings = JSON.parse(args[args.indexOf('--settings') + 1]);
   const [entry] = settings.hooks.PreToolUse;
