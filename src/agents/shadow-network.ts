@@ -5,8 +5,8 @@ import type { FactoryRunCall, OnConnect } from '../sandbox/runs.ts';
 import { judge, permits, type Comparison, type Shadow } from './shadow.ts';
 
 /**
- * Shadow mode for the sandbox: the policies judge every connection the gateway checks and every `factory-run` call,
- * next to today's code, which still decides. Never throws.
+ * The policies judge every connection the gateway checks and every `factory-run` call, next to today's code. The sandbox
+ * lets one through only when both allow it. Never throws.
  */
 
 type AgentFacts = Parameters<typeof agentPrincipal>[0];

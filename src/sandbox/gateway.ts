@@ -12,7 +12,7 @@ export function hostAllowed(host: string, port: number, allow: string[]): boolea
   });
 }
 
-/** A connection the sandbox asked for, and whether the gateway let it through. */
+/** A connection the sandbox asked for, and whether the host list allows it. */
 export interface Connection { host: string; port: number; allowed: boolean }
 
 export interface GatewayOptions {
@@ -24,8 +24,8 @@ export interface GatewayOptions {
    */
   run?: { verify: CredentialIssuer['verify']; stageId: string; credentialId: string; handle: (argv: string[], res: ServerResponse, gone: AbortSignal) => Promise<void> };
   onDenied?: (target: string) => void;
-  /** Told about every `hostAllowed` check, before the gateway acts on it. Can't change the outcome. */
-  onConnect?: (c: Connection) => void;
+  /** Asked about every `hostAllowed` check. A listed host passes only when it returns exactly `true`. */
+  onConnect?: (c: Connection) => boolean;
   /** Listen on a socket file (Linux, where the sandbox's network is private) instead of a local port. */
   socket?: string;
   env?: NodeJS.ProcessEnv;
@@ -53,8 +53,10 @@ export async function openGateway(opts: GatewayOptions): Promise<Gateway> {
   const deny = (target: string) => opts.onDenied?.(target);
   const check = (host: string, port: number) => {
     const allowed = hostAllowed(host, port, opts.hosts);
-    try { opts.onConnect?.({ host, port, allowed }); } catch { /* an observer never changes the outcome */ }
-    return allowed;
+    if (!opts.onConnect) return allowed;
+    let yes = false;
+    try { yes = opts.onConnect({ host, port, allowed }) === true; } catch { /* a failing callback means no */ }
+    return allowed && yes;
   };
 
   const server = createServer((req, res) => {

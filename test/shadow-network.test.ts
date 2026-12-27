@@ -34,7 +34,7 @@ const ask = (port: number, raw: string) => new Promise<string>((done) => {
 });
 const CONNECT = (host: string, port: number) => `CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`;
 const PLAIN = (host: string, port: number) => `GET http://${host}:${port}/ HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`;
-async function gw(t: TestContext, onConnect?: (c: Connection) => void) {
+async function gw(t: TestContext, onConnect?: (c: Connection) => boolean) {
   const denied: string[] = [];
   const g = await openGateway({ hosts: HOSTS, env: {}, onDenied: (d) => denied.push(d), ...(onConnect ? { onConnect } : {}) });
   t.after(() => g.close()); return { port: g.port, denied };
@@ -46,14 +46,16 @@ const targets: [string, string, number, boolean][] = [
 ];
 for (const [kind, raw] of [['CONNECT', CONNECT], ['plain HTTP', PLAIN]] as const) {
   for (const [name, host, port, allowed] of targets) {
-    test(`gateway onConnect, ${kind}: ${name}, reported once, same answer with or without a (throwing) observer`, T, async (t) => {
+    test(`gateway onConnect, ${kind}: ${name}, reported once, same answer with a yes or no callback; a throwing one refuses`, T, async (t) => {
       const seen: Connection[] = [];
-      const observed = await gw(t, (c) => seen.push(c));
+      const observed = await gw(t, (c) => { seen.push(c); return true; });
       const control = await gw(t);
       const throwing = await gw(t, () => { throw new Error('observer broke'); });
       const answers = [await ask(observed.port, raw(host, port)), await ask(control.port, raw(host, port)), await ask(throwing.port, raw(host, port))];
       assert.deepEqual(seen, [{ host, port, allowed }]);
-      assert.deepEqual([answers[1], answers[2], observed.denied, throwing.denied], [answers[0], answers[0], control.denied, control.denied]);
+      assert.deepEqual([answers[1], observed.denied], [answers[0], control.denied]);
+      if (allowed) assert.deepEqual([answers[2], throwing.denied], ['HTTP/1.1 403 Forbidden', [`${host}:${port}`]]);
+      else assert.deepEqual([answers[2], throwing.denied], [answers[0], control.denied]);
     });
   }
 }
@@ -66,7 +68,7 @@ const unchecked: [string, string, string, string[], number][] = [
 for (const [name, raw, answer, denied, calls] of unchecked) {
   test(`gateway onConnect: ${name} is reported ${calls} time(s), refused as today`, T, async (t) => {
     const seen: Connection[] = [];
-    const g = await gw(t, (c) => seen.push(c));
+    const g = await gw(t, (c) => { seen.push(c); return true; });
     assert.equal(await ask(g.port, raw), answer);
     assert.deepEqual({ calls: seen.length, denied: g.denied }, { calls, denied });
   });
@@ -170,15 +172,15 @@ for (const [name, line, rightCredential, calls] of runs) {
     const [config, issuer, seen, cwd] = [offConfig(), new CredentialIssuer(), [] as FactoryRunCall[], mkdtempSync(join(tmpdir(), 'lo-w-'))];
     const cred = (rightCredential ? issuer : new CredentialIssuer()).issue(stageClaims({ stream: 'run:abc', stageId: 'st_dev', issuedFor: CONTRACT.issuedFor }, CONTRACT, 'mock', false, [], Date.now()));
     const contract = contractFor('developer', { config, repo: agentRepo(repo) });
-    const run = async (onCommand: (c: FactoryRunCall) => void) => {
-      const sandbox = await openAgentSandbox(config, new MockDriver(0), { contract, cwd, env: process.env, repo, commandTimeoutMs: 5000, credentials: issuer, credential: cred, onCommand });
+    const run = async (onCommand?: (c: FactoryRunCall) => boolean) => {
+      const sandbox = await openAgentSandbox(config, new MockDriver(0), { contract, cwd, env: process.env, repo, commandTimeoutMs: 5000, credentials: issuer, credential: cred, ...(onCommand ? { onCommand } : {}) });
       t.after(() => sandbox.close());
       const r = await sandbox.exec('/bin/sh', ['-c', line], { cwd, env: sandbox.env, timeoutMs: 8000, maxOutputBytes: 10_000 });
       return { out: r.stdout, code: r.code };
     };
-    const [observed, throwing] = [await run((c) => seen.push(c)), await run(() => { throw new Error('observer broke'); })];
+    const [observed, control] = [await run((c) => { seen.push(c); return true; }), await run()];
     assert.deepEqual(seen, calls);
-    assert.deepEqual(throwing, observed);
+    assert.deepEqual(observed, control);
   });
 }
 test('runtime and pipeline wire the shadow observers', T, () => {

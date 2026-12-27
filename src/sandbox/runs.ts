@@ -73,9 +73,9 @@ const gatewayFor = async (dir: string, opts: GatewayOptions, sandboxed = true): 
 
 export type RepoRun = 'install' | 'check';
 
-/** Told about every connection a sandbox asks for, with the hosts it may reach. */
-export type OnConnect = (c: Connection, hosts: string[]) => void;
-/** One well-formed `factory-run` call: the command it names, the whole line as the contract sees it, and whether it may run. */
+/** Asked about every connection a sandbox wants, with the hosts it may reach. Only `true` lets it through. */
+export type OnConnect = (c: Connection, hosts: string[]) => boolean;
+/** One well-formed `factory-run` call: the command it names, the whole line as the contract sees it, and whether the contract allows it. */
 export interface FactoryRunCall { name: 'test' | 'test-file' | 'lint'; line: string; allowed: boolean }
 
 /** The gateway's `onConnect`, telling `onConnect` the gateway's hosts too. */
@@ -192,7 +192,7 @@ export interface AgentSandbox {
 export async function openAgentSandbox(config: Config, driver: Driver, opts: {
   contract: AgentContract; cwd: string; env: NodeJS.ProcessEnv; repo?: RepoSpec; commandTimeoutMs: number; onDenied?: (target: string) => void;
   credentials?: Pick<CredentialIssuer, 'verify'>; credential?: IssuedCredential;
-  onConnect?: OnConnect; onCommand?: (c: FactoryRunCall) => void;
+  onConnect?: OnConnect; onCommand?: (c: FactoryRunCall) => boolean;
 }): Promise<AgentSandbox> {
   const commands = opts.repo && opts.contract.shell.length ? opts.repo : undefined;
   const { credentials, credential } = opts;
@@ -212,8 +212,10 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
     const handle = async (argv: string[], res: ServerResponse, gone: AbortSignal) => {
       const command = brokeredCommand(argv, commands!, opts.contract);
       const call = factoryRunLine(argv);
-      try { if (call) opts.onCommand?.({ name: call.name, line: call.line, allowed: command !== undefined }); } catch { /* an observer never changes the outcome */ }
+      let yes = true;
+      try { if (call && opts.onCommand) yes = opts.onCommand({ name: call.name, line: call.line, allowed: command !== undefined }) === true; } catch { yes = false; }
       if (!command) { res.writeHead(403).end(`not in your contract. Run only: ${opts.contract.shell.join(', ')}`); return; }
+      if (!yes) { res.writeHead(403).end('refused by the factory\'s policies'); return; }
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
       const send = (m: object) => res.write(JSON.stringify(m) + '\n');
       try {
