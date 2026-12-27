@@ -140,7 +140,10 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   });
   // The monitor's inputs (never the canary), so its decisions can be replayed.
   const cwdReal = existsSync(cwd) ? realpathSync(cwd) : cwd;
-  ledger.append({ stream: inv.stream, type: 'tripwire.armed', actor: 'factory', payload: { stageId: inv.stageId, role, cwd, cwdReal, protectedPaths, grants, looseShell } });
+  const track = inv.track ?? '';
+  const testGlobs = inv.testGlobs ?? [];
+  const criticalPaths = inv.repo ? criticalPathsFor(config, inv.repo.id) : [];
+  ledger.append({ stream: inv.stream, type: 'tripwire.armed', actor: 'factory', payload: { stageId: inv.stageId, role, cwd, cwdReal, protectedPaths, grants, looseShell, track, testGlobs, criticalPaths } });
 
   /** Store the full serialised tool input; a failed write must not stop the stage. */
   const inputHash = (serialised: string): { 'tool.input_hash'?: string } => {
@@ -158,8 +161,8 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
   };
   const agent = { runId: cred.claims.runId, stageId: inv.stageId, role, driver: driver.name, looseShell };
   const judgeTool = toolShadow(shadow, {
-    ...agent, track: inv.track ?? '', contract,
-    sets: { write: contract.fs.write, protected: protectedPaths, granted: grants, tests: inv.testGlobs ?? [], critical: inv.repo ? criticalPathsFor(config, inv.repo.id) : [] },
+    ...agent, track, contract,
+    sets: { write: contract.fs.write, protected: protectedPaths, granted: grants, tests: testGlobs, critical: criticalPaths },
   }, monitor, (t) => monitor.trip(t));
 
   const onEvent = (ev: DriverEvent) => {
