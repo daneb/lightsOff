@@ -38,6 +38,12 @@ export interface FactoryConfig {
   autoMerge: { repos: Record<string, boolean>; ciTimeoutMs: number; noChecksGraceMs: number };
   /** Follow-ups from runs that reach integration are filed as GitHub issues; `fileFollowUps[repoId] = false` opts a repo out. */
   issues: { fileFollowUps: Record<string, boolean> };
+  /**
+   * Starts labelled issues on its own. Off unless `repos[repoId] = true`. No new issue starts once `maxUsdPerDay` was
+   * spent in the last 24 hours, while `maxWaiting` pull requests or questions wait for a person, or after
+   * `maxFailuresInARow` failed issues in a row. `pollMs` is how often it looks.
+   */
+  picker: { repos: Record<string, boolean>; label: string; maxUsdPerDay: number; maxWaiting: number; maxFailuresInARow: number; pollMs: number };
   telemetry: { otlpEndpoint?: string; serviceName: string };
   /**
    * `os` (default): repo commands and agent CLIs run in the OS sandbox (src/sandbox/sandbox.ts), and nothing runs if
@@ -81,6 +87,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
   criticalPaths: {},
   autoMerge: { repos: {}, ciTimeoutMs: 30 * 60_000, noChecksGraceMs: 3 * 60_000 },
   issues: { fileFollowUps: {} },
+  picker: { repos: {}, label: 'ready', maxUsdPerDay: 20, maxWaiting: 3, maxFailuresInARow: 2, pollMs: 300_000 },
   telemetry: { serviceName: 'lightsoff' },
   sandbox: { mode: 'os', installHosts: [], driverHosts: {}, readPaths: [] },
 };
