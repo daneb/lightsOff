@@ -216,7 +216,7 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
         </div>
       ) : r.status === 'failed' && r.haltReason ? <div className="banner red"><strong>Run failed.</strong> {r.haltReason}</div> : null}
 
-      {r.packagesRefused && <RefusedPackages run={r} work={state.works[r.workId]} go={go} />}
+      {r.packagesRefused && <RefusedPackages key={r.id} run={r} work={state.works[r.workId]} go={go} />}
 
       {resumable && (
         <div className="banner amber">
