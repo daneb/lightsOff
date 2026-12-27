@@ -349,6 +349,8 @@ export interface WorkState {
   parentId?: string;
   /** Work ids this work builds on. */
   dependsOn: string[];
+  /** Dependency finding messages a person accepted for this work (from `work.packages.accepted`). */
+  acceptedPackages: string[];
   /** Child works created when this work's split was approved. */
   children?: { key: string; workId: string }[];
   status: 'scoping' | 'drafting-spec' | 'needs-info' | 'splitting' | 'split-proposed' | 'split' | 'blocked' | 'awaiting-approval' | 'queued' | 'running' | 'done' | 'rejected' | 'halted' | 'failed';
@@ -362,7 +364,7 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   for (const ev of deps.ledger.stream(workStream(id))) {
     const p = ev.payload as Record<string, any>;
     switch (ev.type) {
-      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], dependsOn: p.dependsOn ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}) }; break;
+      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], dependsOn: p.dependsOn ?? [], acceptedPackages: [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}) }; break;
       case 'work.request.amended': if (w) w.request = p.request; break;
       case 'work.spec.drafted': if (w) { w.spec = p.spec; w.status = 'needs-info'; } break;
       case 'work.spec.accepted': if (w) w.specAccepted = true; break;
@@ -377,6 +379,7 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
       case 'work.rejected': if (w) w.status = 'rejected'; break;
       case 'work.dispatched': if (w) { w.runIds.push(p.runId); w.status = 'running'; } break;
       case 'work.finished': if (w) w.status = p.status; break;
+      case 'work.packages.accepted': if (w) w.acceptedPackages.push(...p.findings); break;
     }
   }
   return w;
