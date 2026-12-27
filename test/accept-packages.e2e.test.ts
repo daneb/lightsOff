@@ -133,6 +133,7 @@ test('AC4: an acceptance carries over, and a newly refused package needs a fresh
 
   const second = await accept(factory, runId);
   const refused = second.events.filter((e) => e.type === 'packages.refused').flatMap((e) => e.payload.findings as string[]);
+  assert.throws(() => factory.acceptPackages(runId), { status: 409 }, 'the work failed again, but this is no longer its last run');
   const third = await accept(factory, second.newRunId);
 
   assert.equal(second.status, 'failed');
@@ -147,4 +148,18 @@ test('AC5: acceptPackages rejects an unknown run (404), a run without refused pa
   await assert.rejects(async () => factory.acceptPackages('run_unknown'), { status: 404 });
   await assert.rejects(async () => factory.acceptPackages(newRunId), { status: 400 });
   await assert.rejects(async () => factory.acceptPackages(runId), { status: 409 });
+});
+
+test('acceptPackages answers 409 once a reply moves the work on, while it is assessed and after', T, async () => {
+  const { factory, workId, runId } = await refusedRun();
+
+  const reply = factory.reply(workId, 'Keep the function small.');
+  assert.equal(loadWork(factory.deps, workId)?.status, 'failed');
+  assert.throws(() => factory.acceptPackages(runId), { status: 409, message: /busy/ });
+  await reply;
+  assert.equal(loadWork(factory.deps, workId)?.status, 'awaiting-approval');
+  assert.throws(() => factory.acceptPackages(runId), { status: 409, message: /not the failed last run/ });
+
+  assert.deepEqual(loadWork(factory.deps, workId)?.acceptedPackages, []);
+  assert.deepEqual(loadWork(factory.deps, workId)?.runIds, [runId]);
 });
