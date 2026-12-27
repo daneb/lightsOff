@@ -52,6 +52,7 @@ test('AC1: boot projects events beyond the first 100,000', { timeout: 120_000 },
 
   assert.deepEqual(result, { chainOk: true });
   assert.equal(factory.projector.state.works.w1?.status, 'done');
+  assert.deepEqual(factory.projector.state.works.w1?.runIds, ['r1']); // from event 100,001, the first of the second page
   assert.equal(factory.projector.state.head.seq, factory.deps.ledger.head.seq);
 });
 

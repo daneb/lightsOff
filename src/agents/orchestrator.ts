@@ -118,7 +118,7 @@ export class Factory {
 
   /** A hold recorded before the stop whose reset has passed is closed, so the ledger shows dispatch resumed. */
   #closeOrphanedHold() {
-    const events = this.deps.ledger.stream('factory').filter((e) => (e.type === 'factory.quota.held' || e.type === 'factory.quota.released'));
+    const events = this.deps.ledger.stream('factory').filter((e) => e.type === 'factory.quota.held' || e.type === 'factory.quota.released');
     const last = events.at(-1);
     if (last?.type !== 'factory.quota.held' || Date.parse((last.payload as { until: string }).until) > Date.now()) return;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [] } });
