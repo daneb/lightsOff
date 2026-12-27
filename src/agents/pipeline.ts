@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newId } from '../core/canonical.ts';
 import { criticalPathsFor, protectedPathsFor, trackAtLeast } from '../core/config.ts';
-import { usageLimit, type UsageLimit } from './quota.ts';
+import { offlineLimit, usageLimit, type UsageLimit } from './quota.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
@@ -38,6 +38,15 @@ const COPY_REFERENCE = 'Later agents see only the spec, not the request: copy re
 export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR + ' ' + COPY_REFERENCE;
 
 class Halt extends Error {}
+
+/** An offline hold when the connection check answers false; null when online or when the check itself fails. */
+async function offlineOrNull(deps: FactoryDeps): Promise<UsageLimit | null> {
+  try {
+    return (await deps.online()) === false ? offlineLimit() : null;
+  } catch {
+    return null;
+  }
+}
 
 interface RunCtx {
   deps: FactoryDeps;
@@ -525,6 +534,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
       status = 'failed';
       haltReason = String(err instanceof Error ? err.message : err);
       limit = ctx.limit ?? null;
+      if (!limit && !signal.aborted) limit = await offlineOrNull(deps);
       emit(ctx, 'run.failed', { error: haltReason, usageLimit: limit });
     }
   }

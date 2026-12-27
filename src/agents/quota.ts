@@ -20,7 +20,15 @@ export interface UsageLimit {
   /** The reset as the provider stated it, e.g. "3am (Africa/Johannesburg)". */
   stated: string | null;
   /** Set only for a Claude subscription billing failure or an expired sign-in; absent for a usage limit. */
-  kind?: 'billing' | 'sign-in';
+  kind?: 'billing' | 'sign-in' | 'offline';
+}
+
+/** How long an offline hold lasts before the factory checks the connection again. */
+export const OFFLINE_HOLD_MS = 5 * 60_000;
+
+/** The hold for a run that failed while the machine had no internet connection. */
+export function offlineLimit(now = new Date()): UsageLimit {
+  return { resetAt: new Date(now.getTime() + OFFLINE_HOLD_MS).toISOString(), stated: null, kind: 'offline' };
 }
 
 /** Is this driver error a usage limit (or a billing failure, or an expired sign-in)? If so, when may the factory try again? */

@@ -6,7 +6,7 @@ import * as analyst from './analyst.ts';
 import type { FactoryDeps } from './deps.ts';
 import { recordPolicies } from './policy-record.ts';
 import { draftSpec, resumeFrom, runStream, startRun, type ResumeFrom, type RunHandle } from './pipeline.ts';
-import { MAX_TIMER_MS } from './quota.ts';
+import { MAX_TIMER_MS, OFFLINE_HOLD_MS } from './quota.ts';
 import { proposeSplit } from './splitter.ts';
 import * as supervisor from './supervisor.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
@@ -15,10 +15,10 @@ import { RESTART_REASON } from './picker.ts';
 const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
-type HoldKind = 'billing' | 'sign-in' | 'limit';
-/** A usage limit marked `kind: 'billing'` or `kind: 'sign-in'` keeps that kind; any other is a plain usage limit. */
+type HoldKind = 'billing' | 'sign-in' | 'offline' | 'limit';
+/** A usage limit marked `kind: 'billing'`, `'sign-in'` or `'offline'` keeps that kind; any other is a plain usage limit. */
 const holdKind = (usageLimit: { kind?: string } | null | undefined): HoldKind =>
-  usageLimit?.kind === 'billing' || usageLimit?.kind === 'sign-in' ? usageLimit.kind : 'limit';
+  usageLimit?.kind === 'billing' || usageLimit?.kind === 'sign-in' || usageLimit?.kind === 'offline' ? usageLimit.kind : 'limit';
 
 type SplitItem = { key: string; title: string; request: string; dependsOn: string[] };
 
@@ -63,6 +63,8 @@ export class Factory {
   #heldUntil = 0;
   /** Whether the hold in force is a billing stop, an expired sign-in or a usage limit; only meaningful while #heldUntil is in force. */
   #heldKind: HoldKind = 'limit';
+  /** Bumped whenever a hold is installed or released, so a connection check that answers late changes nothing. */
+  #holdGen = 0;
   /** workId → the run a usage limit interrupted, to resume from when the work is dispatched again. */
   readonly #resumeFor = new Map<string, string>();
   #holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -422,6 +424,7 @@ export class Factory {
     if (until <= this.#heldUntil) return;
     this.#heldUntil = until;
     this.#heldKind = kind;
+    this.#holdGen++;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.held', actor: 'factory', payload: { until: resetAt, runId, workId, queued: [...this.#queue], ...(kind !== 'limit' ? { kind } : {}) } });
     clearTimeout(this.#holdTimer);
     this.#armHoldTimer(until);
@@ -431,11 +434,31 @@ export class Factory {
   #armHoldTimer(until: number) {
     this.#holdTimer = setTimeout(() => {
       if (Date.now() < until) return this.#armHoldTimer(until);
-      this.#heldUntil = 0;
-      this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
-      this.#pump();
+      if (this.#heldKind === 'offline') return void this.#recheckOffline();
+      this.#releaseByTimer();
     }, Math.min(MAX_TIMER_MS, Math.max(0, until - Date.now())));
     this.#holdTimer.unref?.();
+  }
+
+  #releaseByTimer() {
+    this.#heldUntil = 0;
+    this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [...this.#queue] } });
+    this.#pump();
+  }
+
+  /** An offline hold ends only once the connection is back (or can't be checked); while offline it is extended quietly. */
+  async #recheckOffline() {
+    const gen = this.#holdGen;
+    let online = true;
+    try {
+      online = await this.deps.online();
+    } catch {
+      // a check that can't run counts as online
+    }
+    if (gen !== this.#holdGen) return; // released by hand or replaced while the check was pending
+    if (online !== false) return this.#releaseByTimer();
+    this.#heldUntil = Date.now() + OFFLINE_HOLD_MS;
+    this.#armHoldTimer(this.#heldUntil);
   }
 
   /** Operator override: dispatch again now (for example after upgrading the plan or switching driver). */
@@ -443,6 +466,7 @@ export class Factory {
     if (!this.#heldUntil) return false;
     clearTimeout(this.#holdTimer);
     this.#heldUntil = 0;
+    this.#holdGen++;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'user', payload: { queued: [...this.#queue] } });
     this.#pump();
     return true;
