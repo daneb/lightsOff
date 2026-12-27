@@ -81,6 +81,8 @@ export interface AgentOutcome<T = unknown> {
   ok: boolean;
   output?: T;
   error?: string;
+  /** The driver's own error, present only when the driver failed with one. */
+  driverError?: string;
   contract: IssuedContract;
   monitor: TripwireMonitor;
   trips: Trip[];
@@ -242,6 +244,7 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     ok,
     output: (gate as { value?: unknown }).value as T | undefined,
     error: ok ? undefined : monitor.halted ? 'halted by tripwire' : result.error ?? gate.detail,
+    ...(!result.ok && result.error ? { driverError: result.error } : {}),
     contract,
     monitor,
     trips: monitor.trips,
