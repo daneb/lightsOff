@@ -394,6 +394,7 @@ export function resumeFrom(deps: FactoryDeps, fromRunId: string, priorCostUsd: n
     else if (e.type === 'run.approved' && p.kind === 'design') r.designApproved = true;
     else if (e.type === 'run.slices') { r.slices = p.slices; r.design = p.design ?? undefined; }
     else if (e.type === 'slice.completed') r.completed.push(p);
+    else if (e.type === 'run.failed' && typeof p.resumedFrom === 'string') return resumeFrom(deps, p.resumedFrom, p.priorCostUsd ?? priorCostUsd);
   }
   return r;
 }
@@ -410,11 +411,14 @@ export function startRun(deps: FactoryDeps, workId: string, manifest: Environmen
   const runId = newId('run');
   deps.ledger.append({ stream: workStream(workId), type: 'work.dispatched', actor: 'agent:supervisor', payload: { runId } });
   const abort = new AbortController();
-  const done = executeRun(deps, runId, workId, manifest, approvals, abort.signal, resume).catch((err): RunOutcome => {
+  const done = executeRun(deps, runId, workId, manifest, approvals, abort.signal, resume).catch(async (err): Promise<RunOutcome> => {
     if (abort.signal.aborted) return { status: 'failed' };
-    deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000) } });
-    deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: 'failed', runId } });
-    return { status: 'failed' };
+    const limit = await offlineOrNull(deps);
+    if (abort.signal.aborted) return { status: 'failed' };
+    const held = limit ? { usageLimit: limit, ...(resume ? { resumedFrom: resume.fromRunId, priorCostUsd: resume.priorCostUsd } : {}) } : {};
+    deps.ledger.append({ stream: runStream(runId), type: 'run.failed', actor: 'factory', payload: { error: String(err?.stack ?? err).slice(0, 2000), ...held } });
+    deps.ledger.append({ stream: workStream(workId), type: 'work.finished', actor: 'factory', payload: { status: limit ? 'waiting-quota' : 'failed', runId } });
+    return limit ? { status: 'failed', usageLimit: limit } : { status: 'failed' };
   });
   void w;
   return { runId, done, cancel: () => abort.abort() };
@@ -856,7 +860,8 @@ async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Sl
   for (const branch of branches) {
     const push = await pushBranch(ctx.mirror, branch);
     emit(ctx, 'integration.push', { branch, ok: push.code === 0, detail: (push.stderr || push.stdout).slice(-400) });
-    if (push.code === 0) pushed.add(branch);
+    if (push.code !== 0) throw new Error(`could not push ${branch}: ${(push.stderr || push.stdout).slice(-300)}. The finished code is on that branch in ${ctx.mirror}`);
+    pushed.add(branch);
   }
   if (manifest.permissions.openPr === 'none') return [];
 
@@ -869,9 +874,34 @@ async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Sl
     const args = ['pr', 'create', '--head', branch, '--base', base, '--title', `${spec.title} (${slices[i].id})`, '--body', body];
     if (manifest.permissions.openPr === 'draft') args.push('--draft');
     const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
-    const url = pr.stdout.trim().split('\n').pop() ?? '';
-    emit(ctx, 'integration.pr', { branch, base, ok: pr.code === 0, url: pr.code === 0 ? url : null, detail: pr.code === 0 ? '' : pr.stderr.slice(-400) });
-    if (pr.code === 0) urlByBranch.set(branch, url);
+    if (pr.code === 0) {
+      const url = pr.stdout.trim().split('\n').pop() ?? '';
+      emit(ctx, 'integration.pr', { branch, base, ok: true, url, detail: '' });
+      urlByBranch.set(branch, url);
+      continue;
+    }
+    const existing = await findExistingPr(ctx, branch, base);
+    if (existing) {
+      emit(ctx, 'integration.pr', { branch, base, ok: true, url: existing, detail: '', existing: true });
+      urlByBranch.set(branch, existing);
+      continue;
+    }
+    emit(ctx, 'integration.pr', { branch, base, ok: false, url: null, detail: pr.stderr.slice(-400) });
+    if (await offlineOrNull(ctx.deps)) throw new Error(`could not open the pull request for ${branch}: ${pr.stderr.slice(-300)}`);
   }
   return branches.flatMap((b) => (urlByBranch.has(b) ? [urlByBranch.get(b)!] : []));
+}
+
+/** An open pull request for `branch` into `base` from this same repo; null when there is none or the lookup fails. */
+async function findExistingPr(ctx: RunCtx, branch: string, base: string): Promise<string | null> {
+  const res = await exec('gh', ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'url,baseRefName,isCrossRepository'], { cwd: ctx.mirror, timeoutMs: 60_000 });
+  if (res.code !== 0) return null;
+  try {
+    const list: unknown = JSON.parse(res.stdout);
+    if (!Array.isArray(list)) return null;
+    const hit = list.find((p) => p?.isCrossRepository === false && p?.baseRefName === base && typeof p?.url === 'string');
+    return hit ? hit.url : null;
+  } catch {
+    return null;
+  }
 }
