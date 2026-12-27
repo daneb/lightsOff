@@ -12,6 +12,7 @@ import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, Secur
 import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { checkDependencies } from '../deps/check.ts';
+import { markAccepted } from '../deps/accept.ts';
 import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink, type MergeFacts } from '../safety/merge-policy.ts';
 import { matchAny } from '../safety/tripwires.ts';
 import { exec, reapProcessesUnder } from '../sandbox/exec.ts';
@@ -59,6 +60,8 @@ interface RunCtx {
   securityFindings: number;
   /** Successful agent outputs per slice, for filing follow-ups after integration. */
   outputs: AgentOutput[];
+  /** Dependency finding messages a person accepted for this work: downgraded from `high` to `medium`. */
+  acceptedPackages: string[];
 }
 
 /** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
@@ -411,7 +414,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
-  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0, outputs: [] };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0, outputs: [], acceptedPackages: w.acceptedPackages };
   const sandbox = await sandboxState(deps.config);
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title, sandbox: sandbox.ok ? sandbox.kind : 'missing' });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
@@ -706,7 +709,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
 
   // d. Security: deterministic scanners + security agent
   const prDiff = await diffFor(ctx, base, head);
-  const depFindings = await checkDependencies(ctx.mirror, base, head, prDiff.files.map((f) => f.path), deps.npmRegistry);
+  const depFindings = markAccepted(await checkDependencies(ctx.mirror, base, head, prDiff.files.map((f) => f.path), deps.npmRegistry), ctx.acceptedPackages);
   const det = [...secretScan(prDiff.patch), ...riskyCodeScan(prDiff.patch), ...depFindings];
   const surface = surfaceDelta(prDiff.patch);
   emit(ctx, 'security.scan', { sliceId: slice.id, findings: det, surface });
@@ -734,12 +737,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
  */
 async function guardNewDependencies(ctx: RunCtx, slice: Slice, base: string, head: string): Promise<void> {
   const paths = (await diffFor(ctx, base, head)).files.map((f) => f.path);
-  const findings = await checkDependencies(ctx.mirror, base, head, paths, ctx.deps.npmRegistry);
-  if (!findings.some((f) => f.severity === 'high')) return;
+  const findings = markAccepted(await checkDependencies(ctx.mirror, base, head, paths, ctx.deps.npmRegistry), ctx.acceptedPackages);
+  const high = findings.filter((f) => f.severity === 'high');
+  if (high.length === 0) return;
   emit(ctx, 'security.scan', { sliceId: slice.id, findings, surface: [] });
   ctx.securityFindings += countSecurityFindings(findings, []);
   const detail = `new dependencies have ${findings.length} finding(s), at least one high`;
   gateEvent(ctx, `slice-${slice.id}`, 'security', { gate: 'security-pass', passed: false, detail });
+  emit(ctx, 'packages.refused', { sliceId: slice.id, findings: high.map((f) => f.message) });
   throw new Error(`slice ${slice.id}: dependency check failed (${detail})`);
 }
 
