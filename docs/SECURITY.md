@@ -112,6 +112,11 @@ The run fails if a package:
 
 A package that runs a script on install is reported, but doesn't fail the run.
 
+The page of a failed run lists the packages it refused and why. If you know they're safe, **Accept packages and run
+again** starts a new run that lets them through. It accepts everything on the list, for this work item only. The ledger
+records what was accepted, and the new run reports it as a medium finding. Anything else the check finds still fails
+the run.
+
 What it doesn't cover:
 
 * **Packages without a lockfile entry.** Only their name is checked: the 7 days count from the package's first release,
@@ -122,7 +127,10 @@ What it doesn't cover:
 * **A private registry set only in a config file** isn't noticed. Its packages are looked up on npm by name, which sends
   their names to npm.
 * **An established package that turns malicious** passes once the bad version is a week old.
-* **Accepting a flagged package.** There's no way to do that yet; the run fails.
+* **Who accepted a package.** The ledger records that a person did, not who it was.
+* **An accepted finding that repeats.** It passes again in later runs of the same work item. That matters most for
+  "dependencies could not be checked": if you accept it and the next run fails to check for the same reason, none of
+  that run's packages are checked.
 
 ## Tripwires
 

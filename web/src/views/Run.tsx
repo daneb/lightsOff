@@ -4,6 +4,7 @@ import { AssessmentPanel } from '../components/AssessmentPanel';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
 import { canMarkFalseAlarm, markFalseAlarm } from '../false-alarm';
+import { acceptPackages, canAcceptPackages } from '../refused-packages';
 import { stopText, stopTitle } from '../stop';
 import { Badge, Empty, formatUsd, Json, Md, Meter, Panel, ROLE_META, statusTone } from '../components/ui';
 
@@ -118,6 +119,33 @@ function DesignReview({ runId, design }: { runId: string; design: unknown }) {
   );
 }
 
+function RefusedPackages({ run, work, go }: { run: any; work: any; go: (p: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const acceptable = canAcceptPackages(run, work);
+  const onAccept = async () => {
+    setBusy(true);
+    setError('');
+    const result = await acceptPackages(post, run.id);
+    if (result.ok) go('runs/' + result.runId);
+    else setError(result.error);
+    setBusy(false);
+  };
+  return (
+    <div className="banner amber">
+      <strong>New npm packages refused.</strong> The dependency check stopped this run before they were installed.
+      <ul>{run.packagesRefused.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul>
+      {acceptable && (
+        <>
+          <div className="xs">If you know these packages are safe, accept them and run the work again. This is recorded in the ledger and holds for this work item only.</div>
+          <div className="row"><button className="btn primary" disabled={busy} onClick={onAccept}>Accept packages and run again</button></div>
+        </>
+      )}
+      {error && <div className="xs">{error}</div>}
+    </div>
+  );
+}
+
 export function Run({ state, id, go }: { state: any; id: string; go: (p: string) => void }) {
   useNow();
   const r = state.runs[id];
@@ -187,6 +215,8 @@ export function Run({ state, id, go }: { state: any; id: string; go: (p: string)
           {r.supersededBy && <> Superseded by <a href={`#runs/${r.supersededBy}`} onClick={(e) => { e.preventDefault(); go(`runs/${r.supersededBy}`); }}>{r.supersededBy}</a>.</>}
         </div>
       ) : r.status === 'failed' && r.haltReason ? <div className="banner red"><strong>Run failed.</strong> {r.haltReason}</div> : null}
+
+      {r.packagesRefused && <RefusedPackages key={r.id} run={r} work={state.works[r.workId]} go={go} />}
 
       {resumable && (
         <div className="banner amber">
