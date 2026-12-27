@@ -1,7 +1,7 @@
 # Agent identity and policy
 
-_Status, 2026-12-25: stage identity is built. The policies run in [shadow mode](#8-migration-identical-behaviour-proven-by-replay): they are
-evaluated and logged, but the older TypeScript rules still decide. Commit signing is not built. Work items: [#107](https://github.com/daneb/lightsOff/issues/107). Roadmap: [§4 item 6](ROADMAP.md#then-harden)._
+_Status, 2026-12-27: stage identity is built, and the policies decide. For one release the older TypeScript rules decide too:
+[both must allow an action](#8-migration-identical-behaviour-proven-by-replay). Commit signing is not built. Work items: [#107](https://github.com/daneb/lightsOff/issues/107). Roadmap: [§4 item 6](ROADMAP.md#then-harden)._
 
 This is the design, written on 2026-12-21 before the work began. "Today" in §1 means that date. It proposes two things:
 
@@ -280,7 +280,7 @@ and still gets real Cedar's checking where it matters, in CI.
    the full input to the blob store, by hash.
 2. **Write the policy and evaluator** next to the old code, with the existing tests in `test/safety.test.ts`,
    `merge-policy.test.ts`, `sandbox.test.ts` and the split and pending-approval tests as the first oracle.
-3. **Shadow mode.** Both run on every check. The old code still decides. Any disagreement is a `policy.mismatch`
+3. **Shadow mode** (until step 5). Both run on every check. The old code still decides. Any disagreement is a `policy.mismatch`
    event and a failed test. It names both results. A policy error, a comparison that fails, and a deny that no policy
    explains (nothing permits it) are mismatches too, and none of them can stop a run. Merges, plan approvals and
    changed files, with the gates that check them, are compared in `src/agents/shadow.ts`; agent tool calls in
@@ -291,7 +291,27 @@ and still gets real Cedar's checking where it matters, in CI.
    decision and the same trips, severities and reasons. Real Cedar checks the same requests. Events from before
    step 1 have truncated input; those are replayed where they are complete and counted where they are not.
 5. **Cut over** when shadow mode has seen no mismatch across the red-team drills on macOS and Linux and at least 20
-   real runs. The old functions stay as test oracles for one release, then go.
+   real runs. **Done on 2026-12-27 (#316, #327, #332, #335, #337, #340, #347), in a stricter form:** for one release both
+   engines decide, and an action needs a yes from both. A policy error, a check that fails and an action no policy
+   permits all count as a no. So nothing became looser, and a mistake in either engine can only stop work:
+
+   | Where | What a no from the policies does |
+   |---|---|
+   | Starting work, merging a PR | The work needs approval; the PR is left for a person |
+   | An agent's tool call | Raises the policy's tripwire, or `tool-violation` when no policy permits the call |
+   | A changed file | Raises the policy's tripwire, or fails the `scope` gate |
+   | A connection, a `factory-run` call | Refused before it happens, also for installs |
+   | A shell command of Claude Code | Refused before it runs, by the pre-tool hook. It also refuses when the policy files are not the ones the run started with |
+
+   Copilot has no such hook, so its shell commands are judged only after they are reported, like other tool calls. The
+   hook does not know how many tripwires have gone off (#339), and writes nothing to the ledger (#338). The factory
+   judges the same call again and records that.
+
+   Disagreements are still recorded as `policy.mismatch`, and `scripts/replay.ts` judges recorded tool calls and
+   merges with the current policies, so a policy change can be tried on past runs. Calls from before 2026-12-27
+   lack some of the facts for that and are counted instead.
+
+   The old functions go after that release, and stay in the tests until then.
 6. **Identity** can land before or after the policy. It changes no decision.
 
 ## 9. The policy files

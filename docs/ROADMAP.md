@@ -124,8 +124,8 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
    hashed into the ledger, every decision logged. Behaviour stays identical, proven by replaying past ledgers. Supports
    release criterion 2 (containment, [§5](#5-public-release)) by making what the drills test explicit and auditable;
    it does not replace them. Design: [IDENTITY-AND-POLICY.md](IDENTITY-AND-POLICY.md), work items #107. Not a release
-   blocker. **Built:** the credentials, the commit and PR records, and the policies, which run in shadow mode next to the
-   old rules. **To do:** let the policies decide, and sign commits.
+   blocker. **Built:** the credentials, the commit and PR records, and the policies, which decide together with the old
+   rules: an action needs a yes from both. **To do:** remove the old rules after one release, and sign commits.
 
 ### Later: scale
 
