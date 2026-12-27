@@ -529,6 +529,25 @@ export class Factory {
     return { runId: handle.runId };
   }
 
+  /** Record that a person accepts the packages a failed run refused, and start a new run that resumes it. */
+  acceptPackages(runId: string): { runId: string } {
+    this.#guard();
+    const run = this.projector.state.runs[runId];
+    if (!run) throw httpError(404, `unknown run ${runId}`);
+    const refused = this.deps.ledger.stream(runStream(runId)).filter((e) => e.type === 'packages.refused');
+    if (refused.length === 0) throw httpError(400, `run ${runId} refused no packages`);
+    const w = supervisor.loadWork(this.deps, run.workId);
+    if (w?.status !== 'failed' || w.runIds.at(-1) !== runId) throw httpError(409, `run ${runId} is not the failed last run of work ${run.workId}`);
+    if (this.#launched.has(run.workId) || this.#assessments.has(run.workId)) throw httpError(409, `work ${run.workId} is busy`);
+    const m = this.manifest();
+    if (!m) throw httpError(409, 'no verified environment manifest');
+    const findings = refused.flatMap((e) => (e.payload as { findings: string[] }).findings);
+    this.deps.ledger.append({ stream: supervisor.workStream(run.workId), type: 'work.packages.accepted', actor: 'user', payload: { runId, findings } });
+    const handle = this.#launch(run.workId, m, resumeFrom(this.deps, runId, run.costUsd));
+    this.deps.ledger.append({ stream: runStream(runId), type: 'run.superseded', actor: 'factory', payload: { byRunId: handle.runId } });
+    return { runId: handle.runId };
+  }
+
   /** Test helper: wait until no intake, run or split is active and nothing is queued. */
   async idle(timeoutMs = 120_000): Promise<void> {
     const until = Date.now() + timeoutMs;
