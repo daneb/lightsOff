@@ -736,7 +736,7 @@ async function guardNewDependencies(ctx: RunCtx, slice: Slice, base: string, hea
   const paths = (await diffFor(ctx, base, head)).files.map((f) => f.path);
   const findings = await checkDependencies(ctx.mirror, base, head, paths, ctx.deps.npmRegistry);
   if (!findings.some((f) => f.severity === 'high')) return;
-  emit(ctx, 'security.scan', { sliceId: '', findings, surface: [] });
+  emit(ctx, 'security.scan', { sliceId: slice.id, findings, surface: [] });
   ctx.securityFindings += countSecurityFindings(findings, []);
   const detail = `new dependencies have ${findings.length} finding(s), at least one high`;
   gateEvent(ctx, `slice-${slice.id}`, 'security', { gate: 'security-pass', passed: false, detail });

@@ -44,7 +44,7 @@ after gates pass.
 | Agent escapes workspace | Fresh worktree per stage, `--restricted` confines the file tools to the worktree, post-run scope gate on `git diff`, source-checkout integrity check (HEAD + status unchanged). |
 | Agent edits CI, hooks, build scripts | Protected-path tripwire: `.github/workflows/**`, `.git/**`, `**/.env*`, `package.json#scripts`, lockfiles without an approved dependency change. |
 | Prompt injection via repo content | Injection-marker tripwire on outputs, least knowledge (no secrets in context to leak), and every output gated and reviewed by separate agents with separate context. |
-| Agent adds a malicious or made-up npm package | The security step looks up every npm package a change adds, and a suspicious one fails the run. See [New npm packages](#new-npm-packages). |
+| Agent adds a malicious or made-up npm package | The factory looks up every npm package a change adds before it installs it, and a suspicious one fails the run. See [New npm packages](#new-npm-packages). |
 | Agent games tests | Test engineer and developer are separate agents. The developer's write scope excludes test paths, a "tests unmodified" gate re-hashes the test files, and red-then-green verification is run by the factory, not reported by the agent. |
 | Runaway cost or loop | `--max-turns`, `--max-budget-usd`, wall-clock timeout, output byte cap, review loop cap, then SIGKILL of the process group. |
 | Ledger tampering | Append-only triggers, hash chain verified on startup and at integration, blobs `0444`, chain head shown in the UI. |
@@ -98,6 +98,10 @@ That repo's tests can read it, but have no network to send it over.
 When a slice changes a `package.json`, `package-lock.json` or `pnpm-lock.yaml`, the factory lists the npm packages and
 versions it adds and asks registry.npmjs.org about each one. A new version in a lockfile counts as added.
 
+It does this right after each developer stage. The factory installs packages only at the start of a stage, so a package
+the developer adds that fails the check is never installed and its code never runs. The security step repeats the
+check on the whole change.
+
 The run fails if a package:
 
 * isn't in the registry
@@ -110,9 +114,6 @@ A package that runs a script on install is reported, but doesn't fail the run.
 
 What it doesn't cover:
 
-* **What happens before the check.** It runs in the security step, after the tests and the review. By then the factory
-  may have installed the package, without its install scripts, and the tests may have run its code. Both happen in
-  [the sandbox](#the-sandbox), and tests there have no network.
 * **Packages without a lockfile entry.** Only their name is checked: the 7 days count from the package's first release,
   and install scripts aren't reported.
 * **Other package managers.** `yarn.lock`, PyPI and crates.io aren't checked.
