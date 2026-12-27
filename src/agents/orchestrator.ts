@@ -81,7 +81,8 @@ export class Factory {
   boot(): { chainOk: boolean } {
     const { ledger } = this.deps;
     const chain = ledger.verifyChain();
-    this.projector.applyAll(ledger.all());
+    // `all` returns one page at a time; keep reading until the ledger is exhausted.
+    for (let page = ledger.all(); page.length > 0; page = ledger.all(page.at(-1)!.seq)) this.projector.applyAll(page);
     ledger.subscribe((e) => this.projector.apply(e));
     if (!chain.ok) {
       this.readOnly = true;
@@ -117,7 +118,7 @@ export class Factory {
 
   /** A hold recorded before the stop whose reset has passed is closed, so the ledger shows dispatch resumed. */
   #closeOrphanedHold() {
-    const events = this.deps.ledger.all().filter((e) => e.stream === 'factory' && (e.type === 'factory.quota.held' || e.type === 'factory.quota.released'));
+    const events = this.deps.ledger.stream('factory').filter((e) => e.type === 'factory.quota.held' || e.type === 'factory.quota.released');
     const last = events.at(-1);
     if (last?.type !== 'factory.quota.held' || Date.parse((last.payload as { until: string }).until) > Date.now()) return;
     this.deps.ledger.append({ stream: 'factory', type: 'factory.quota.released', actor: 'factory', payload: { queued: [] } });
