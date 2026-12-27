@@ -179,6 +179,6 @@ test('AC6: neither the credential token nor its tag appears anywhere in the ledg
 test('AC7: tripwire.armed payload keeps exactly its fields, with no identity', T, async (t) => {
   const { deps, inv } = setup(t, { repo: true, shell: true });
   await runAgent(deps, inv);
-  assert.deepEqual(Object.keys(ofType(deps, 'tripwire.armed')[0]!.payload).sort(), ['cwd', 'cwdReal', 'grants', 'looseShell', 'protectedPaths', 'role', 'stageId']);
+  assert.deepEqual(Object.keys(ofType(deps, 'tripwire.armed')[0]!.payload).sort(), ['criticalPaths', 'cwd', 'cwdReal', 'grants', 'looseShell', 'protectedPaths', 'role', 'stageId', 'testGlobs', 'track']);
   assert.equal(ofType(deps, 'identity.issued').length, 1, 'identity goes on identity.issued instead');
 });
