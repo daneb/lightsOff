@@ -385,11 +385,12 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   return w;
 }
 
-export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; parentId?: string; dependsOn?: string[] }): string {
+export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; parentId?: string; dependsOn?: string[]; picked?: boolean }): string {
   const id = newId('wk');
   const { text, redacted } = redactSecrets(input.request);
   const lineage = { ...(input.parentId ? { parentId: input.parentId } : {}), ...(input.dependsOn?.length ? { dependsOn: input.dependsOn } : {}) };
-  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}), ...lineage } });
+  const picked = input.picked === true;
+  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: picked ? 'factory:picker' : 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}), ...lineage, ...(picked ? { picked: true } : {}) } });
   deps.ledger.append({ stream: workStream(id), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
   return id;
 }

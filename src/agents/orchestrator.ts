@@ -10,8 +10,8 @@ import { MAX_TIMER_MS } from './quota.ts';
 import { proposeSplit } from './splitter.ts';
 import * as supervisor from './supervisor.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
+import { RESTART_REASON } from './picker.ts';
 
-const RESTART_REASON = 'factory restarted during run';
 const MAX_CANCEL_REASON = 500;
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
 
@@ -240,7 +240,7 @@ export class Factory {
   async verify() { this.#guard(); return analyst.verify(this.deps); }
 
   // ── Intake (Supervisor) ──
-  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink }): Promise<string> {
+  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; picked?: boolean }): Promise<string> {
     this.#guard();
     const id = supervisor.createWork(this.deps, input);
     if (input.mode === 'spec') this.#background(this.draftSpec(id));
