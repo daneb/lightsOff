@@ -26,7 +26,7 @@ export const SHELL_FACTS = 'FACTORY_SHELL_FACTS';
 /** What shell-guard.ts needs to ask the policies about a Bash call: who the agent is, and which policy set the run uses. */
 export interface ShellFacts { runId: string; stageId: string; role: Role; driver: string; looseShell: boolean; track: string; grants: string[]; policyHash: string }
 
-const shQuote =(s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Settings that run shell-guard.ts before every Bash call. `|| exit 2` blocks the call when the guard itself fails,

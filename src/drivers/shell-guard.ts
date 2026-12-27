@@ -20,7 +20,8 @@ function block(message: string): never {
 }
 
 const policy = JSON.parse(Buffer.from(process.argv[2], 'base64url').toString('utf8'));
-const command = JSON.parse(readFileSync(0, 'utf8')).tool_input?.command;
+const input = JSON.parse(readFileSync(0, 'utf8')).tool_input;
+const command = input?.command;
 if (typeof command !== 'string' || !shellLineAllowed(command, policy)) {
   block(`Not in your contract. Run only: ${policy.shell.map((c: string) => `\`${c}\``).join(', ')}. ${shellRules(policy.shell, policy.shellFileGlobs)}`);
 }
@@ -28,8 +29,9 @@ if (typeof command !== 'string' || !shellLineAllowed(command, policy)) {
 const facts: ShellFacts | undefined = policy.facts;
 const set = loadPolicies();
 if (!facts || facts.policyHash !== set.hash) block('The policies on disk are not the ones this run started with.');
+// The run's trips are not known here; the factory judges the call again with them.
 const decision = decide(set.policies, buildRequest(agentPrincipal(facts), 'shell', shellLineResource(command), toolContext({
-  track: facts.track, grants: facts.grants, tripwires: 0, input: { command },
+  track: facts.track, grants: facts.grants, tripwires: 0, input,
   shell: { verdict: judgeShellLine(command, policy), escape: isEscapeLine(command) },
 })));
 if (decision.decision !== 'allow' || decision.errors.length > 0) {
