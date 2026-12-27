@@ -152,7 +152,11 @@ All of these must be measured, not argued:
    install to a verified repo and a finished demo run in under 15 minutes. **Partly met (2026-12-26):** the README's
    steps take under a minute of machine time on clean Debian 12, Ubuntu 24.04 and macOS 15 machines, and
    `.github/workflows/quick-start.yml` repeats them on the last two every week. Still to do: watch someone new do it by hand.
-4. **Upgrades keep history.** A ledger written by the previous release opens, verifies and replays in the new one.
+4. **Upgrades keep history.** A ledger written by the previous release opens, verifies and replays in the new one. **Partly
+   met (2026-12-27):** there's no release yet, so the tests open ledgers written by the first version and by the one of
+   2026-12-27. Both open and verify, and show the same history. The later one replays the same decisions; the first
+   version didn't record enough to judge its tool calls again. Still to do: add a ledger with
+   [each release](../test/fixtures/ledgers/README.md).
 5. **The docs match the code.** README, [SECURITY.md](SECURITY.md), [STACKS.md](STACKS.md) and this page describe
    what the release actually does, including its limits.
 
@@ -200,4 +204,4 @@ crates.io, and the CLI. The plan was:
 ### What the targets don't prove
 
 They cover criteria 1, 2 and 4 of the [proof criteria](TEST-PLAN.md#4-proof-criteria), on one operator's machine.
-Release criteria 2 to 5 above (Copilot, a clean install, ledger upgrades, docs) need their own work.
+Release criteria 2 to 5 above need their own work.
