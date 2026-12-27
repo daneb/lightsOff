@@ -675,6 +675,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const deferred = !testRepairUsed && d.out.ok ? d.gates.filter(testLintFailure) : [];
       if (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g))) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
       head = d.commit ?? head;
+      await guardNewDependencies(ctx, slice, base, head);
       if (deferred.length) {
         testRepairUsed = true;
         head = await repairTests(ctx, slice, branch, head, testGlobs, deferred[0]);
@@ -725,6 +726,21 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   if (!budget.passed) throw new Error(`slice ${slice.id}: PR over budget`);
   emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines });
   return head;
+}
+
+/**
+ * Fails the slice when the developer's commit adds an npm dependency with a `high` finding, before any later stage
+ * installs it. The gate detail and the error give only the count: finding text can quote a package or the registry.
+ */
+async function guardNewDependencies(ctx: RunCtx, slice: Slice, base: string, head: string): Promise<void> {
+  const paths = (await diffFor(ctx, base, head)).files.map((f) => f.path);
+  const findings = await checkDependencies(ctx.mirror, base, head, paths, ctx.deps.npmRegistry);
+  if (!findings.some((f) => f.severity === 'high')) return;
+  emit(ctx, 'security.scan', { sliceId: slice.id, findings, surface: [] });
+  ctx.securityFindings += countSecurityFindings(findings, []);
+  const detail = `new dependencies have ${findings.length} finding(s), at least one high`;
+  gateEvent(ctx, `slice-${slice.id}`, 'security', { gate: 'security-pass', passed: false, detail });
+  throw new Error(`slice ${slice.id}: dependency check failed (${detail})`);
 }
 
 async function diffFor(ctx: RunCtx, base: string, head: string) {

@@ -181,10 +181,10 @@ has not been measured. The plan was:
 
 A narrower take on a supply-chain analyzer, aimed at a risk lightsOff itself has: agents adding dependencies.
 
-**Status (2026-12-27).** Every run now checks the npm packages its change adds, and fails on a suspicious one.
-[SECURITY.md](SECURITY.md#new-npm-packages) says what it catches and what it misses. lightsOff built it in five small items
-rather than one L item, so work splitting, design approval and the threat model still need a first real use. Still to
-do: checking before the package is installed, PyPI and crates.io, the CLI, and a way for a person to accept a flagged
+**Status (2026-12-27).** Every run now checks the npm packages its change adds before installing them, and
+fails on a suspicious one. [SECURITY.md](SECURITY.md#new-npm-packages) says what it catches and what it misses.
+lightsOff built it in six small items rather than one L item, so work splitting, design approval and the threat model
+still need a first real use. Still to do: PyPI and crates.io, the CLI, and a way for a person to accept a flagged
 package. The plan was:
 
 * **What it does.** For a diff, it flags new or changed dependencies that don't exist in the registry, were published
