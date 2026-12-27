@@ -62,6 +62,8 @@ interface RunCtx {
   outputs: AgentOutput[];
   /** Dependency finding messages a person accepted for this work: downgraded from `high` to `medium`. */
   acceptedPackages: string[];
+  /** The usage limit the driver reported on the latest agent call, if any. */
+  limit?: UsageLimit | null;
 }
 
 /** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
@@ -179,6 +181,7 @@ async function stage<T>(
       protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
       track: ctx.plan.track, sliceId: slice?.id, testGlobs: changeFacts?.sets.tests,
     });
+    ctx.limit = usageLimit(out.driverError ?? '');
     await checkSource(ctx, stageId, role);
 
     // Checks every gate against the worktree as it stands; run again after a trim turn.
@@ -227,6 +230,7 @@ async function stage<T>(
         protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
         track: ctx.plan.track, sliceId: slice?.id, testGlobs: changeFacts?.sets.tests,
       });
+      ctx.limit = usageLimit(out.driverError ?? '');
       out.usage = sumUsage(first.usage, out.usage);
       out.durationMs += first.durationMs;
       await checkSource(ctx, stageId, role);
@@ -520,7 +524,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     } else {
       status = 'failed';
       haltReason = String(err instanceof Error ? err.message : err);
-      limit = usageLimit(haltReason);
+      limit = ctx.limit ?? null;
       emit(ctx, 'run.failed', { error: haltReason, usageLimit: limit });
     }
   }
