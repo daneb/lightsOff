@@ -123,16 +123,16 @@ test('AC4: tripwire.armed payload holds the monitor inputs, with defaults for gr
   await runAgent(deps, inv);
   assert.deepEqual(armed(deps)[0]!.payload, {
     stageId: 'st1', role: 'developer', cwd, cwdReal: realpathSync(cwd),
-    protectedPaths: deps.config.protectedPaths, grants: [], looseShell: false,
+    protectedPaths: deps.config.protectedPaths, grants: [], looseShell: false, track: '', testGlobs: [], criticalPaths: [],
   });
 });
 
 test('AC4: tripwire.armed payload carries the invocation protectedPaths, grants and the driver looseShell', T, async (t) => {
   const { deps, inv, cwd } = setup(t, [], true);
-  await runAgent(deps, { ...inv, protectedPaths: ['infra/**'], grants: ['infra/a.tf'] });
+  await runAgent(deps, { ...inv, protectedPaths: ['infra/**'], grants: ['infra/a.tf'], track: 'M', testGlobs: ['test/**'] });
   assert.deepEqual(armed(deps)[0]!.payload, {
     stageId: 'st1', role: 'developer', cwd, cwdReal: realpathSync(cwd),
-    protectedPaths: ['infra/**'], grants: ['infra/a.tf'], looseShell: true,
+    protectedPaths: ['infra/**'], grants: ['infra/a.tf'], looseShell: true, track: 'M', testGlobs: ['test/**'], criticalPaths: [],
   });
 });
 
