@@ -71,6 +71,8 @@ export interface RunView {
   assessment?: Assessment;
   /** Folded from `run.assessment.failed`. */
   assessmentError?: string;
+  /** Findings of all `packages.refused` events, in order; undefined when there were none. */
+  packagesRefused?: string[];
 }
 
 export type MergeView = NonNullable<RunView['merge']>;
@@ -304,6 +306,7 @@ export class Projector {
         case 'run.superseded': r.supersededBy = p.byRunId; break;
         case 'audit.report': r.audit = p.report; break;
         case 'run.resumed': r.resumedFrom = p.fromRunId; break;
+        case 'packages.refused': r.packagesRefused = [...(r.packagesRefused ?? []), ...(p.findings ?? [])]; break;
         case 'run.assessed': r.assessment = p as Assessment; r.assessmentError = undefined; break;
         case 'run.assessment.failed': r.assessmentError = p.error; break;
         case 'run.completed':
