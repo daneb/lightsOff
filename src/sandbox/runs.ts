@@ -73,9 +73,9 @@ const gatewayFor = async (dir: string, opts: GatewayOptions, sandboxed = true): 
 
 export type RepoRun = 'install' | 'check';
 
-/** Told about every connection a sandbox asks for, with the hosts it may reach. */
+/** Asked about every connection a sandbox wants, with the hosts it may reach. Only `true` lets it through. */
 export type OnConnect = (c: Connection, hosts: string[]) => boolean;
-/** One well-formed `factory-run` call: the command it names, the whole line as the contract sees it, and whether it may run. */
+/** One well-formed `factory-run` call: the command it names, the whole line as the contract sees it, and whether the contract allows it. */
 export interface FactoryRunCall { name: 'test' | 'test-file' | 'lint'; line: string; allowed: boolean }
 
 /** The gateway's `onConnect`, telling `onConnect` the gateway's hosts too. */

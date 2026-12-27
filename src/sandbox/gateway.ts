@@ -12,7 +12,7 @@ export function hostAllowed(host: string, port: number, allow: string[]): boolea
   });
 }
 
-/** A connection the sandbox asked for, and whether the gateway let it through. */
+/** A connection the sandbox asked for, and whether the host list allows it. */
 export interface Connection { host: string; port: number; allowed: boolean }
 
 export interface GatewayOptions {
