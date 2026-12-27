@@ -196,10 +196,10 @@ Agent output is treated as untrusted input. The controls are layered, so one fai
 though each drill ran once per platform and in some the model refused to attack. No drill has been run with Copilot.
 See the [results](docs/RED-TEAM.md).
 
-**Policy as code, in shadow mode.** The rules above are enforced by TypeScript today. They are also written as
-[Cedar](https://www.cedarpolicy.com) policies in [`src/safety/policy/`](src/safety/policy), and our evaluator is tested
-against the real Cedar engine. The factory evaluates both and records any disagreement. The policies don't decide anything
-yet. See [Agent identity and policy](docs/IDENTITY-AND-POLICY.md).
+**Policy as code.** The rules on what agents may touch, run and connect to, and on what may start or merge without you, are
+written as [Cedar](https://www.cedarpolicy.com) policies in [`src/safety/policy/`](src/safety/policy). Our evaluator is
+tested against the real Cedar engine. For now the older TypeScript rules decide as well: an action needs a yes from both, and
+any error counts as a no. See [Agent identity and policy](docs/IDENTITY-AND-POLICY.md).
 
 Known limits are listed in the [security model](docs/SECURITY.md#residual-risks-be-honest). Don't use lightsOff on code you
 believe is hostile. To report a vulnerability, please [do it privately](docs/SECURITY.md#reporting-a-vulnerability).
@@ -261,7 +261,7 @@ home (`.factory/`) at a time. To run a second instance, set `FACTORY_HOME` and `
 | Real work with Claude Code | **Works, but not yet reliable.** See the figures below. |
 | Linux | **Partly proven.** The full test suite runs on Ubuntu for every PR. Nothing got out in the 22 red-team drills there. No real work has been done on it yet. |
 | Copilot driver | **Experimental.** Not yet run with a Copilot login. |
-| Cedar policies | **Shadow mode.** Evaluated and logged, but not enforcing. |
+| Cedar policies | **Enforcing, next to the older rules.** An action needs a yes from both. |
 
 lightsOff builds parts of itself, and we publish how that goes. By 25 December 2026, 150 real runs had ended:
 
