@@ -6,6 +6,7 @@ import { loadConfig, type FactoryConfig } from '../core/config.ts';
 import type { LedgerEvent } from '../core/ledger.ts';
 import { validateIntervention } from '../core/interventions.ts';
 import { createDeps } from '../agents/deps.ts';
+import { anyReachable } from '../agents/online.ts';
 import { Factory } from '../agents/orchestrator.ts';
 import { INTERVIEW } from '../agents/analyst.ts';
 import { contractFor, ROLES } from '../contracts/roles.ts';
@@ -177,7 +178,9 @@ if (import.meta.main) {
   }
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => process.exit(0));
   process.on('unhandledRejection', (err) => console.error('[lightsOff] unhandled rejection (server kept running):', err));
-  const factory = new Factory(createDeps(config));
+  const deps = createDeps(config);
+  deps.online = () => anyReachable();
+  const factory = new Factory(deps);
   const { chainOk } = factory.boot();
   const server = buildApp(factory, config);
   server.on('error', (err: NodeJS.ErrnoException) => {

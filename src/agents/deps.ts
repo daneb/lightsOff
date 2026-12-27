@@ -25,6 +25,8 @@ export interface FactoryDeps {
   policies: PolicySet;
   /** How the security step reads the npm registry; read at call time so tests can replace it. */
   npmRegistry: FetchJson;
+  /** Whether the machine has an internet connection; always true unless the server wires in a real probe. */
+  online: () => Promise<boolean>;
 }
 
 export function createDeps(config: FactoryConfig, driverOverrides: Partial<Record<DriverName, Driver>> = {}): FactoryDeps {
@@ -40,5 +42,6 @@ export function createDeps(config: FactoryConfig, driverOverrides: Partial<Recor
     credentials: new CredentialIssuer(),
     policies,
     npmRegistry,
+    online: async () => true,
   };
 }
