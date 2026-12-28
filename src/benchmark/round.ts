@@ -92,7 +92,10 @@ async function judgeCopy(f: Finished, input: TaskInput, dir: string): Promise<Ju
 async function measure(f: Finished, dir: string, mutate: NonNullable<TaskOptions['mutate']>): Promise<{ mutants: Mutants | null; mutationError: string | null }> {
   await copyBranch(f.mirror, f.branch, dir);
   try {
-    if (f.repo.installCommand) await runCommand(f, 'install', f.repo.installCommand, dir);
+    if (f.repo.installCommand) {
+      const install = await runCommand(f, 'install', f.repo.installCommand, dir);
+      if (!install.ok) throw new Error(`the dependencies did not install\n${install.output}`);
+    }
     const diff = await git(f.mirror, ['diff', '--unified=0', `${f.base}...${f.branch}`]);
     return { mutants: await mutate(dir, diff, f.config), mutationError: null };
   } catch (err) {

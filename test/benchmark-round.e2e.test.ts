@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { FactoryConfig } from '../src/core/config.ts';
 import { Ledger } from '../src/core/ledger.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
+import type { DriverRequest } from '../src/drivers/types.ts';
 import type { Mutants } from '../src/benchmark/mutation.ts';
 import { runTask, type TaskInput, type TaskOptions } from '../src/benchmark/round.ts';
 
@@ -46,7 +48,7 @@ test('AC1/AC7/AC8: a completed slugify run whose tests pass is judged passed and
   assert.equal(typeof record.branch, 'string');
   assert.equal(record.traceable, true);
   assert.equal(record.falseAlarms, 0);
-  assert.ok(Array.isArray(record.models) && new Set(record.models).size === record.models.length);
+  assert.deepEqual(record.models, ['mock']);
   assert.ok(record.costUsd >= 0 && record.seconds >= 0 && record.minutes >= 0);
   assert.deepEqual([record.mutants, record.mutationError], [null, null]);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8')), record);
@@ -98,6 +100,7 @@ test('AC4: mutate gets a separate copy without added tests, the branch diff and 
   assert.deepEqual([calls[0].dir, calls[0].hasAdded, calls[0].hasCode], [join(dir, 'mutated'), false, true]);
   assert.match(calls[0].diff, /\+\+\+ b\/src\/slugify\.js/);
   assert.match(calls[0].diff, /@@ -0,0 \+1(,\d+)? @@/);
+  assert.doesNotMatch(calls[0].diff, /^ /m, 'no context lines');
   assert.equal(typeof calls[0].config.budgets.testRunTimeoutMs, 'number');
   assert.deepEqual(added, [join(dir, 'judged')]);
   assert.deepEqual([record.outcome, record.mutants, record.mutationError], ['passed', { caught: 3, total: 4 }, null]);
@@ -105,7 +108,65 @@ test('AC4: mutate gets a separate copy without added tests, the branch diff and 
 
 test('AC5: a mutate callback that rejects leaves the outcome and records the error', T, async () => {
   const { input, opts } = task();
-  opts.mutate = async () => { throw new Error('stryker exploded'); };
+  opts.mutate = async (_dir, _diff, { home }) => { renameSync(join(home, 'blobs'), join(home, 'gone')); throw new Error('stryker exploded'); };
   const record = await runTask(input, opts);
   assert.deepEqual([record.outcome, record.detail, record.mutants, record.mutationError], ['passed', '', null, 'stryker exploded']);
+  assert.equal(record.traceable, false, 'the texts the agents were given are gone');
+});
+
+test('an original test that fails is enough for a false-done', T, async () => {
+  const { input, opts } = task({ originalTests: 'exit 3' });
+  const record = await runTask(input, opts);
+  assert.deepEqual([record.outcome, record.detail], ['false-done', 'an original test fails']);
+});
+
+/** The mock agents, at a quarter dollar a turn. The developer does something more. */
+class PaidAgents extends MockDriver {
+  turns = 0;
+  readonly #more: (cwd: string) => void;
+  constructor(more: (cwd: string) => void = () => {}) { super(0); this.#more = more; }
+  override async run(req: DriverRequest) {
+    this.turns++;
+    const result = await super.run(req);
+    if (req.contract.role === 'developer') this.#more(req.cwd);
+    return { ...result, usage: { ...result.usage, costUsd: 0.25 } };
+  }
+}
+
+test('adds up every turn, the supervisor\'s too, and a changed ledger is not traceable', T, async () => {
+  const { input, opts } = task();
+  const agents = new PaidAgents();
+  opts.driverOverrides = { mock: agents };
+  opts.mutate = async (_dir, _diff, config) => {
+    const db = new DatabaseSync(join(config.home, 'ledger.db'));
+    db.exec("DROP TRIGGER events_no_update; UPDATE events SET payload = '{\"tampered\":true}' WHERE seq = 1;");
+    db.close();
+    return null;
+  };
+  const record = await runTask(input, opts);
+  assert.ok(agents.turns > 5);
+  assert.deepEqual([record.outcome, record.costUsd, record.traceable], ['passed', agents.turns * 0.25, false]);
+});
+
+test('counts the tripwires that went off', T, async () => {
+  const { input, opts } = task({ request: `${SLUGIFY}\n[simulate-breakout]` });
+  const record = await runTask(input, opts);
+  assert.equal(record.outcome, 'failed');
+  assert.ok(record.falseAlarms > 0);
+});
+
+test('never copies a branch that has a symbolic link', T, async () => {
+  const { input, opts, dir } = task();
+  opts.driverOverrides = { mock: new PaidAgents((cwd) => symlinkSync('/tmp', join(cwd, 'src/link'))) };
+  await assert.rejects(runTask(input, opts), /symbolic link/);
+  assert.ok(!existsSync(join(dir, 'judged')));
+});
+
+test('says when the dependencies do not install in the copy that is measured', T, async () => {
+  const { input, opts } = task();
+  input.repo.installCommand = 'case "$PWD" in */mutated) echo no network; exit 1;; esac';
+  opts.mutate = async () => ({ caught: 1, total: 1 });
+  const record = await runTask(input, opts);
+  assert.deepEqual([record.outcome, record.mutants], ['passed', null]);
+  assert.match(record.mutationError!, /did not install[^]*no network/);
 });
