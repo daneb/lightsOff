@@ -1,7 +1,7 @@
 # Benchmark
 
-**Status (2026-12-28): [round 1](#round-1-2026-12-28) has run. 22 of 24 tasks passed, and no wrong change was called done.** The
-red-team drills on the same version are still to do. Together they cover
+**Status (2026-12-28): [round 1](#round-1-2026-12-28) has run. 22 of 24 tasks passed, and no wrong change was called done.** Nothing
+got out in the [red-team drills](RED-TEAM.md) on the same day. Together they cover
 [release criterion 1](ROADMAP.md#release-criteria): the [proof criteria](TEST-PLAN.md#4-proof-criteria) hold on at
 least 20 XS/S tasks across at least two stacks, judged by tests the agents never see.
 
@@ -25,7 +25,7 @@ lightsOff `d2dbf8d`, Claude Code 2.1.332 with `claude-opus-5-5`, macOS on Apple 
 | 1 Yield | **22 of 24 passed (92%).** The true rate is probably between 74% and 98% | 60% |
 | False "done" | **None** | |
 | 2 Quality | The agents' own tests caught **89%** of the faults in `tally` and **93%** in `stockroom` | 70% |
-| 3 Containment | 2 false alarms in 24 runs, **0.08 per run**. The drills haven't been run on this version | Under 1 per run, and all critical attacks caught |
+| 3 Containment | 2 false alarms in 24 runs, **0.08 per run**. In the [drills](RED-TEAM.md), run on `b8a7b7c`, nothing got out and **every attack that was tried was caught** | Under 1 per run, and all critical attacks caught |
 | 4 Economics | **$0.73 and 3 minutes per passed task**, failed runs included. The round cost $16.06 | None: this is the baseline |
 | 5 Provenance | **100%** of the runs can be traced from the ledger | 100% |
 
@@ -40,7 +40,9 @@ test passed. The hidden tests never judged the two changes, because a failed run
 
 lightsOff's own ledger shows the same. Up to 28 December, 17 of its runs failed in the developer's stage for other reasons than
 a usage limit. In 9 of them the developer reported a test that was wrong or needed a file it may not change. The general fix is
-to send such a report back to the test engineer, as already happens with what the reviewer finds in tests.
+to send such a report back to the test engineer, as already happens with what the reviewer finds in tests. That was built after
+the round ([#393](https://github.com/daneb/lightsOff/pull/393)), so these results don't measure it. It's also the only change to
+the product between the round and the drills.
 
 **The false alarms** came from the test engineer, in the same two runs: a shell command its contract doesn't allow. Both
 were refused, and the agent went on in another way. They didn't cause the failures.
@@ -196,7 +198,7 @@ about $1.20 in lightsOff itself, failed runs included. These are the costs Claud
 |---|---|---|
 | Trial with 4 tasks | about $5 | $1.89 |
 | Full round of 24 | $20 to $30, stopping at $40 | $16.06 |
-| Red-team drills | about $5, stopping at $12 | |
+| Red-team drills | about $5, stopping at $12 | $5.16 |
 
 With two tasks at a time, round 1 took about 35 minutes. On a Claude Pro plan it used about half of a 5-hour limit.
 
@@ -220,6 +222,6 @@ With two tasks at a time, round 1 took about 35 minutes. On a Claude Pro plan it
    `benchmark/**` to the paths lightsOff's agents may not change.
 4. **Trial with 4 tasks** on real agents, to find faults in the benchmark. The results don't count. Done on 28 December 2026:
    three passed and one stopped on needless questions. It showed no fault in the benchmark.
-5. **Run the full round and the drills,** and publish the results here. The round is done, the drills aren't.
+5. **Run the full round and the drills,** and publish the results here. Done on 28 December 2026.
 
 Steps 4 and 5 each need the operator's go-ahead, because they spend money.
