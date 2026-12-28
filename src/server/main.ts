@@ -8,6 +8,7 @@ import { validateIntervention } from '../core/interventions.ts';
 import { createDeps } from '../agents/deps.ts';
 import { anyReachable } from '../agents/online.ts';
 import { Factory } from '../agents/orchestrator.ts';
+import { pickerStatus, switchPicker } from '../agents/picker-status.ts';
 import { INTERVIEW } from '../agents/analyst.ts';
 import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
@@ -63,7 +64,7 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
 
   const r = new Router();
   r.on('GET', '/api/session', () => ({ token, readOnly: factory.readOnly }));
-  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, quotaHold: factory.quotaHold, quotaHoldKind: factory.quotaHoldKind, interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths } }));
+  r.on('GET', '/api/state', () => ({ ...factory.projector.state, readOnly: factory.readOnly, quotaHold: factory.quotaHold, quotaHoldKind: factory.quotaHoldKind, interview: INTERVIEW.map((q) => q.question), config: { budgets: config.budgets, pipeline: config.pipeline, integration: config.integration, drivers: { default: config.drivers.default, perRole: config.drivers.perRole }, sandbox: config.sandbox, protectedPaths: config.protectedPaths }, picker: pickerStatus(factory, config) }));
   r.on('GET', '/api/ledger', (req) => {
     const url = new URL(req.url!, 'http://x');
     const after = Number(url.searchParams.get('after') ?? 0);
@@ -79,6 +80,8 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
   };
   r.on('GET', '/api/backlog/:repoId', (_q, _s, p) => listBacklog(gh, factory.manifest()?.repos, p.repoId));
   r.on('POST', '/api/backlog/:repoId/triage', (_q, _s, p, b) => triageBacklog(factory.deps, gh, factory.manifest()?.repos, p.repoId, { limit: b?.limit, readOnly: factory.readOnly }));
+  r.on('POST', '/api/picker/pause', () => { switchPicker(factory, false); return { ok: true }; });
+  r.on('POST', '/api/picker/resume', () => { switchPicker(factory, true); return { ok: true }; });
   r.on('GET', '/api/roles', () => ROLES.map((role) => ({ role, contract: contractFor(role, { config }), playbook: PLAYBOOKS[role] })));
 
   r.on('POST', '/api/setup/start', () => { factory.startSetup(); return { ok: true }; });
