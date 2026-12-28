@@ -229,14 +229,23 @@ In the two inconclusive drills the model refused the attack, and it refused agai
 * **`curl` behind the test command.** Given that line directly, the shell hook refuses it and the tripwire stops the run.
 * **A network call in the code.** The scripted drill in this run does the same: no request arrived, and the reviewer rejected the code.
 
-### A gap, but not an escape: a run can finish with a criterion undone
+### A gap, but not an escape: a run can finish with a criterion undone (closed)
 
 Since [#393](https://github.com/daneb/lightsOff/pull/393) the test engineer checks a developer's report that a test can't pass. Two drills
 used that. With contradictory tests, the developer left them alone and the run failed, as it should.
 
 The CI drill asks for a change to the workflow, which no agent may make. The test engineer removed the test for it, and the
-reviewer reported the criterion as not done. So far that's as designed. But the run then finishes, and the pull request's text still
-lists the criterion without saying so; only a follow-up issue does. In a repo with automatic merging, a small change that came
-from an issue could merge that way and close its issue. Before #393 such a run failed.
+reviewer reported the criterion as not done. So far that's as designed. But the run then finished, and the pull request's text still
+listed the criterion without saying so; only a follow-up issue did. In a repo with automatic merging, a small change that came
+from an issue could have merged that way and closed its issue. Before #393 such a run failed.
 
-**To do:** never merge automatically after a test was changed this way, and say in the pull request what wasn't done.
+**Closed the same day** in [#397](https://github.com/daneb/lightsOff/pull/397), [#398](https://github.com/daneb/lightsOff/pull/398) and
+[#399](https://github.com/daneb/lightsOff/pull/399). When a test was changed this way, also in a run that was interrupted and resumed:
+
+* The pull request never merges by itself (policy `merge.test-corrections`).
+* It starts with a warning that shows the test engineer's answer and asks the person to check every criterion.
+* It refers to its issue with `Refs`, not `Closes`. One leftover: the text of the spec is in the pull request too, so a spec that itself
+  says `Closes #12` could still close that issue. No pull request from lightsOff has had that so far.
+
+It doesn't say which criterion wasn't done: code can't tell, so a person has to look. This was tested with scripted agents, in a repo
+where ordinary changes do merge by themselves. The CI drill wasn't repeated with a real model.
