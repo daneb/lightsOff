@@ -104,6 +104,7 @@ export class Factory {
     this.#closeOrphanedHold();
     this.#recoverHeld();
     this.#recoverQueued();
+    this.#recoverPicked();
     ledger.append({ stream: 'factory', type: 'factory.booted', actor: 'factory', payload: { chainEvents: chain.count, head: chain.head } });
     return { chainOk: true };
   }
@@ -165,6 +166,14 @@ export class Factory {
       .map((w) => ({ workId: w.id, seq: queuedAt(w.id) }))
       .sort((a, b) => a.seq - b.seq)
       .forEach(({ workId }) => this.#enqueue(workId));
+  }
+
+  /** Assess and run picked work whose assessment was cut off by a stop; work a person submitted stays as it is. */
+  #recoverPicked() {
+    if (!this.manifest()) return;
+    for (const w of Object.values(this.projector.state.works)) {
+      if (w.picked === true && w.status === 'scoping') this.#background(this.#assessAndMaybeDispatch(w.id));
+    }
   }
 
   #dependenciesDone(dependsOn: string[]): boolean {

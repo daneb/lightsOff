@@ -1,6 +1,6 @@
 // One look of the issue picker: check the gates, continue cut-off work, or start at most one labelled issue.
 // Never throws; only one look runs at a time; each look leaves at most one event in the ledger stream `factory`.
-import type { FactoryConfig } from '../core/config.ts';
+import { DEFAULT_CONFIG, type FactoryConfig } from '../core/config.ts';
 import { githubRepo } from '../safety/merge-policy.ts';
 import { listBacklog, type BacklogItem } from './backlog.ts';
 import { IssueError, readIssue, type Gh } from './issues.ts';
@@ -23,12 +23,23 @@ const MAX_ERROR = 300;
 const OUTCOME_TYPES = ['picker.started', 'picker.continued', 'picker.waiting'];
 const PAUSED = { wait: 'paused by a person' };
 
+export const FIRST_LOOK_MS = 5_000;
+export const MIN_POLL_MS = 60_000;
+export const MAX_POLL_MS = 24 * 3_600_000;
+
+/** Time between looks: pollMs kept within MIN_POLL_MS and MAX_POLL_MS, or the default when it isn't a finite number. */
+export function pollEvery(pollMs: unknown): number {
+  if (typeof pollMs !== 'number' || !Number.isFinite(pollMs)) return DEFAULT_CONFIG.picker.pollMs;
+  return Math.min(MAX_POLL_MS, Math.max(MIN_POLL_MS, pollMs));
+}
+
 export class Picker {
   readonly #factory: PickerFactory;
   readonly #config: Pick<FactoryConfig, 'picker'>;
   readonly #gh: Gh;
   readonly #now: () => number;
   #current?: Promise<PickerOutcome | undefined>;
+  #timer?: NodeJS.Timeout;
 
   constructor(factory: PickerFactory, config: Pick<FactoryConfig, 'picker'>, opts: { gh: Gh; now?: () => number }) {
     this.#factory = factory;
@@ -39,6 +50,28 @@ export class Picker {
 
   look(): Promise<PickerOutcome | undefined> {
     return (this.#current ??= this.#run().finally(() => { this.#current = undefined; }));
+  }
+
+  /** Look FIRST_LOOK_MS from now, then every pollMs after each look ends. Replaces any earlier timer. */
+  start(): void {
+    this.stop();
+    this.#schedule(FIRST_LOOK_MS);
+  }
+
+  /** No more looks; a look going on ends by itself and sets no next timer. */
+  stop(): void {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+
+  #schedule(ms: number): void {
+    const timer = setTimeout(() => {
+      this.look()
+        .catch((err) => console.error('[lightsOff] the picker could not look for work:', err))
+        .finally(() => { if (this.#timer === timer) this.#schedule(pollEvery(this.#config.picker.pollMs)); });
+    }, ms);
+    timer.unref();
+    this.#timer = timer;
   }
 
   async #run(): Promise<PickerOutcome | undefined> {

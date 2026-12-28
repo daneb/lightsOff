@@ -8,6 +8,7 @@ import { validateIntervention } from '../core/interventions.ts';
 import { createDeps } from '../agents/deps.ts';
 import { anyReachable } from '../agents/online.ts';
 import { Factory } from '../agents/orchestrator.ts';
+import { Picker } from '../agents/picker-loop.ts';
 import { INTERVIEW } from '../agents/analyst.ts';
 import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
@@ -188,6 +189,7 @@ if (import.meta.main) {
     process.exit(1);
   });
   server.listen(config.server.port, config.server.host, () => {
+    new Picker(factory, config, { gh: ghAtRoot }).start();
     const head = factory.deps.ledger.head;
     console.log(`\n  lightsOff dark factory  →  http://${config.server.host}:${config.server.port}`);
     console.log(`  ledger: ${config.home}/ledger.db  (${head.seq} events, head ${head.hash.slice(0, 12)}…, chain ${chainOk ? 'intact' : 'BROKEN: read-only'})`);
