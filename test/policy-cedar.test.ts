@@ -47,7 +47,7 @@ const MERGE_FACTS: MergeFacts[] = [
   { ...clean, issue: { ...issue, authorAssociation: 'NONE' } }, { ...clean, issue: { ...issue, injection: ['ignore previous'] } },
   { ...clean, track: 'M' }, { ...clean, slices: 2 }, { ...clean, reusedSlices: 1 }, { ...clean, grants: ['g/**'] },
   { ...clean, changedFiles: ['src/crit/a.ts'] }, { ...clean, changedFiles: ['src/safety/p.ts'] }, { ...clean, tripwires: 1 },
-  { ...clean, securityFindings: 1 },
+  { ...clean, securityFindings: 1 }, { ...clean, testCorrections: 1 },
 ];
 const cleanStart = { track: 'S' as const, approvalFrom: 'M' as const, grants: [] as string[], dependsOn: [] as string[], touchesCriticalPaths: false };
 const START_FACTS = [

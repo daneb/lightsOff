@@ -60,3 +60,7 @@ when { context has issue && context.tripwires != 0 };
 @id("merge.security") @reason("{securityFindings} security finding(s)")
 forbid (principal, action == Action::"merge", resource)
 when { context has issue && context.securityFindings != 0 };
+
+@id("merge.test-corrections") @reason("tests changed after the developer reported a problem with them, in {testCorrections} slice(s)")
+forbid (principal, action == Action::"merge", resource)
+when { context has issue && context.testCorrections != 0 };
