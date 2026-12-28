@@ -19,7 +19,7 @@ const ISSUE = { repo: 'acme/textkit', number: 12, url: 'https://github.com/acme/
 const GITHUB = 'https://github.com/acme/textkit.git';
 const URL1 = 'https://github.com/acme/textkit/pull/7';
 const FEEDBACK = '# Review feedback to address';
-const TEST = 'test/slugify.test.js';
+const TEST = 'test/slugify.test.js', MORE = 'test/more.test.js';
 const CONCERNS = ['CONCERN-1: AC3 says "a-b" but the test expects "a--b"', 'CONCERN-2: the error type contradicts AC4'];
 const NOTES = ['ANSWER: both tests contradicted the criteria; corrected their expected values'];
 const REASON = 'tests changed after the developer reported a problem with them, in 1 slice(s)';
@@ -35,7 +35,7 @@ const bin = mkdtempSync(join(tmpdir(), 'lightsoff-gh-'));
 writeFileSync(join(bin, 'gh'), `#!/bin/sh
 echo "$1 $2" >> "${bin}/calls"
 case "$1 $2" in
-  "pr create") while [ $# -gt 0 ]; do if [ "$1" = "--body" ]; then printf '%s' "$2" > "${bin}/body"; fi; shift; done; echo "${URL1}" ;;
+  "pr create") while [ $# -gt 0 ]; do if [ "$1" = "--body" ]; then printf '%s' "$2" > "${bin}/body"; printf '%s\\0' "$2" >> "${bin}/bodies"; fi; shift; done; echo "${URL1}" ;;
   "pr checks") echo '[{"name":"test","bucket":"pass"}]' ;;
   *) echo '[]' ;;
 esac
@@ -50,8 +50,8 @@ const done = (output: unknown): DriverResult => ({ ok: true, output, rawText: JS
 /** As `ObjectionDriver`: when `wrong`, the first tests are wrong, the developer objects and the test engineer corrects them. */
 class CorrectionDriver extends MockDriver {
   security = 0;
-  readonly o: { wrong: boolean; breakPush: () => void };
-  constructor(o: { wrong: boolean; breakPush: () => void }) { super(0); this.o = o; }
+  readonly o: { wrong: boolean; two?: boolean; breakPush: () => void };
+  constructor(o: { wrong: boolean; two?: boolean; breakPush: () => void }) { super(0); this.o = o; }
   override async run(req: DriverRequest): Promise<DriverResult> {
     const role = req.contract.role, file = join(req.cwd, TEST);
     if (role === 'security' && this.security++ === 0) this.o.breakPush();
@@ -59,20 +59,32 @@ class CorrectionDriver extends MockDriver {
       edit(file, "'a--b'", "'a-b'"); edit(file, 'RangeError', 'TypeError'); appendFileSync(file, '// corrected\n');
       return done({ testsAdded: [{ file: TEST, name: 'collapses and trims separators', coversAc: 'AC3' }], expectedFailureReason: 'none', notes: NOTES });
     }
+    if ([MORE, 'src/more.js'].some((f) => req.contract.fs.write.includes(f))) return this.second(req.cwd, role);
     const out = await super.run(req);
+    if (role === 'architect' && this.o.two) {
+      const d = out.output as { slices: object[] };
+      d.slices.push({ ...d.slices[0], id: 'S2', title: 'more', sourcePaths: ['src/more.js'], testPaths: [MORE] });
+    }
     if (role === 'test-engineer' && this.o.wrong) { edit(file, "'a-b'", "'a--b'"); edit(file, 'TypeError', 'RangeError'); }
     if (role !== 'developer') return out;
     return done({ ...(out.output as object), concerns: isWrong(req.cwd) ? CONCERNS : [] });
   }
+  /** The second slice: its own file and test, nothing to correct. */
+  second(cwd: string, role: string): DriverResult {
+    if (role === 'developer') writeFileSync(join(cwd, 'src/more.js'), 'export const more = 1;\n');
+    else writeFileSync(join(cwd, MORE), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { more } from '../src/more.js';\ntest('more', () => assert.equal(more, 1));\n");
+    return done(role === 'developer' ? { summary: 'more', filesChanged: ['src/more.js'], concerns: [], followUps: [] }
+      : { testsAdded: [{ file: MORE, name: 'more', coversAc: 'AC1' }], expectedFailureReason: 'src/more.js is missing', notes: [] });
+  }
 }
 
 /** Issue work on a demo repo that git reads as GitHub; `breakPush` fails the first push while offline, then resumes. */
-async function setup(o: { wrong: boolean; breakPush?: boolean }) {
-  writeFileSync(join(bin, 'calls'), ''); writeFileSync(join(bin, 'body'), '');
+async function setup(o: { wrong: boolean; breakPush?: boolean; two?: boolean }) {
+  writeFileSync(join(bin, 'calls'), ''); writeFileSync(join(bin, 'body'), ''); writeFileSync(join(bin, 'bodies'), '');
   const base = mkdtempSync(join(tmpdir(), 'lightsoff-corr-')), repo = join(base, 'textkit'), home = join(base, '.factory');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
   const mirror = () => join(home, 'mirrors', readdirSync(join(home, 'mirrors')).find((d) => d.endsWith('.git'))!);
-  const driver = new CorrectionDriver({ wrong: o.wrong, breakPush: () => { if (o.breakPush) execFileSync('git', ['-C', mirror(), 'config', 'remote.origin.pushurl', join(base, 'gone')]); } });
+  const driver = new CorrectionDriver({ wrong: o.wrong, two: o.two, breakPush: () => { if (o.breakPush) execFileSync('git', ['-C', mirror(), 'config', 'remote.origin.pushurl', join(base, 'gone')]); } });
   const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home });
   config.drivers.default = 'manifest';
   const factory = new Factory(createDeps(config, { mock: driver }));
@@ -85,7 +97,11 @@ async function setup(o: { wrong: boolean; breakPush?: boolean }) {
   process.env.GIT_CONFIG_VALUE_0 = GITHUB;
   const m = factory.manifest()!;
   factory.manifest = () => ({ ...m, repos: m.repos.map((r) => ({ ...r, location: GITHUB })), permissions: { ...m.permissions, push: true, openPr: 'draft' } });
-  const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request', issue: ISSUE });
+  const workId = await factory.submitWork({ title: 'slugify', request: o.two ? `${REQUEST}\n\nThis adds a new dependency on zod and changes the database schema and the login session.` : REQUEST, mode: 'request', issue: ISSUE });
+  if (o.two) {
+    for (let i = 0; factory.projector.state.works[workId]?.status !== 'awaiting-approval' && i < 600; i++) await new Promise((r) => setTimeout(r, 50));
+    factory.approvePlan(workId); // two slices need track M
+  }
   if (o.breakPush) {
     for (let i = 0; !factory.quotaHold && i < 600; i++) await new Promise((r) => setTimeout(r, 50));
     assert.ok(factory.quotaHold, 'the offline push failure pauses the factory');
@@ -97,7 +113,7 @@ async function setup(o: { wrong: boolean; breakPush?: boolean }) {
   const runIds = factory.projector.state.works[workId].runIds;
   const events = (type: string) => factory.deps.ledger.stream(runStream(runIds.at(-1)!)).filter((e) => e.type === type).map((e) => e.payload as Record<string, unknown>);
   const calls = readFileSync(join(bin, 'calls'), 'utf8').split('\n');
-  return { events, runs: runIds.length, body: readFileSync(join(bin, 'body'), 'utf8'), merges: calls.filter((l) => l === 'pr merge').length };
+  return { events, runs: runIds.length, body: readFileSync(join(bin, 'body'), 'utf8'), bodies: readFileSync(join(bin, 'bodies'), 'utf8').split('\0').slice(0, -1), merges: calls.filter((l) => l === 'pr merge').length };
 }
 
 type Result = Awaited<ReturnType<typeof setup>>;
@@ -146,4 +162,10 @@ test('AC7: a run without a correction keeps today\'s body and is merged automati
   assert.ok(!r.body.includes('[!WARNING]') && r.body.endsWith('\n\nCloses acme/textkit#12'), r.body.slice(-200));
   assert.deepEqual([r.events('integration.merged').length, r.merges], [1, 1]);
   assert.equal(decision(r).facts.testCorrections, 0);
+});
+test('with two slices, both PRs get the notice and Refs when only the first slice was corrected', T, async () => {
+  const r = await setup({ wrong: true, two: true });
+  assert.deepEqual(Object.fromEntries(r.events('slice.completed').map((p) => [p.sliceId, p.testCorrection])), { S1: NOTES, S2: undefined });
+  assert.deepEqual(r.bodies.map((b) => [b.startsWith(`${NOTICE}\n\n`), b.endsWith('\n\nRefs acme/textkit#12'), b.includes('Closes acme')]), [[true, true, false], [true, true, false]]);
+  assert.deepEqual([decision(r).facts.testCorrections, r.merges], [1, 0]);
 });
