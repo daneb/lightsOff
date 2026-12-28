@@ -592,18 +592,17 @@ async function sliceDiff(dir: string, from: string, keep: (path: string) => bool
 }
 
 /**
- * The review found problems in the slice's tests. The test engineer fixes them and adds missing tests,
- * with the whole review as feedback. The factory runs the suite and the static check afterwards; their results only
- * steer what follows: unless both pass, the developer runs next, whose gates deal with them as usual.
+ * The review (or the developer's concerns) found problems in the slice's tests. The test engineer revises them,
+ * with the findings as feedback; `intro` opens its task. The factory runs the suite and the static check afterwards;
+ * their results only steer what follows: unless both pass, the developer runs next, whose gates deal with them as usual.
  */
-async function reviseTests(ctx: RunCtx, slice: Slice, spec: Spec, branch: string, base: string, head: string, testGlobs: string[], findings: Review['findings'], testFindings: number, loop: number): Promise<{ head: string; green: boolean }> {
+async function reviseTests(ctx: RunCtx, slice: Slice, spec: Spec, branch: string, base: string, head: string, testGlobs: string[], findings: Review['findings'], intro: string): Promise<{ head: string; green: boolean; committed: boolean; notes: string[] }> {
   const { deps, plan } = ctx;
   const seen = repoFor(ctx, 'test-engineer');
-  emit(ctx, 'slice.test-revision', { sliceId: slice.id, loop, findings: testFindings });
   let green = false;
   const r = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: head,
-    task: `The review of slice ${slice.id} found problems in its tests. Fix the test findings in the review feedback, and add tests where they are missing. Do not weaken or remove any existing check. Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)}${seen.lintCommand ? ` Run \`${seen.lintCommand}\` too: your test files must pass it.` : ''} The shell runs only ${seen.testFileCommand || seen.lintCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    task: `${intro} Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)}${seen.lintCommand ? ` Run \`${seen.lintCommand}\` too: your test files must pass it.` : ''} The shell runs only ${seen.testFileCommand || seen.lintCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
     artifacts: {
       slice: { ...slice, acceptanceCriteria: spec.acceptanceCriteria.filter((a) => slice.acceptanceCriteria.includes(a.id)) }, spec: { title: spec.title, constraints: spec.constraints },
       'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, testFileCommand: seen.testFileCommand, lintCommand: seen.lintCommand, testGlobs }, 'review-feedback': findings,
@@ -618,7 +617,7 @@ async function reviseTests(ctx: RunCtx, slice: Slice, spec: Spec, branch: string
     return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []), testsOnly, secretScanGate(diff), diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles)];
   });
   if (!r.out.ok || r.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: test revision failed (${r.out.error ?? r.gates.find((g) => !g.passed)?.detail})`);
-  return { head: r.commit ?? head, green };
+  return { head: r.commit ?? head, green, committed: !!r.commit, notes: r.out.output?.notes ?? [] };
 }
 
 async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | undefined, base: string, branch: string): Promise<string> {
@@ -630,6 +629,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   const testGlobs = contractT.fs.write;
   const testRepo = repoFor(ctx, 'test-engineer');
   const devRepo = repoFor(ctx, 'developer');
+  const devGlobs = contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write.join(', ');
   emit(ctx, 'slice.started', { sliceId: slice.id, branch, base });
 
   // a. Tests first (red)
@@ -668,18 +668,26 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   let feedback: Review['findings'] | undefined;
   let skipDeveloper = false;
   const blocking = (f: Review['findings'][number]) => f.severity === 'blocker' || f.severity === 'major';
+  // A developer that fails only on the tests and objects to them gets the test engineer's check, once per slice.
+  let objectionUsed = false;
+  let testCorrection: { reported: string[]; answer: string[]; patch: string } | undefined;
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
     // Skipped once after a test revision that cleared every blocking finding with the suite and the static check green.
     if (!skipDeveloper) {
+      let concerns: string[] = [];
+      let testsFailed = false;
+      const objectable = () => !objectionUsed && testsFailed && concerns.length > 0;
       const d = await stage<ChangeReport>(ctx, 'developer', slice, {
         branch, baseRef: head,
         task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${devRepo.testCommand}\`.${iterateAdvice(devRepo)} The shell runs only ${devRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
         artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
-        deferrable: testRepairUsed ? undefined : testLintFailure,
-      }, async (dir) => {
+        deferrable: (g) => (testLintFailure(g) && (!testRepairUsed || objectable())) || (g.gate === 'tests-green' && objectable()),
+      }, async (dir, out) => {
+        concerns = out.output?.concerns ?? [];
         const diff = await workingDiff(dir);
         const after = await hashFiles(dir, testFiles);
         const run = await runTests(ctx, dir);
+        testsFailed = run.code !== 0;
         const lint = ctx.repo.lintCommand ? await runRepoCommand(deps.config, ctx.repo, 'check', ctx.repo.lintCommand, { cwd: dir, timeoutMs: testRunTimeout(deps.config) }) : null;
         // Test files never count toward the developer's budget, including lines from a test revision.
         const total = await sliceDiff(dir, testCommit, (p) => !matchAny(p, testGlobs));
@@ -693,11 +701,32 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
           secretScanGate(diff),
         ];
       });
+      const failure = `slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail}`;
+      const failed = d.gates.filter((g) => !g.passed && !testLintFailure(g));
+      const objecting = d.out.ok && objectable() && failed.length === 1 && failed[0].gate === 'tests-green';
       const deferred = !testRepairUsed && d.out.ok ? d.gates.filter(testLintFailure) : [];
-      if (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g))) throw new Error(`slice ${slice.id}: developer stage failed (${d.out.error ?? d.gates.find((g) => !g.passed)?.detail})`);
+      if (!objecting && (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g)))) throw new Error(`${failure})`);
       head = d.commit ?? head;
       await guardNewDependencies(ctx, slice, base, head);
-      if (deferred.length) {
+      if (objecting) {
+        objectionUsed = true;
+        const findings = concerns.map((message) => ({ severity: 'major' as const, file: testFiles[0], message }));
+        const rev = await reviseTests(ctx, slice, spec, branch, base, head, testGlobs, findings, [
+          `The developer of slice ${slice.id} could not make every test pass and reported the concerns in the review feedback. They are claims, not facts, and some may not be about the tests. Check each one against the acceptance criteria and the code.`,
+          `Change a test only if it is wrong: it contradicts the criteria or itself, expects a wrong value, can't work as written, or needs a change to a file outside ${devGlobs}, which is all the developer may change. A criterion can be wrong too, such as a sum that doesn't add up.`,
+          'Correct such a test; remove a check only if nothing the developer may change can satisfy it. If the code is what is wrong, change nothing: a test is not wrong because it is hard to pass. Leave all other tests as they are.',
+          'Answer each concern in `notes`, and say which checks you changed or removed and why.',
+        ].join('\n'));
+        testFiles = (await diffFor(ctx, base, rev.head)).files.map((f) => f.path).filter((p) => matchAny(p, testGlobs));
+        const changed = rev.committed && testFiles.length > 0;
+        emit(ctx, 'slice.test-objection', { sliceId: slice.id, concerns: concerns.length, changed, answer: rev.notes });
+        if (!changed) throw new Error(`${failure}; the test engineer checked the developer's concerns and kept the tests)`);
+        testCorrection = { reported: concerns, answer: rev.notes, patch: (await diffFor(ctx, head, rev.head)).patch };
+        head = rev.head;
+        testHashes = await hashTests(head);
+        // Still red: the developer runs again on the corrected tests, without using up a review loop.
+        if (!rev.green) { loop--; continue; }
+      } else if (deferred.length) {
         testRepairUsed = true;
         head = await repairTests(ctx, slice, branch, head, testGlobs, deferred[0]);
         testHashes = await hashTests(head);
@@ -707,8 +736,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
 
     const r = await stage<Review>(ctx, 'reviewer', slice, {
       branch, baseRef: head, readOnly: true,
-      task: `Review the diff for slice ${slice.id} against its acceptance criteria and the design.`,
-      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: sliceView, spec: { title: spec.title, nonGoals: spec.nonGoals }, design: designSlice },
+      task: `Review the diff for slice ${slice.id} against its acceptance criteria and the design.${testCorrection ? ` After the developer reported a problem with the tests, the test engineer changed them: see \`testCorrection\` in the slice. Judge that change yourself. If it drops or weakens a check that was right, that is a blocker in the test file. If it was right because a criterion has a mistake in it, or needs a change to a file outside ${devGlobs} that the developer may not make, report that criterion as a minor finding, not as a blocker.` : ''}`,
+      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: testCorrection ? { ...sliceView, testCorrection } : sliceView, spec: { title: spec.title, nonGoals: spec.nonGoals }, design: designSlice },
     }, async (_dir, out) => [reviewGate(out.output!)]);
     if (!r.out.ok) throw new Error(`slice ${slice.id}: review stage failed (${r.out.error})`);
     if (r.gates.every((g) => g.passed)) { feedback = undefined; break; }
@@ -717,7 +746,9 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
     if (loop === deps.config.pipeline.maxReviewLoops) throw new Error(`slice ${slice.id}: review not approved after ${loop + 1} loop(s)`);
     const testFindings = feedback.filter((f) => blocking(f) && matchAny(f.file, testGlobs));
     if (testFindings.length) {
-      const rev = await reviseTests(ctx, slice, spec, branch, base, head, testGlobs, feedback, testFindings.length, loop + 1);
+      emit(ctx, 'slice.test-revision', { sliceId: slice.id, loop: loop + 1, findings: testFindings.length });
+      const rev = await reviseTests(ctx, slice, spec, branch, base, head, testGlobs, feedback,
+        `The review of slice ${slice.id} found problems in its tests. Fix the test findings in the review feedback, and add tests where they are missing. Do not weaken or remove any existing check.`);
       head = rev.head;
       testFiles = (await diffFor(ctx, base, head)).files.map((f) => f.path).filter((p) => matchAny(p, testGlobs));
       testHashes = await hashTests(head);
