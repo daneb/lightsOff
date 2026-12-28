@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, get, post } from '../api';
 import { Badge, Empty, Panel } from '../components/ui';
+import { pickerView, type PickerStatus } from '../picker';
 import { singleFlight } from '../single-flight';
 
 interface BacklogItem { number: number; url: string; title: string; labels: string[]; triaged: boolean; type?: string; priority?: string; size?: string }
@@ -24,8 +25,29 @@ export function Backlog({ state, go }: { state: any; go: (p: string) => void }) 
           </select>
         </label>
       </div>
+      {repoId && state.picker && <PickerBar status={state.picker} repoId={repoId} go={go} />}
       {repoId && <RepoBacklog key={repoId} repoId={repoId} go={go} />}
     </Panel>
+  );
+}
+
+function PickerBar({ status, repoId, go }: { status: PickerStatus; repoId: string; go: (p: string) => void }) {
+  const [error, setError] = useState('');
+  const time = status.last ? new Date(status.last.at).toLocaleString() : '';
+  const view = pickerView(status, repoId, time);
+  const act = async (action: 'pause' | 'resume') => {
+    setError('');
+    try { await post(`/api/picker/${action}`); }
+    catch (e) { setError(messageOf(e)); }
+  };
+
+  return (
+    <div>
+      <strong>{view.title}</strong> {view.text}
+      {view.workId && <button className="btn" onClick={() => go(`work/${view.workId}`)}>Open</button>}
+      {view.action && <button className="btn" onClick={() => act(view.action!)}>{view.action === 'pause' ? 'Pause' : 'Resume'}</button>}
+      {error && <div className="no">{error}</div>}
+    </div>
   );
 }
 
