@@ -32,6 +32,17 @@ It starts one issue at a time, and each issue once. The issue's author must be a
 with signs of prompt injection is refused. The **Backlog** page shows what it is doing and why it waits, and
 has a button to pause it.
 
+**Label only issues that say how to tell when they're done.** Write at least one criterion, and what is out of scope:
+
+```text
+- Given "Hello World" when slugify is called then it returns "hello-world"
+
+Non-goals: transliteration. Constraint: no new dependencies.
+```
+
+Without criteria, the Supervisor asks you for them instead of starting, and that counts towards `maxWaiting`. The follow-up
+issues that the factory files itself usually have none, so add them before you label one.
+
 What happens when something interrupts it:
 
 | Interruption | What it does |
