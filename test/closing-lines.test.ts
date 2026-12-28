@@ -43,7 +43,7 @@ test('closingLines with an issue closes only that issue', T, () => {
 test('pipeline builds the PR body closing lines with closingLines', T, () => {
   const src = readFileSync(new URL('../src/agents/pipeline.ts', import.meta.url), 'utf8');
 
-  assert.ok(src.includes('closingLines(ctx.request, ctx.issue)'));
+  assert.ok(src.includes('closingLines(ctx.request, ctx.issue, '));
   assert.ok(src.includes("closing.join('\\n')"));
   assert.ok(!src.includes('Closes ${'));
 });
