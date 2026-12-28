@@ -113,6 +113,9 @@ The simulated agents can only build this one feature. For real work, connect a r
 Run `claude auth login`, then tell the Analyst to switch to Claude Code. Runs use your own Claude plan or API quota, with
 a spending cap per stage. If you reach a usage limit, the factory holds the queue and carries on when the limit resets.
 
+The factory can also start GitHub issues that you label, by itself. This is new and off by default: see
+[Automatic start](docs/AUTOMATIC-START.md).
+
 ## How it works
 
 ```mermaid
