@@ -1,0 +1,16 @@
+[project]
+name = "stockroom"
+version = "1.0.0"
+description = "Keeps an inventory in a JSON file."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

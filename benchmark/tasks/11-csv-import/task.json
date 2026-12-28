@@ -1,0 +1,44 @@
+{
+  "title": "Import the CSV that export writes, without losing anything",
+  "repo": "tally",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "leaves minutes as text",
+      "file": "src/csv.js",
+      "from": "minutes: Number(entry.minutes)",
+      "to": "minutes: entry.minutes"
+    },
+    {
+      "name": "leaves doubled quotes in",
+      "file": "src/csv.js",
+      "from": "match[1]?.replaceAll('\"\"', '\"')",
+      "to": "match[1]"
+    },
+    {
+      "name": "trims values",
+      "file": "src/csv.js",
+      "from": "match[1]?.replaceAll('\"\"', '\"') ?? match[2]",
+      "to": "(match[1]?.replaceAll('\"\"', '\"') ?? match[2]).trim()"
+    },
+    {
+      "name": "does not check the header",
+      "file": "src/csv.js",
+      "from": "if (header?.join(',') !== COLUMNS.join(','))",
+      "to": "if (!header)"
+    },
+    {
+      "name": "stops at Windows line ends",
+      "file": "src/csv.js",
+      "from": "(,|\\r?\\n|$)",
+      "to": "(,|\\n|$)"
+    },
+    {
+      "name": "does not quote on export",
+      "file": "src/csv.js",
+      "from": "quote(String(entry[column]))",
+      "to": "String(entry[column])"
+    }
+  ]
+}

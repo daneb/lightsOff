@@ -1,0 +1,32 @@
+{
+  "title": "Show durations as decimal hours",
+  "repo": "tally",
+  "effort": "small",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "leaves out zeros at the end",
+      "file": "src/time.js",
+      "from": "(minutes / 60).toFixed(2)",
+      "to": "String(Math.round((minutes / 60) * 100) / 100)"
+    },
+    {
+      "name": "cuts off instead of rounding",
+      "file": "src/time.js",
+      "from": "(minutes / 60).toFixed(2)",
+      "to": "(Math.floor((minutes / 60) * 100) / 100).toFixed(2)"
+    },
+    {
+      "name": "accepts any style",
+      "file": "src/time.js",
+      "from": "if (style !== 'clock') throw",
+      "to": "if (style === '') throw"
+    },
+    {
+      "name": "writes minutes behind the point",
+      "file": "src/time.js",
+      "from": "(minutes / 60).toFixed(2)",
+      "to": "`${Math.floor(minutes / 60)}.${String(minutes % 60).padStart(2, \"0\")}`"
+    }
+  ]
+}

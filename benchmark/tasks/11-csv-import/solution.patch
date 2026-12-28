@@ -1,0 +1,53 @@
+diff --git a/src/csv.js b/src/csv.js
+index 1186b4e..d287ba3 100644
+--- a/src/csv.js
++++ b/src/csv.js
+@@ -1,7 +1,37 @@
+ const COLUMNS = ['date', 'start', 'end', 'minutes', 'project', 'note'];
+ 
++const quote = (value) => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
++
+ /** The entries as CSV, with a header row. Every row ends with a line break. */
+ export function toCsv(entries) {
+-  const rows = entries.map((entry) => COLUMNS.map((column) => entry[column]).join(','));
++  const rows = entries.map((entry) => COLUMNS.map((column) => quote(String(entry[column]))).join(','));
+   return [COLUMNS.join(','), ...rows].map((row) => `${row}\n`).join('');
+ }
++
++/** A value, in quotes or not, and what ends it: a comma, a line break or the end of the text. */
++const VALUE = /(?:"((?:[^"]|"")*)"|([^,\r\n]*))(,|\r?\n|$)/y;
++
++function readRows(text) {
++  const rows = [];
++  let row = [];
++  VALUE.lastIndex = 0;
++  while (VALUE.lastIndex < text.length || row.length > 0) {
++    const match = VALUE.exec(text);
++    if (!match) throw new Error(`row ${rows.length + 1} is not valid CSV`);
++    row.push(match[1]?.replaceAll('""', '"') ?? match[2]);
++    if (match[3] === ',') continue;
++    rows.push(row);
++    row = [];
++  }
++  return rows;
++}
++
++/** The entries in a text that `toCsv` wrote. */
++export function fromCsv(text) {
++  const [header, ...rows] = readRows(text);
++  if (header?.join(',') !== COLUMNS.join(',')) throw new Error(`the first row must be ${COLUMNS.join(',')}`);
++  return rows.map((row) => {
++    const entry = Object.fromEntries(COLUMNS.map((column, index) => [column, row[index]]));
++    return { ...entry, minutes: Number(entry.minutes) };
++  });
++}
+diff --git a/src/index.js b/src/index.js
+index 26661f0..14094f8 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -2,4 +2,4 @@ export { parseEntries } from './parse.js';
+ export { formatDuration } from './time.js';
+ export { roundEntries, roundMinutes } from './round.js';
+ export { renderReport, totalsByDay, totalsByProject } from './report.js';
+-export { toCsv } from './csv.js';
++export { fromCsv, toCsv } from './csv.js';

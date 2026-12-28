@@ -1,0 +1,35 @@
+diff --git a/src/index.js b/src/index.js
+index 26661f0..1a69c0f 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,5 +1,5 @@
+ export { parseEntries } from './parse.js';
+ export { formatDuration } from './time.js';
+ export { roundEntries, roundMinutes } from './round.js';
+-export { renderReport, totalsByDay, totalsByProject } from './report.js';
++export { renderReport, totalsByDay, totalsByProject, totalsByTag } from './report.js';
+ export { toCsv } from './csv.js';
+diff --git a/src/report.js b/src/report.js
+index cc34e7a..3f8c6cd 100644
+--- a/src/report.js
++++ b/src/report.js
+@@ -20,6 +20,19 @@ export function totalsByDay(entries) {
+     .sort((a, b) => (a.date < b.date ? -1 : 1));
+ }
+ 
++const TAG = /(?<![\p{L}\p{N}_-])#([\p{L}\p{N}_-]+)/gu;
++
++/** Minutes per tag in the notes, largest first. An entry counts in full for each of its tags. */
++export function totalsByTag(entries) {
++  const tagged = entries.flatMap(({ note, minutes }) => {
++    const tags = new Set([...note.matchAll(TAG)].map((match) => match[1].toLowerCase()));
++    return [...tags].map((tag) => ({ tag, minutes }));
++  });
++  return sumBy(tagged, 'tag')
++    .map(([tag, minutes]) => ({ tag, minutes }))
++    .sort((a, b) => b.minutes - a.minutes || (a.tag < b.tag ? -1 : 1));
++}
++
+ /** A text report by project, with a total. */
+ export function renderReport(entries) {
+   const rows = totalsByProject(entries).map(({ project, minutes }) => [project, minutes]);

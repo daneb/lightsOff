@@ -1,0 +1,38 @@
+{
+  "title": "Reject impossible times such as 24:30",
+  "repo": "tally",
+  "effort": "small",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "only checks the start",
+      "file": "src/parse.js",
+      "from": "[start, end]",
+      "to": "[start]"
+    },
+    {
+      "name": "only checks the hours",
+      "file": "src/parse.js",
+      "from": "[0-5]\\d$",
+      "to": "\\d\\d$"
+    },
+    {
+      "name": "allows 24:00",
+      "file": "src/parse.js",
+      "from": "2[0-3]",
+      "to": "2[0-4]"
+    },
+    {
+      "name": "does not count comments",
+      "file": "src/parse.js",
+      "from": "line ${index + 1}: \"${time}\"",
+      "to": "line ${entries.length + 1}: \"${time}\""
+    },
+    {
+      "name": "refuses 19 o'clock",
+      "file": "src/parse.js",
+      "from": "[01]\\d|",
+      "to": "0\\d|1[0-8]|"
+    }
+  ]
+}

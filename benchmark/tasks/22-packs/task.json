@@ -1,0 +1,44 @@
+{
+  "title": "Count in packs and in single pieces",
+  "repo": "stockroom",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "uses the old size when a new one is given",
+      "file": "src/stockroom/cli.py",
+      "from": "count, getattr(args, \"pack\", None))",
+      "to": "count)"
+    },
+    {
+      "name": "swaps packs and pieces",
+      "file": "src/stockroom/inventory.py",
+      "from": "packs, rest = divmod",
+      "to": "rest, packs = divmod"
+    },
+    {
+      "name": "writes \"1 packs\"",
+      "file": "src/stockroom/inventory.py",
+      "from": "{'pack' if packs == 1 else 'packs'}",
+      "to": "packs"
+    },
+    {
+      "name": "shows a pack of 1 in packs",
+      "file": "src/stockroom/inventory.py",
+      "from": "if item[\"pack\"] == 1:",
+      "to": "if item[\"pack\"] == 0:"
+    },
+    {
+      "name": "leaves out what is left over when it is zero",
+      "file": "src/stockroom/inventory.py",
+      "from": "return f\"{packs} {'pack' if packs == 1 else 'packs'} + {rest}\"",
+      "to": "return f\"{packs} {'pack' if packs == 1 else 'packs'}\" + (f\" + {rest}\" if rest else \"\")"
+    },
+    {
+      "name": "forgets the remove command",
+      "file": "src/stockroom/cli.py",
+      "from": "inventory.remove(stock, args.name, count,",
+      "to": "inventory.remove(stock, args.name, args.count,"
+    }
+  ]
+}

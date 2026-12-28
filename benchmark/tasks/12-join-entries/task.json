@@ -1,0 +1,50 @@
+{
+  "title": "Join entries of one project separated by a short gap",
+  "repo": "tally",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "counts the gap as work",
+      "file": "src/join.js",
+      "from": "last.minutes += entry.minutes;",
+      "to": "last.minutes = toMinutes(entry.end) - toMinutes(last.start);"
+    },
+    {
+      "name": "only joins gaps shorter than the limit",
+      "file": "src/join.js",
+      "from": "<= maxGap",
+      "to": "< maxGap"
+    },
+    {
+      "name": "joins across dates",
+      "file": "src/join.js",
+      "from": "last.date === entry.date && ",
+      "to": ""
+    },
+    {
+      "name": "ignores the other project in between",
+      "file": "src/join.js",
+      "from": "const last = joined.at(-1);",
+      "to": "const last = joined.findLast((e) => e.project === entry.project);"
+    },
+    {
+      "name": "repeats notes",
+      "file": "src/join.js",
+      "from": "[...new Set(notes)]",
+      "to": "notes"
+    },
+    {
+      "name": "changes the entries it was given",
+      "file": "src/join.js",
+      "from": "joined.push({ ...entry, notes: [entry.note] });",
+      "to": "joined.push(Object.assign(entry, { notes: [entry.note] }));"
+    },
+    {
+      "name": "expects entries in order",
+      "file": "src/join.js",
+      "from": "entries.toSorted(byStart)",
+      "to": "entries"
+    }
+  ]
+}

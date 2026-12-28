@@ -1,0 +1,69 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..0c3f99e 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -18,13 +18,16 @@ def parser():
+     add.add_argument("--price", help="the price of one piece")
+     add.add_argument("--min", type=int, help="the smallest count you want to have")
+     add.add_argument("--pack", type=int, help="how many pieces are sold together")
++    add.add_argument("--packs", action="store_true", help="the count is in packs")
+ 
+     remove = commands.add_parser("remove", help="take pieces of an item out")
+     remove.add_argument("name")
+     remove.add_argument("count", type=int)
++    remove.add_argument("--packs", action="store_true", help="the count is in packs")
+ 
+     show = commands.add_parser("list", help="show the items")
+     show.add_argument("--low", action="store_true", help="only what is running low")
++    show.add_argument("--packs", action="store_true", help="count in packs")
+ 
+     commands.add_parser("value", help="show what everything is worth")
+     commands.add_parser("log", help="show every change")
+@@ -34,15 +37,18 @@ def parser():
+ def run(args, stock):
+     """Does what a command asks for. Returns whether the inventory changed."""
+     today = date.today().isoformat()
++    count = getattr(args, "count", 0)
++    if count and args.packs:
++        count = inventory.pieces(stock, args.name, count, getattr(args, "pack", None))
+     if args.command == "add":
+-        inventory.add(stock, args.name, args.count, today, price=args.price, minimum=args.min, pack=args.pack)
++        inventory.add(stock, args.name, count, today, price=args.price, minimum=args.min, pack=args.pack)
+         return True
+     if args.command == "remove":
+-        inventory.remove(stock, args.name, args.count, today)
++        inventory.remove(stock, args.name, count, today)
+         return True
+     if args.command == "list":
+         for name, item in inventory.items(stock, low=args.low):
+-            print(f"{name}: {item['count']}")
++            print(f"{name}: {inventory.in_packs(item) if args.packs else item['count']}")
+     elif args.command == "value":
+         print(inventory.value(stock))
+     elif args.command == "log":
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..d61a650 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -60,6 +60,21 @@ def remove(stock, name, count, date):
+     record(stock, date, "remove", name, count)
+ 
+ 
++def pieces(stock, name, packs, size=None):
++    """How many pieces a number of packs is. `size` replaces the size that is kept for the item."""
++    if size is None:
++        size = stock["items"].get(name, {"pack": 1})["pack"]
++    return packs * size
++
++
++def in_packs(item):
++    """The count as text: full packs and what is left over. A pack of 1 is just the count."""
++    if item["pack"] == 1:
++        return str(item["count"])
++    packs, rest = divmod(item["count"], item["pack"])
++    return f"{packs} {'pack' if packs == 1 else 'packs'} + {rest}"
++
++
+ def items(stock, low=False):
+     """Names and items, by name. With `low`, only those that are running low."""
+     rows = sorted(stock["items"].items())

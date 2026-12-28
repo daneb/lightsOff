@@ -1,0 +1,44 @@
+{
+  "title": "Suggest what to reorder, in whole packs",
+  "repo": "stockroom",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "buys one pack too many when it fits exactly",
+      "file": "src/stockroom/inventory.py",
+      "from": "math.ceil((item[\"min\"] - item[\"count\"]) / item[\"pack\"])",
+      "to": "(item[\"min\"] - item[\"count\"]) // item[\"pack\"] + 1"
+    },
+    {
+      "name": "buys too few packs",
+      "file": "src/stockroom/inventory.py",
+      "from": "math.ceil((item[\"min\"] - item[\"count\"]) / item[\"pack\"])",
+      "to": "max(1, (item[\"min\"] - item[\"count\"]) // item[\"pack\"])"
+    },
+    {
+      "name": "lists items at their minimum",
+      "file": "src/stockroom/inventory.py",
+      "from": "if item[\"count\"] < item[\"min\"]]\n    return [(name, math",
+      "to": "if item[\"count\"] <= item[\"min\"] > 0]\n    return [(name, math"
+    },
+    {
+      "name": "writes \"1 packs\"",
+      "file": "src/stockroom/cli.py",
+      "from": "{'pack' if packs == 1 else 'packs'}",
+      "to": "packs"
+    },
+    {
+      "name": "shows the missing pieces in brackets",
+      "file": "src/stockroom/cli.py",
+      "from": "({packs * size})",
+      "to": "({size})"
+    },
+    {
+      "name": "prints nothing when there is nothing to reorder",
+      "file": "src/stockroom/cli.py",
+      "from": "        if not needed:\n            print(\"nothing to reorder\")\n",
+      "to": ""
+    }
+  ]
+}

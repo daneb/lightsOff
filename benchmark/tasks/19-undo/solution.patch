@@ -1,0 +1,86 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..c1fe7ef 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -28,6 +28,7 @@ def parser():
+ 
+     commands.add_parser("value", help="show what everything is worth")
+     commands.add_parser("log", help="show every change")
++    commands.add_parser("undo", help="take back the last change")
+     return p
+ 
+ 
+@@ -40,6 +41,9 @@ def run(args, stock):
+     if args.command == "remove":
+         inventory.remove(stock, args.name, args.count, today)
+         return True
++    if args.command == "undo":
++        inventory.undo(stock)
++        return True
+     if args.command == "list":
+         for name, item in inventory.items(stock, low=args.low):
+             print(f"{name}: {item['count']}")
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..3fd2e5f 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -1,5 +1,6 @@
+ """What can be done with an inventory. It is a plain dictionary, as it is in the file."""
+ 
++import copy
+ from decimal import Decimal, InvalidOperation
+ 
+ 
+@@ -29,8 +30,23 @@ def find(stock, name):
+     return stock["items"][name]
+ 
+ 
+-def record(stock, date, action, name, count):
+-    stock["log"].append({"date": date, "action": action, "item": name, "count": count})
++def record(stock, date, action, name, count, before):
++    """`before` is the item as it was, or None if there was none. `undo` puts it back."""
++    stock["log"].append({"date": date, "action": action, "item": name, "count": count, "before": before})
++
++
++def undo(stock):
++    """Takes back the last change."""
++    if not stock["log"]:
++        raise StockError("there is nothing to undo")
++    change = stock["log"][-1]
++    if "before" not in change:
++        raise StockError("the last change was made by an older version and can't be undone")
++    stock["log"].pop()
++    if change["before"] is None:
++        del stock["items"][change["item"]]
++    else:
++        stock["items"][change["item"]] = change["before"]
+ 
+ 
+ def add(stock, name, count, date, price=None, minimum=None, pack=None):
+@@ -41,6 +57,7 @@ def add(stock, name, count, date, price=None, minimum=None, pack=None):
+     if minimum is not None and minimum < 0:
+         raise StockError("the minimum can't be negative")
+     price = None if price is None else check_price(price)
++    before = copy.deepcopy(stock["items"].get(name))
+     item = stock["items"].setdefault(name, {"count": 0, "price": "0.00", "min": 0, "pack": 1})
+     item["count"] += count
+     if price is not None:
+@@ -49,15 +66,16 @@ def add(stock, name, count, date, price=None, minimum=None, pack=None):
+         item["min"] = minimum
+     if pack is not None:
+         item["pack"] = pack
+-    record(stock, date, "add", name, count)
++    record(stock, date, "add", name, count, before)
+ 
+ 
+ def remove(stock, name, count, date):
+     """Takes pieces of an item out."""
+     check_count(count)
+     item = find(stock, name)
++    before = copy.deepcopy(item)
+     item["count"] -= count
+-    record(stock, date, "remove", name, count)
++    record(stock, date, "remove", name, count, before)
+ 
+ 
+ def items(stock, low=False):

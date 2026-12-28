@@ -1,0 +1,13 @@
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..158a23e 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -64,7 +64,7 @@ def items(stock, low=False):
+     """Names and items, by name. With `low`, only those that are running low."""
+     rows = sorted(stock["items"].items())
+     if low:
+-        rows = [(name, item) for name, item in rows if item["count"] < item["min"]]
++        rows = [(name, item) for name, item in rows if 0 < item["min"] >= item["count"]]
+     return rows
+ 
+ 

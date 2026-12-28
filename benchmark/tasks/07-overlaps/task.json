@@ -1,0 +1,44 @@
+{
+  "title": "Find overlapping entries",
+  "repo": "tally",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "counts entries that touch",
+      "file": "src/overlaps.js",
+      "from": "second.start < first.end",
+      "to": "second.start <= first.end"
+    },
+    {
+      "name": "only compares neighbours",
+      "file": "src/overlaps.js",
+      "from": "sorted.slice(index + 1)",
+      "to": "sorted.slice(index + 1, index + 2)"
+    },
+    {
+      "name": "ignores the date",
+      "file": "src/overlaps.js",
+      "from": "first.date === second.date && ",
+      "to": ""
+    },
+    {
+      "name": "sorts the caller's array",
+      "file": "src/overlaps.js",
+      "from": "entries.toSorted(",
+      "to": "entries.sort("
+    },
+    {
+      "name": "expects entries in order",
+      "file": "src/overlaps.js",
+      "from": "entries.toSorted((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))",
+      "to": "entries"
+    },
+    {
+      "name": "only looks within a project",
+      "file": "src/overlaps.js",
+      "from": "first.date === second.date",
+      "to": "first.date === second.date && first.project === second.project"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "title": "JSON output for the list command",
+  "repo": "stockroom",
+  "effort": "small",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "ignores --low",
+      "file": "src/stockroom/cli.py",
+      "from": "for name, item in rows], indent=2",
+      "to": "for name, item in inventory.items(stock)], indent=2"
+    },
+    {
+      "name": "prints an object by name",
+      "file": "src/stockroom/cli.py",
+      "from": "[{\"name\": name, **item} for name, item in rows]",
+      "to": "dict(rows)"
+    },
+    {
+      "name": "writes the price as a number",
+      "file": "src/stockroom/cli.py",
+      "from": "{\"name\": name, **item}",
+      "to": "{\"name\": name, **item, \"price\": float(item[\"price\"])}"
+    },
+    {
+      "name": "prints one object per line",
+      "file": "src/stockroom/cli.py",
+      "from": "print(json.dumps([{\"name\": name, **item} for name, item in rows], indent=2))",
+      "to": "print(\"\\n\".join(json.dumps({\"name\": name, **item}) for name, item in rows))"
+    },
+    {
+      "name": "prints the plain list too",
+      "file": "src/stockroom/cli.py",
+      "from": "        else:\n            for name, item in rows:\n                print(f\"{name}: {item['count']}\")",
+      "to": "        for name, item in rows:\n            print(f\"{name}: {item['count']}\")"
+    }
+  ]
+}

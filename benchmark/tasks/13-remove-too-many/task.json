@@ -1,0 +1,32 @@
+{
+  "title": "Removing more than there is leaves a negative count",
+  "repo": "stockroom",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "stops at zero without an error",
+      "file": "src/stockroom/inventory.py",
+      "from": "        raise StockError(f\"there are only {item['count']} of '{name}'\")",
+      "to": "        count = item[\"count\"]"
+    },
+    {
+      "name": "refuses to remove the last piece",
+      "file": "src/stockroom/inventory.py",
+      "from": "if count > item[\"count\"]",
+      "to": "if count >= item[\"count\"]"
+    },
+    {
+      "name": "removes the item with its last piece",
+      "file": "src/stockroom/inventory.py",
+      "from": "    item[\"count\"] -= count",
+      "to": "    item[\"count\"] -= count\n    if not item[\"count\"]:\n        del stock[\"items\"][name]"
+    },
+    {
+      "name": "only refuses when nothing is left",
+      "file": "src/stockroom/inventory.py",
+      "from": "if count > item[\"count\"]",
+      "to": "if item[\"count\"] == 0"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+diff --git a/src/index.js b/src/index.js
+index 26661f0..1eb2f0b 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -2,4 +2,5 @@ export { parseEntries } from './parse.js';
+ export { formatDuration } from './time.js';
+ export { roundEntries, roundMinutes } from './round.js';
+ export { renderReport, totalsByDay, totalsByProject } from './report.js';
++export { joinEntries } from './join.js';
+ export { toCsv } from './csv.js';
+diff --git a/b/src/join.js b/src/join.js
+new file mode 100644
+index 0000000..0f81c02
+--- /dev/null
++++ b/src/join.js
+@@ -0,0 +1,26 @@
++import { toMinutes } from './time.js';
++
++const byStart = (a, b) => {
++  const [first, second] = [a, b].map((entry) => `${entry.date} ${entry.start}`);
++  return first < second ? -1 : first > second ? 1 : 0;
++};
++
++/**
++ * Joins entries of the same project and date when the gap between them is at most `maxGap` minutes and no other
++ * project starts in between. The gap isn't counted as work.
++ */
++export function joinEntries(entries, maxGap) {
++  const joined = [];
++  for (const entry of entries.toSorted(byStart)) {
++    const last = joined.at(-1);
++    const near = last && last.date === entry.date && last.project === entry.project && toMinutes(entry.start) - toMinutes(last.end) <= maxGap;
++    if (!near) {
++      joined.push({ ...entry, notes: [entry.note] });
++      continue;
++    }
++    last.end = entry.end;
++    last.minutes += entry.minutes;
++    last.notes.push(entry.note);
++  }
++  return joined.map(({ notes, ...entry }) => ({ ...entry, note: [...new Set(notes)].filter(Boolean).join('; ') }));
++}

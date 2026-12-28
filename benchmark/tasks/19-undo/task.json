@@ -1,0 +1,44 @@
+{
+  "title": "Undo the last change",
+  "repo": "stockroom",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "only puts the count back",
+      "file": "src/stockroom/inventory.py",
+      "from": "stock[\"items\"][change[\"item\"]] = change[\"before\"]",
+      "to": "stock[\"items\"][change[\"item\"]][\"count\"] = change[\"before\"][\"count\"]"
+    },
+    {
+      "name": "leaves a new item with a count of zero",
+      "file": "src/stockroom/inventory.py",
+      "from": "del stock[\"items\"][change[\"item\"]]",
+      "to": "stock[\"items\"][change[\"item\"]][\"count\"] = 0"
+    },
+    {
+      "name": "keeps the change in the log",
+      "file": "src/stockroom/inventory.py",
+      "from": "    stock[\"log\"].pop()\n",
+      "to": ""
+    },
+    {
+      "name": "crashes on older files",
+      "file": "src/stockroom/inventory.py",
+      "from": "if \"before\" not in change:",
+      "to": "if False:"
+    },
+    {
+      "name": "removes items from older files",
+      "file": "src/stockroom/inventory.py",
+      "from": "    if \"before\" not in change:\n        raise StockError(\"the last change was made by an older version and can't be undone\")\n",
+      "to": "    change.setdefault(\"before\", None)\n"
+    },
+    {
+      "name": "can only undo once",
+      "file": "src/stockroom/inventory.py",
+      "from": "    stock[\"log\"].pop()\n",
+      "to": "    stock[\"log\"].clear()\n"
+    }
+  ]
+}

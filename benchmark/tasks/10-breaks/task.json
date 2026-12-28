@@ -1,0 +1,38 @@
+{
+  "title": "Deduct a break from long days",
+  "repo": "tally",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "goes below the limit",
+      "file": "src/report.js",
+      "from": "Math.max(after, minutes - pause)",
+      "to": "minutes - pause"
+    },
+    {
+      "name": "takes it off at exactly the limit, and below",
+      "file": "src/report.js",
+      "from": "minutes > after ? Math.max(after, minutes - pause) : minutes",
+      "to": "minutes >= after ? minutes - pause : minutes"
+    },
+    {
+      "name": "looks at each entry",
+      "file": "src/report.js",
+      "from": "totalsByDay(entries).map(",
+      "to": "entries.map("
+    },
+    {
+      "name": "treats an after of 0 as not given",
+      "file": "src/report.js",
+      "from": "totalsByDay(entries).map(({ date, minutes }) => ({ date, minutes: minutes > after",
+      "to": "totalsByDay(entries).map(({ date, minutes }) => ({ date, minutes: minutes > (after || 360)"
+    },
+    {
+      "name": "replaces all options at once",
+      "file": "src/report.js",
+      "from": "{ after = 360, minutes: pause = 30 } = {}",
+      "to": "{ after, minutes: pause } = { after: 360, minutes: 30 }"
+    }
+  ]
+}

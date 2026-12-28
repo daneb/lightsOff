@@ -1,0 +1,27 @@
+diff --git a/src/index.js b/src/index.js
+index 26661f0..3f7cb81 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -2,4 +2,5 @@ export { parseEntries } from './parse.js';
+ export { formatDuration } from './time.js';
+ export { roundEntries, roundMinutes } from './round.js';
+ export { renderReport, totalsByDay, totalsByProject } from './report.js';
++export { findOverlaps } from './overlaps.js';
+ export { toCsv } from './csv.js';
+diff --git a/b/src/overlaps.js b/src/overlaps.js
+new file mode 100644
+index 0000000..667e813
+--- /dev/null
++++ b/src/overlaps.js
+@@ -0,0 +1,11 @@
++/** Every pair of entries that share at least one minute on the same date. The one that starts earlier comes first. */
++export function findOverlaps(entries) {
++  const sorted = entries.toSorted((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
++  const pairs = [];
++  for (const [index, first] of sorted.entries()) {
++    for (const second of sorted.slice(index + 1)) {
++      if (first.date === second.date && second.start < first.end) pairs.push([first, second]);
++    }
++  }
++  return pairs;
++}

@@ -1,0 +1,32 @@
+{
+  "title": "Projects with equal totals change order between reports",
+  "repo": "tally",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "sorts by name only",
+      "file": "src/report.js",
+      "from": "b.minutes - a.minutes || ",
+      "to": ""
+    },
+    {
+      "name": "sorts equal totals backwards",
+      "file": "src/report.js",
+      "from": "a.project < b.project ? -1 : 1",
+      "to": "a.project < b.project ? 1 : -1"
+    },
+    {
+      "name": "puts the smallest first",
+      "file": "src/report.js",
+      "from": "b.minutes - a.minutes ||",
+      "to": "a.minutes - b.minutes ||"
+    },
+    {
+      "name": "turns equal totals around instead of sorting them",
+      "file": "src/report.js",
+      "from": "(a.project < b.project ? -1 : 1)",
+      "to": "-1"
+    }
+  ]
+}

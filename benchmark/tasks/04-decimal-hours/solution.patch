@@ -1,0 +1,17 @@
+diff --git a/src/time.js b/src/time.js
+index 9b310f0..1fe8a4b 100644
+--- a/src/time.js
++++ b/src/time.js
+@@ -4,8 +4,10 @@ export function toMinutes(time) {
+   return hours * 60 + minutes;
+ }
+ 
+-/** `90` becomes `1h 30m`, `60` becomes `1h` and `5` becomes `5m`. */
+-export function formatDuration(minutes) {
++/** `90` becomes `1h 30m`, `60` becomes `1h` and `5` becomes `5m`. The style `decimal` gives hours: `1.50`. */
++export function formatDuration(minutes, { style = 'clock' } = {}) {
++  if (style === 'decimal') return (minutes / 60).toFixed(2);
++  if (style !== 'clock') throw new RangeError(`unknown style "${style}"`);
+   const hours = Math.floor(minutes / 60);
+   const rest = minutes % 60;
+   if (hours === 0) return `${rest}m`;

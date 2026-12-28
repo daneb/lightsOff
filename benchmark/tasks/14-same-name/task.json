@@ -1,0 +1,38 @@
+{
+  "title": "\"Bolt\" and \"bolt \" become two items",
+  "repo": "stockroom",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "only ignores the case",
+      "file": "src/stockroom/inventory.py",
+      "from": "name.strip().lower()",
+      "to": "name.lower()"
+    },
+    {
+      "name": "only ignores the spaces",
+      "file": "src/stockroom/inventory.py",
+      "from": "name.strip().lower()",
+      "to": "name.strip()"
+    },
+    {
+      "name": "removes every space",
+      "file": "src/stockroom/inventory.py",
+      "from": "name.strip().lower()",
+      "to": "\"\".join(name.split()).lower()"
+    },
+    {
+      "name": "forgets the remove command",
+      "file": "src/stockroom/inventory.py",
+      "from": "    \"\"\"Takes pieces of an item out.\"\"\"\n    name = clean(name)\n",
+      "to": "    \"\"\"Takes pieces of an item out.\"\"\"\n"
+    },
+    {
+      "name": "only ignores spaces at the end",
+      "file": "src/stockroom/inventory.py",
+      "from": "name.strip()",
+      "to": "name.rstrip()"
+    }
+  ]
+}
