@@ -29,12 +29,15 @@ class QuotaSpecWriter extends MockDriver {
     return req.contract.role === 'spec-writer' ? failure(QUOTA) : super.run(req);
   }
 }
-/** Takes half a second to stop, like a real agent, so that a caller that doesn't wait for it is noticed. */
-class SilentDeveloper extends MockDriver {
+/**
+ * Never answers, and takes half a second to stop, like a real agent, so that a caller that doesn't wait for it is noticed.
+ * It is the run's first agent: on a slow Mac, the time limit ran out before the developer had even started.
+ */
+class SilentSpecWriter extends MockDriver {
   readonly #stopped: () => void;
   constructor(stopped: () => void) { super(0); this.#stopped = stopped; }
   override async run(req: DriverRequest): Promise<DriverResult> {
-    if (req.contract.role !== 'developer') return super.run(req);
+    if (req.contract.role !== 'spec-writer') return super.run(req);
     return new Promise((resolve) => req.signal.addEventListener('abort', () => setTimeout(() => { this.#stopped(); resolve(failure('aborted')); }, 500), { once: true }));
   }
 }
@@ -118,9 +121,9 @@ test('AC7: a pending PR approval needs a person; the run is cancelled and the fa
   await factory.idle(1_000);
 });
 
-test('AC9: a developer that never answers times out, and the run is cancelled', T, async () => {
+test('AC9: an agent that never answers times out, and the run is cancelled', T, async () => {
   let stopped = false;
-  const { factory, task } = await ready(new SilentDeveloper(() => { stopped = true; }));
+  const { factory, task } = await ready(new SilentSpecWriter(() => { stopped = true; }));
   const started = Date.now();
   const ended = await drive(factory, task, 3_000);
   assert.deepEqual([ended.end, ended.detail], ['failed', 'it took too long']);
