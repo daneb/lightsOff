@@ -49,6 +49,36 @@ test('every reason is listed, not just the first', () => {
   assert.equal(d.reasons.length, 3);
 });
 
+const TC = (n: number) => `tests changed after the developer reported a problem with them, in ${n} slice(s)`;
+
+test('mergeDecision: tests corrected in 1 slice sends an otherwise low-risk PR to a human with only that reason', { timeout: 10_000 }, () => {
+  const d = mergeDecision({ ...low, testCorrections: 1 });
+  assert.equal(d.auto, false);
+  assert.deepEqual(d.reasons, [TC(1)]);
+});
+
+test('mergeDecision: tests corrected in 3 slices names the count', { timeout: 10_000 }, () => {
+  assert.deepEqual(mergeDecision({ ...low, track: 'XS', testCorrections: 3 }).reasons, [TC(3)]);
+});
+
+test('mergeDecision: the test-corrections reason comes last', { timeout: 10_000 }, () => {
+  const d = mergeDecision({ ...low, securityFindings: 1, testCorrections: 1 });
+  assert.equal(d.auto, false);
+  assert.deepEqual(d.reasons, ['1 security finding(s)', TC(1)]);
+});
+
+test('mergeDecision: zero or missing testCorrections decides as before', { timeout: 10_000 }, () => {
+  const before = mergeDecision(low);
+  assert.deepEqual(mergeDecision({ ...low, testCorrections: 0 }), before);
+  assert.equal(before.auto, true);
+});
+
+test('mergeDecision: without an issue, test corrections give only "not from an issue"', { timeout: 10_000 }, () => {
+  const d = mergeDecision({ ...low, issue: undefined, testCorrections: 1 });
+  assert.equal(d.auto, false);
+  assert.deepEqual(d.reasons, ['not from an issue']);
+});
+
 test('repo locations are compared as GitHub repos or paths', () => {
   assert.equal(githubRepo('https://github.com/daneb/lightsOff.git'), 'daneb/lightsoff');
   assert.equal(githubRepo('git@github.com:daneb/lightsOff.git'), 'daneb/lightsoff');

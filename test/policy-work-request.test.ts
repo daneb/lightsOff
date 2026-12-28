@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { mergeDecision, type MergeFacts } from '../src/safety/merge-policy.ts';
 import { factoryPrincipal, type PolicyRequest } from '../src/safety/policy/request.ts';
 import { mergeRequest, startRequest } from '../src/safety/policy/work-request.ts';
+import { decide } from '../src/safety/policy/evaluate.ts';
+import { loadPolicies } from '../src/safety/policy/load.ts';
+import { reasonsOf } from '../src/safety/policy/reasons.ts';
 
 const T = { timeout: 10_000 };
 const URL = 'https://github.com/owner/repo/pull/7';
@@ -16,7 +19,7 @@ const base: MergeFacts = {
 const noIssue: MergeFacts = { ...base, issue: undefined };
 delete noIssue.issue;
 const startFacts = { track: 'M' as const, approvalFrom: 'M' as const, grants: ['g1', 'g2'], dependsOn: ['w1', 'w2', 'w3'], touchesCriticalPaths: true };
-const MERGE_KEYS = ['criticalFileCount', 'criticalFiles', 'grantCount', 'grants', 'protectedFileCount', 'protectedFiles', 'repoAllows', 'reusedSlices', 'sameRepo', 'securityFindings', 'slices', 'track', 'tripwires'];
+const MERGE_KEYS = ['criticalFileCount', 'criticalFiles', 'grantCount', 'grants', 'protectedFileCount', 'protectedFiles', 'repoAllows', 'reusedSlices', 'sameRepo', 'securityFindings', 'slices', 'testCorrections', 'track', 'tripwires'];
 const ctx = (r: PolicyRequest) => r.context as Record<string, unknown>;
 const issueCtx = (r: PolicyRequest) => r.context.issue as { repo: string; authorAssociation: string; authorLabel: string; injectionMarkers: number };
 
@@ -135,6 +138,46 @@ for (const c of plainCases) {
     assert.deepStrictEqual({ merge: withMarkers, none: noIssue, start: startFacts }, before);
   });
 }
+
+const TC1 = 'tests changed after the developer reported a problem with them, in 1 slice(s)';
+const decideMerge = (facts: MergeFacts) => {
+  const request = mergeRequest(URL, facts);
+  const d = decide(loadPolicies().policies, request);
+  return { decision: d.decision, ids: d.policies.map((p) => p.id), reasons: reasonsOf(d, request), errors: d.errors };
+};
+const withoutCorrections: MergeFacts = base;
+
+test('mergeRequest: testCorrections goes into the context', T, () => {
+  assert.equal(ctx(mergeRequest(URL, { ...base, testCorrections: 2 })).testCorrections, 2);
+});
+
+test('mergeRequest: testCorrections 0 stays 0 in the context', T, () => {
+  assert.equal(ctx(mergeRequest(URL, { ...base, testCorrections: 0 })).testCorrections, 0);
+});
+
+test('mergeRequest: missing testCorrections defaults to 0 in the context', T, () => {
+  assert.equal(ctx(mergeRequest(URL, withoutCorrections)).testCorrections, 0);
+});
+
+test('Cedar merge: test corrections deny with only merge.test-corrections deciding', T, () => {
+  const r = decideMerge({ ...base, testCorrections: 1 });
+  assert.deepEqual(r, { decision: 'deny', ids: ['merge.test-corrections'], reasons: [TC1], errors: [] });
+});
+
+test('Cedar merge: testCorrections 0 allows via merge.from-issue', T, () => {
+  const r = decideMerge({ ...base, testCorrections: 0 });
+  assert.deepEqual([r.decision, r.ids, r.errors], ['allow', ['merge.from-issue'], []]);
+});
+
+test('Cedar merge: missing testCorrections allows via merge.from-issue', T, () => {
+  const r = decideMerge(withoutCorrections);
+  assert.deepEqual([r.decision, r.ids, r.errors], ['allow', ['merge.from-issue'], []]);
+});
+
+test('Cedar merge: without an issue, test corrections leave only merge.no-issue deciding', T, () => {
+  const r = decideMerge({ ...noIssue, testCorrections: 1 });
+  assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-issue'], reasons: ['not from an issue'], errors: [] });
+});
 
 const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const autoMergeAllowed = (r: PolicyRequest): boolean => {
