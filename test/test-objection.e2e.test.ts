@@ -35,7 +35,7 @@ type Finding = { severity: string; file: string; line: number; message: string }
 const reject = (f: Finding) => ({ verdict: 'request-changes', summary: 'changes needed', findings: [f] });
 const approve = () => ({ verdict: 'approve', summary: 'fine', findings: [] });
 const SRC_MAJOR: Finding = { severity: 'major', file: 'src/slugify.js', line: 1, message: 'SRCMAJOR: rename variable' };
-type Opts = { wrong?: boolean; concerns?: string[]; fix?: 'fix' | 'keep' | 'delete' | 'partial'; implement?: boolean; big?: boolean; reviews?: unknown[] };
+type Opts = { wrong?: boolean; concerns?: string[]; fix?: 'fix' | 'keep' | 'delete' | 'partial' | 'limit'; implement?: boolean; big?: boolean; reviews?: unknown[] };
 const isWrong = (cwd: string) => existsSync(join(cwd, TEST)) && /a--b|RangeError/.test(readFileSync(join(cwd, TEST), 'utf8'));
 const edit = (file: string, from: string, to: string) => writeFileSync(file, readFileSync(file, 'utf8').replace(from, to));
 const done = (output: unknown): DriverResult => ({ ok: true, output, rawText: JSON.stringify(output), usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 1 } });
@@ -52,6 +52,7 @@ class ObjectionDriver extends MockDriver {
     if (role === 'reviewer' && this.o.reviews) return done(this.o.reviews.length > 1 ? this.o.reviews.shift() : this.o.reviews[0]);
     if (role === 'test-engineer' && req.prompt.includes(FEEDBACK)) {
       const fix = this.o.fix ?? 'fix';
+      if (fix === 'limit') return { ...done(undefined), ok: false, error: "You've hit your usage limit · resets 3am" };
       if (fix === 'delete') rmSync(file);
       if (fix === 'partial' || fix === 'fix') edit(file, "'a--b'", "'a-b'");
       if (fix === 'fix') { edit(file, 'RangeError', 'TypeError'); appendFileSync(file, '// corrected\n'); }
@@ -77,13 +78,15 @@ async function runWith(driver: ObjectionDriver) {
   factory.startSetup();
   for (const a of ['mock', repo, 'Stay local only, no push and no pr', 'defaults are fine']) await factory.setupAnswer(a);
   const workId = await factory.submitWork({ title: 'slugify', request: REQUEST, mode: 'request' });
-  await factory.idle();
+  // Held work never becomes idle, so that case waits for the hold itself.
+  if (driver.o.fix === 'limit') while (factory.projector.state.works[workId].status !== 'waiting-quota') await new Promise((r) => setTimeout(r, 50));
+  else await factory.idle();
   const state = factory.projector.state;
   const run = state.runs[state.works[workId].runIds[0]];
   const events = factory.deps.ledger.stream(runStream(run.id));
   const roles = events.filter((e) => e.type === 'stage.started' && (e.payload as { sliceId: string | null }).sliceId === 'S1').map((e) => (e.payload as { role: string }).role);
   const payloads = (type: string) => events.filter((e) => e.type === type).map((e) => e.payload);
-  return { run, roles, objection: payloads('slice.test-objection'), revision: payloads('slice.test-revision') };
+  return { run, roles, status: state.works[workId].status, objection: payloads('slice.test-objection'), revision: payloads('slice.test-revision') };
 }
 
 const taskOf = (prompt: string) => prompt.split('\n\n# ')[0].replace(/^# Task\n/, '');
@@ -167,4 +170,18 @@ test('a post-review test revision keeps today\'s task and slice.test-revision ev
   assert.equal(run.status, 'completed', run.haltReason);
   assert.ok(taskOf(driver.calls.filter((c) => c.role === 'test-engineer')[1].prompt).startsWith('The review of slice S1 found problems in its tests.'));
   assert.deepEqual([objection, revision], [[], [{ sliceId: 'S1', loop: 1, findings: 1 }]]);
+});
+test('every later reviewer sees the correction, also after another review loop', opts, async () => {
+  const driver = new ObjectionDriver({ wrong: true, reviews: [reject(SRC_MAJOR), approve()] });
+  await runWith(driver);
+  const reviews = driver.calls.filter((c) => c.role === 'reviewer');
+  assert.equal(reviews.length, 2);
+  for (const r of reviews) {
+    assert.deepEqual(section(r.prompt, 'Your slice').testCorrection?.reported, CONCERNS);
+    assert.equal(taskOf(r.prompt), `${REVIEW_TASK} ${REVIEWER_TEXT}`);
+  }
+});
+test('a usage limit during the check holds the work instead of failing it', opts, async () => {
+  const { status, objection } = await runWith(new ObjectionDriver({ wrong: true, fix: 'limit' }));
+  assert.deepEqual([status, objection], ['waiting-quota', []]);
 });
