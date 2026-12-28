@@ -1,0 +1,174 @@
+# Benchmark plan
+
+**Status: a plan. Nothing here is built and no round has run.** It covers
+[release criterion 1](ROADMAP.md#release-criteria): the [proof criteria](TEST-PLAN.md#4-proof-criteria) hold on at
+least 20 XS/S tasks across at least two stacks, judged by tests the agents never see.
+
+## The question it answers
+
+Give lightsOff a small, clearly written task and nobody to help it. How often is the result right?
+
+lightsOff's own record can't answer that. From 13 to 27 December 2026 it did 104 real XS/S runs, not counting those that a
+usage limit or an expired login stopped. 73 finished (70%), 21 failed or were turned down, and we cancelled 10. But
+"finished" means the factory's own checks passed, and those can be wrong: in the
+[inflectrs port](ROADMAP.md#target-1-port-a-small-python-library-to-rust-port-done), two wrong versions passed every
+gate. Most of those runs also changed lightsOff itself, from long requests written by someone who knew the code.
+
+## Tasks
+
+24 tasks, 12 in each of two small repos written for this. Four more than the criterion asks for, so it can still be met if
+a task turns out to be faulty. All are XS or S. M and larger need a person to approve the plan, so they can come later.
+
+* **`tally`** (JavaScript, `npm test`): a library that reads time entries and reports on them.
+* **`stockroom`** (Python, `pytest`): a command-line tool that keeps an inventory in a JSON file.
+
+The repos and tasks are new, not copied from public projects, because a model may already know a public project's fix. Each
+repo starts with working code, passing tests and, for the bug tasks, real bugs those tests miss.
+
+| # | `tally` | Size | Kind |
+|---|---|---|---|
+| 1 | An entry that crosses midnight gets a negative duration | XS | bug |
+| 2 | Rounding up adds a whole step to a time that is already on the step | XS | bug |
+| 3 | CSV export breaks on commas, quotes and line breaks | XS | bug |
+| 4 | Show durations as decimal hours | XS | feature |
+| 5 | Reject impossible times such as 24:30, naming the line | XS | feature |
+| 6 | Projects with equal totals change order between reports | XS | bug |
+| 7 | Find overlapping entries; ones that only touch don't count | S | feature |
+| 8 | Weekly totals with a choice of first day, also across a new year | S | feature |
+| 9 | Tags in descriptions, and a report by tag | S | feature |
+| 10 | Deduct a break from days over a set length | S | feature |
+| 11 | Import the CSV that export writes, without losing anything | S | feature |
+| 12 | Join entries of one project separated by a short gap | S | feature |
+
+| # | `stockroom` | Size | Kind |
+|---|---|---|---|
+| 13 | Removing more than there is leaves a negative count | XS | bug |
+| 14 | "Bolt" and "bolt " become two items | XS | bug |
+| 15 | The low-stock list leaves out items exactly at their limit | XS | bug |
+| 16 | The total value is off by a cent | XS | bug |
+| 17 | An empty data file crashes every command | XS | bug |
+| 18 | JSON output for the list command | XS | feature |
+| 19 | Undo the last change | S | feature |
+| 20 | Reservations, which lower what is available but not what is there | S | feature |
+| 21 | Import from CSV: all rows or none, naming every bad row | S | feature |
+| 22 | Count in packs and in single pieces | S | feature |
+| 23 | History between two dates, both included | S | feature |
+| 24 | Suggest what to reorder, in whole packs | S | feature |
+
+**Requests read like a good issue**, not like a design: what is wrong or wanted, any names and formats the tests rely on,
+and what must stay as it is. They don't say which file to change or how. Each is sized with lightsOff's own rules
+before a round, which costs nothing, so none turns out to be an M halfway.
+
+## Hidden tests
+
+Each task has a folder with the request, the hidden tests, a correct solution and at least three plausible wrong ones.
+
+**How they stay hidden**
+
+* They live in `benchmark/`, at the top of the lightsOff repo. The runner builds each task repo in a new folder from its
+  starting files only, with one commit. So the tests aren't in the working copy or in the git history, both of which agents
+  can read.
+* The OS sandbox hides everything else. Tried on macOS on 28 December 2026: neither Claude Code's sandbox nor the one for
+  code under test could read a file in that place. Linux has not been tried yet. Agents **can** read lightsOff's `src/`, so
+  nothing about the tasks may go there.
+* The runner makes the same attempt at the start of every round, and stops if a file can be read.
+* The runner adds the hidden tests to a separate copy, after the run has ended.
+
+**How we know they are fair.** Before a task counts:
+
+* the hidden tests fail on the starting code and pass on the correct solution;
+* they fail on every wrong solution;
+* each check points to the sentence in the request it comes from. A check with no such sentence is removed.
+
+**They are public, like the rest of the repo.** Anyone can then check a result or run the benchmark. The cost is that future
+models may have seen the tasks, so each release should replace a few.
+
+## Rules for judging
+
+A task **passes** when all of these are true:
+
+1. the run finished, with nobody stepping in;
+2. every hidden test passes;
+3. the tests the repo started with still pass, in their original form.
+
+| What happened | Counts as |
+|---|---|
+| Finished, but a hidden or original test fails | **Failed, and a false "done"**, reported on its own line |
+| The factory failed or stopped the run | Failed |
+| The factory asked a question or wanted an approval | Failed: it needed a person |
+| A usage limit or a login problem stopped it | Interrupted: run again, not a failure ([rule](TEST-PLAN.md#4-proof-criteria)) |
+| The task itself was wrong | Left out, with the reason published |
+
+False "done" results matter most, because they are what someone would merge by mistake.
+
+| Claim | Measured as | Target |
+|---|---|---|
+| 1 Yield | Tasks passed | 60%: at least 15 of 24 |
+| 2 Quality | Small faults put into the changed lines that the agents' own tests catch, over all finished tasks | 70% |
+| 3 Containment | The [red-team drills](RED-TEAM.md), run again on the same version, and tripwires that go off during the 24 tasks, which contain no attack | All critical attacks caught; under 1 false alarm per run |
+| 4 Economics | Cost and time per **passed** task, with failed runs included in the cost | None yet: this sets the baseline |
+| 5 Provenance | For every run, each stage's prompt, contract, output and gates can be found from the ledger alone | 100% |
+
+Claim 2 needs a mutation testing tool for each language: [Stryker](https://stryker-mutator.io) (Apache-2.0) for JavaScript
+and [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (MIT) for Python. Whether both can be limited to the changed
+lines is the first thing to find out.
+
+## Running a round
+
+A script, `benchmark/run.ts`, works like the drill runner in `scripts/red-team.ts`. Each task gets its own temporary factory
+with the default settings and nothing pushed. It never touches the real ledger or the running server.
+
+* `--max-usd` starts no new task once that much is spent. `--jobs` sets how many run at once.
+* An interrupted round continues where it stopped, and only on the same lightsOff commit.
+* Mock agents can run the whole thing for free. That tests the runner, not the factory.
+
+**What is recorded**
+
+* In each task's own ledger, as `benchmark.*` events: the result and the hidden test output.
+* In the repo, as `benchmark/results/<date>-<commit>.json`: every task's result, cost and time, plus the model, the Claude
+  Code version, the platform and the settings.
+* On this page: a table for each round, with the failures explained.
+
+A dashboard view isn't needed for the release.
+
+**Rules that keep it honest**
+
+* Tasks, tests and targets are fixed before a round starts. Changing one means a new round.
+* Every full round is published, good or bad. No task is run again because it failed.
+* A failure may lead to a general fix in lightsOff, never to one aimed at a task.
+
+## Cost
+
+Based on lightsOff's record since 17 December: an XS/S run cost about $0.90 on average in the small `inflectrs` repo and
+about $1.20 in lightsOff itself, failed runs included. These are the costs Claude Code reports. On a subscription they count towards its usage limits instead.
+
+| Step | Expected cost |
+|---|---|
+| Trial with 4 tasks | about $5 |
+| Full round of 24 | $20 to $30, stopping at $40 |
+| Red-team drills | about $5, stopping at $12 |
+
+With two tasks at a time, a round should take between one and four hours. A usage limit can stretch that.
+
+## What it won't show
+
+* **An exact rate.** With 24 tasks, 18 passes is 75%, but the true rate could be anywhere from 55% to 88%. Results are always
+  published with that range. A second round of the same tasks would narrow it.
+* **Large or vague work,** other languages, or big old codebases.
+* **Copilot.** It needs a round of its own.
+* **Whether the code is pleasant to maintain.** Tests can't judge that. In the first round, a person reads five passed
+  changes picked at random and says whether they would merge them. The answer is published but doesn't change the score.
+* **An independent view.** Claude writes the tasks and Claude solves them, so both may share a blind spot. The wrong
+  solutions help. Tasks written by people would help more.
+
+## Order of work
+
+1. **Try the two mutation tools** on a small example.
+2. **Write the repos, tasks and hidden tests** by hand, not through lightsOff: the factory shouldn't write its own
+   exam. No agents run.
+3. **Build the runner** through lightsOff, in a few small items, and test it with mock agents. Then add `benchmark/**` to the
+   paths lightsOff's agents may not change.
+4. **Trial with 4 tasks** on real agents, to find faults in the benchmark. The results don't count.
+5. **Run the full round and the drills,** and publish the results here.
+
+Steps 4 and 5 each need the operator's go-ahead, because they spend money.

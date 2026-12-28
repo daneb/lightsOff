@@ -67,6 +67,8 @@ Runs interrupted by a driver usage limit, or by a Claude subscription that can't
 
 The vehicle for proving §4 repeatably rather than by anecdote.
 
+This is the original outline. [BENCHMARK.md](BENCHMARK.md) is the detailed plan, and where the two differ, it counts.
+
 * **Tasks:** 15–20 tasks across 2–3 small repos (e.g. a Node library, a Python CLI, a Go service),
   mixed XS/S/M, plus the red-team drills from §3.
 * **Hidden acceptance tests:** each task has tests the agents never see. They run after integration
