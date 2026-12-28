@@ -39,7 +39,7 @@ function classify(work: WorkView, run: RunView | undefined, idle: boolean): Verd
   if (run?.pendingApproval) return { end: 'needed-a-person', detail: `approval of the ${run.pendingApproval.kind}` };
   if (!idle) return null;
   if (run?.status === 'completed') return { end: 'completed', detail: '' };
-  return { end: 'failed', detail: run ? (run.haltReason ?? `the run is ${run.status}`) : 'missing' };
+  return { end: 'failed', detail: run?.haltReason ?? `the run is ${run?.status ?? 'missing'}` };
 }
 
 async function isIdle(factory: Factory): Promise<boolean> {
