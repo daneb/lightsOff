@@ -1,0 +1,44 @@
+{
+  "title": "History between two dates, both included",
+  "repo": "stockroom",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "leaves out the last day",
+      "file": "src/stockroom/inventory.py",
+      "from": "date.fromisoformat(change[\"date\"]) <= end",
+      "to": "date.fromisoformat(change[\"date\"]) < end"
+    },
+    {
+      "name": "leaves out the first day",
+      "file": "src/stockroom/inventory.py",
+      "from": "start <= date.fromisoformat",
+      "to": "start < date.fromisoformat"
+    },
+    {
+      "name": "accepts --from later than --to",
+      "file": "src/stockroom/inventory.py",
+      "from": "if start > end:",
+      "to": "if False:"
+    },
+    {
+      "name": "moves a date that does not exist to one that does",
+      "file": "src/stockroom/inventory.py",
+      "from": "return date.fromisoformat(text)",
+      "to": "return date(*(min(int(part), limit) for part, limit in zip(text.split(\"-\"), (9999, 12, 28), strict=True)))"
+    },
+    {
+      "name": "needs both options",
+      "file": "src/stockroom/inventory.py",
+      "from": "start = date.min if first is None else",
+      "to": "start = date.max if first is None else"
+    },
+    {
+      "name": "shows the newest first",
+      "file": "src/stockroom/inventory.py",
+      "from": "for change in stock[\"log\"] if",
+      "to": "for change in reversed(stock[\"log\"]) if"
+    }
+  ]
+}

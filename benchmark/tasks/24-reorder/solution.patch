@@ -1,0 +1,49 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..9783bb5 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -28,6 +28,7 @@ def parser():
+ 
+     commands.add_parser("value", help="show what everything is worth")
+     commands.add_parser("log", help="show every change")
++    commands.add_parser("reorder", help="show what to buy to get back to the minimum")
+     return p
+ 
+ 
+@@ -43,6 +44,12 @@ def run(args, stock):
+     if args.command == "list":
+         for name, item in inventory.items(stock, low=args.low):
+             print(f"{name}: {item['count']}")
++    elif args.command == "reorder":
++        needed = inventory.reorder(stock)
++        for name, packs, size in needed:
++            print(f"{name}: {packs} {'pack' if packs == 1 else 'packs'} ({packs * size})")
++        if not needed:
++            print("nothing to reorder")
+     elif args.command == "value":
+         print(inventory.value(stock))
+     elif args.command == "log":
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..28f404d 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -1,5 +1,6 @@
+ """What can be done with an inventory. It is a plain dictionary, as it is in the file."""
+ 
++import math
+ from decimal import Decimal, InvalidOperation
+ 
+ 
+@@ -68,6 +69,12 @@ def items(stock, low=False):
+     return rows
+ 
+ 
++def reorder(stock):
++    """Names, and the smallest number of packs that brings each item back to its minimum."""
++    short = [(name, item) for name, item in items(stock) if item["count"] < item["min"]]
++    return [(name, math.ceil((item["min"] - item["count"]) / item["pack"]), item["pack"]) for name, item in short]
++
++
+ def value(stock):
+     """What everything is worth, as text with two decimals."""
+     cents = 0

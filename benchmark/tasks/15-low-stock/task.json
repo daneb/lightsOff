@@ -1,0 +1,32 @@
+{
+  "title": "The low-stock list leaves out items exactly at their limit",
+  "repo": "stockroom",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "also shows items without a minimum",
+      "file": "src/stockroom/inventory.py",
+      "from": "0 < item[\"min\"] >= item[\"count\"]",
+      "to": "item[\"min\"] >= item[\"count\"]"
+    },
+    {
+      "name": "starts one piece too early",
+      "file": "src/stockroom/inventory.py",
+      "from": "0 < item[\"min\"] >= item[\"count\"]",
+      "to": "0 < item[\"min\"] >= item[\"count\"] - 1"
+    },
+    {
+      "name": "leaves out items that ran out",
+      "file": "src/stockroom/inventory.py",
+      "from": "0 < item[\"min\"] >= item[\"count\"]",
+      "to": "item[\"min\"] >= item[\"count\"] > 0"
+    },
+    {
+      "name": "only shows items exactly at the minimum",
+      "file": "src/stockroom/inventory.py",
+      "from": "0 < item[\"min\"] >= item[\"count\"]",
+      "to": "0 < item[\"min\"] == item[\"count\"]"
+    }
+  ]
+}

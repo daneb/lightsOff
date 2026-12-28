@@ -1,0 +1,80 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..47b1d1b 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -23,6 +23,11 @@ def parser():
+     remove.add_argument("name")
+     remove.add_argument("count", type=int)
+ 
++    for name, text in (("reserve", "promise pieces, so that nobody takes them"), ("release", "make reserved pieces available")):
++        command = commands.add_parser(name, help=text)
++        command.add_argument("name")
++        command.add_argument("count", type=int)
++
+     show = commands.add_parser("list", help="show the items")
+     show.add_argument("--low", action="store_true", help="only what is running low")
+ 
+@@ -37,12 +42,14 @@ def run(args, stock):
+     if args.command == "add":
+         inventory.add(stock, args.name, args.count, today, price=args.price, minimum=args.min, pack=args.pack)
+         return True
+-    if args.command == "remove":
+-        inventory.remove(stock, args.name, args.count, today)
++    if args.command in ("remove", "reserve", "release"):
++        change = getattr(inventory, args.command)
++        change(stock, args.name, args.count, today)
+         return True
+     if args.command == "list":
+         for name, item in inventory.items(stock, low=args.low):
+-            print(f"{name}: {item['count']}")
++            promised = inventory.reserved(item)
++            print(f"{name}: {item['count']}" + (f" ({promised} reserved)" if promised else ""))
+     elif args.command == "value":
+         print(inventory.value(stock))
+     elif args.command == "log":
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..7691bc6 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -56,10 +56,41 @@ def remove(stock, name, count, date):
+     """Takes pieces of an item out."""
+     check_count(count)
+     item = find(stock, name)
++    check_available(name, item, count)
+     item["count"] -= count
+     record(stock, date, "remove", name, count)
+ 
+ 
++def reserved(item):
++    """How many pieces are promised. Older files don't have the number."""
++    return item.get("reserved", 0)
++
++
++def check_available(name, item, count):
++    available = item["count"] - reserved(item)
++    if count > available:
++        raise StockError(f"only {available} of '{name}' are available")
++
++
++def reserve(stock, name, count, date):
++    """Promises pieces: they stay in stock, but can't be removed."""
++    check_count(count)
++    item = find(stock, name)
++    check_available(name, item, count)
++    item["reserved"] = reserved(item) + count
++    record(stock, date, "reserve", name, count)
++
++
++def release(stock, name, count, date):
++    """Makes reserved pieces available again."""
++    check_count(count)
++    item = find(stock, name)
++    if count > reserved(item):
++        raise StockError(f"only {reserved(item)} of '{name}' are reserved")
++    item["reserved"] = reserved(item) - count
++    record(stock, date, "release", name, count)
++
++
+ def items(stock, low=False):
+     """Names and items, by name. With `low`, only those that are running low."""
+     rows = sorted(stock["items"].items())

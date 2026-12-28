@@ -1,0 +1,32 @@
+{
+  "title": "An entry that crosses midnight gets a negative duration",
+  "repo": "tally",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "drops the sign",
+      "file": "src/parse.js",
+      "from": "minutes < 0 ? minutes + DAY : minutes",
+      "to": "Math.abs(minutes)"
+    },
+    {
+      "name": "makes an entry without length a whole day",
+      "file": "src/parse.js",
+      "from": "minutes < 0 ?",
+      "to": "minutes <= 0 ?"
+    },
+    {
+      "name": "stops counting at midnight",
+      "file": "src/parse.js",
+      "from": "minutes + DAY :",
+      "to": "DAY - toMinutes(start) :"
+    },
+    {
+      "name": "rewrites the end time",
+      "file": "src/parse.js",
+      "from": "      end,\n",
+      "to": "      end: end < start ? `${Number(end.slice(0, 2)) + 24}${end.slice(2)}` : end,\n"
+    }
+  ]
+}

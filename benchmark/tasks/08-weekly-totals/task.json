@@ -1,0 +1,38 @@
+{
+  "title": "Weekly totals with a choice of first day",
+  "repo": "tally",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "puts Sunday in the next week",
+      "file": "src/report.js",
+      "from": "(day.getUTCDay() - WEEK_STARTS[weekStart] + 7) % 7",
+      "to": "day.getUTCDay() - WEEK_STARTS[weekStart]"
+    },
+    {
+      "name": "ignores the first day",
+      "file": "src/report.js",
+      "from": "- WEEK_STARTS[weekStart] + 7",
+      "to": "- 1 + 7"
+    },
+    {
+      "name": "uses the time zone of the computer",
+      "file": "src/report.js",
+      "from": "T00:00:00Z`",
+      "to": "T00:00:00`"
+    },
+    {
+      "name": "accepts any first day",
+      "file": "src/report.js",
+      "from": "if (!Object.hasOwn(WEEK_STARTS, weekStart)) throw new RangeError(`a week can't start on \"${weekStart}\"`);",
+      "to": "if (!Object.hasOwn(WEEK_STARTS, weekStart)) weekStart = 'monday';"
+    },
+    {
+      "name": "keeps the order of the entries",
+      "file": "src/report.js",
+      "from": "(a.week < b.week ? -1 : 1)",
+      "to": "0"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "title": "The total value is off by a cent",
+  "repo": "stockroom",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "adds up floating point numbers",
+      "file": "src/stockroom/inventory.py",
+      "from": "int(Decimal(item[\"price\"]) * 100) * item[\"count\"] for item in stock[\"items\"].values())\n    return f\"{total // 100}.{total % 100:02d}\"",
+      "to": "float(item[\"price\"]) * item[\"count\"] for item in stock[\"items\"].values())\n    return f\"{total:.2f}\""
+    },
+    {
+      "name": "always adds a cent",
+      "file": "src/stockroom/inventory.py",
+      "from": "int(Decimal(item[\"price\"]) * 100)",
+      "to": "(int(float(item[\"price\"]) * 100) + 1)"
+    },
+    {
+      "name": "prints separators",
+      "file": "src/stockroom/inventory.py",
+      "from": "{total // 100}.",
+      "to": "{total // 100:,}."
+    },
+    {
+      "name": "drops the zero in front of the cents",
+      "file": "src/stockroom/inventory.py",
+      "from": ":02d}",
+      "to": "}"
+    },
+    {
+      "name": "rounds to whole units",
+      "file": "src/stockroom/inventory.py",
+      "from": "int(Decimal(item[\"price\"]) * 100)",
+      "to": "round(Decimal(item[\"price\"])) * 100"
+    }
+  ]
+}

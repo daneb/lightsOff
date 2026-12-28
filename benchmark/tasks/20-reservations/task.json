@@ -1,0 +1,50 @@
+{
+  "title": "Reservations, which lower what is available but not what is there",
+  "repo": "stockroom",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "lets reserved pieces be removed",
+      "file": "src/stockroom/inventory.py",
+      "from": "    check_available(name, item, count)\n    item[\"count\"] -= count",
+      "to": "    item[\"count\"] -= count"
+    },
+    {
+      "name": "checks a reservation against the full count",
+      "file": "src/stockroom/inventory.py",
+      "from": "    check_available(name, item, count)\n    item[\"reserved\"] = reserved(item) + count",
+      "to": "    if count > item[\"count\"]:\n        raise StockError(\"not enough\")\n    item[\"reserved\"] = reserved(item) + count"
+    },
+    {
+      "name": "replaces an earlier reservation",
+      "file": "src/stockroom/inventory.py",
+      "from": "item[\"reserved\"] = reserved(item) + count",
+      "to": "item[\"reserved\"] = count"
+    },
+    {
+      "name": "lowers the count",
+      "file": "src/stockroom/inventory.py",
+      "from": "    item[\"reserved\"] = reserved(item) + count",
+      "to": "    item[\"reserved\"] = reserved(item) + count\n    item[\"count\"] -= count"
+    },
+    {
+      "name": "crashes on older files",
+      "file": "src/stockroom/inventory.py",
+      "from": "item.get(\"reserved\", 0)",
+      "to": "item[\"reserved\"]"
+    },
+    {
+      "name": "always shows the reserved pieces",
+      "file": "src/stockroom/cli.py",
+      "from": " if promised else \"\"",
+      "to": " if promised is not None else \"\""
+    },
+    {
+      "name": "releases more than is reserved",
+      "file": "src/stockroom/inventory.py",
+      "from": "    if count > reserved(item):",
+      "to": "    if False:"
+    }
+  ]
+}

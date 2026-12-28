@@ -1,0 +1,11 @@
+{
+  "name": "tally",
+  "version": "1.0.0",
+  "description": "Reads time entries and reports on them.",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test"
+  }
+}

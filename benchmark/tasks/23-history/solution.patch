@@ -1,0 +1,58 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..a09d02e 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -27,7 +27,9 @@ def parser():
+     show.add_argument("--low", action="store_true", help="only what is running low")
+ 
+     commands.add_parser("value", help="show what everything is worth")
+-    commands.add_parser("log", help="show every change")
++    log = commands.add_parser("log", help="show every change")
++    log.add_argument("--from", dest="first", metavar="DATE", help="leave out what is older, such as 2026-03-01")
++    log.add_argument("--to", dest="last", metavar="DATE", help="leave out what is newer")
+     return p
+ 
+ 
+@@ -46,7 +48,7 @@ def run(args, stock):
+     elif args.command == "value":
+         print(inventory.value(stock))
+     elif args.command == "log":
+-        for change in stock["log"]:
++        for change in inventory.history(stock, args.first, args.last):
+             print(f"{change['date']} {change['action']} {change['item']} {change['count']}")
+     return False
+ 
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..be2f279 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -1,5 +1,6 @@
+ """What can be done with an inventory. It is a plain dictionary, as it is in the file."""
+ 
++from datetime import date
+ from decimal import Decimal, InvalidOperation
+ 
+ 
+@@ -68,6 +69,22 @@ def items(stock, low=False):
+     return rows
+ 
+ 
++def check_date(text):
++    try:
++        return date.fromisoformat(text)
++    except ValueError:
++        raise StockError(f"'{text}' is not a date") from None
++
++
++def history(stock, first=None, last=None):
++    """The changes from the first to the last day, both included. Without a day there is no limit on that side."""
++    start = date.min if first is None else check_date(first)
++    end = date.max if last is None else check_date(last)
++    if start > end:
++        raise StockError(f"{first} is later than {last}")
++    return [change for change in stock["log"] if start <= date.fromisoformat(change["date"]) <= end]
++
++
+ def value(stock):
+     """What everything is worth, as text with two decimals."""
+     cents = 0

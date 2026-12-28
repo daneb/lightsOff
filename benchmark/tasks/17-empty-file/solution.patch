@@ -1,0 +1,20 @@
+diff --git a/src/stockroom/store.py b/src/stockroom/store.py
+index 5f6b3ac..a502ada 100644
+--- a/src/stockroom/store.py
++++ b/src/stockroom/store.py
+@@ -5,11 +5,12 @@ from pathlib import Path
+ 
+ 
+ def load(path):
+-    """The inventory in a file, or an empty one when there is no file yet."""
++    """The inventory in a file, or an empty one when there is no file yet or nothing in it."""
+     file = Path(path)
+-    if not file.exists():
++    text = file.read_text(encoding="utf-8") if file.exists() else ""
++    if not text.strip():
+         return {"items": {}, "log": []}
+-    return json.loads(file.read_text(encoding="utf-8"))
++    return json.loads(text)
+ 
+ 
+ def save(path, stock):

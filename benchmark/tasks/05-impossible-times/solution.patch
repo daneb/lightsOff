@@ -1,0 +1,22 @@
+diff --git a/src/parse.js b/src/parse.js
+index 1b74a42..f42defb 100644
+--- a/src/parse.js
++++ b/src/parse.js
+@@ -1,6 +1,7 @@
+ import { toMinutes } from './time.js';
+ 
+ const LINE = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})-(\d{2}:\d{2})\s+([^:]+):(.*)$/;
++const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+ 
+ /**
+  * Reads entries, one per line: `2026-03-02 09:00-10:30 Acme: Fix the login page`.
+@@ -14,6 +15,9 @@ export function parseEntries(text) {
+     const match = LINE.exec(line);
+     if (!match) throw new Error(`line ${index + 1}: can't read "${line}"`);
+     const [, date, start, end, project, note] = match;
++    for (const time of [start, end]) {
++      if (!TIME.test(time)) throw new Error(`line ${index + 1}: "${time}" is not a time`);
++    }
+     entries.push({
+       date,
+       start,

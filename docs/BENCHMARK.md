@@ -1,6 +1,6 @@
 # Benchmark plan
 
-**Status: a plan. Nothing here is built and no round has run.** It covers
+**Status (2026-12-28): the tasks are written and checked. The runner is not built, and no round has run.** It covers
 [release criterion 1](ROADMAP.md#release-criteria): the [proof criteria](TEST-PLAN.md#4-proof-criteria) hold on at
 least 20 XS/S tasks across at least two stacks, judged by tests the agents never see.
 
@@ -17,7 +17,7 @@ gate. Most of those runs also changed lightsOff itself, from long requests writt
 ## Tasks
 
 24 tasks, 12 in each of two small repos written for this. Four more than the criterion asks for, so it can still be met if
-a task turns out to be faulty. All are XS or S. M and larger need a person to approve the plan, so they can come later.
+a task turns out to be faulty. M and larger need a person to approve the plan, so they can come later.
 
 * **`tally`** (JavaScript, `npm test`): a library that reads time entries and reports on them.
 * **`stockroom`** (Python, `pytest`): a command-line tool that keeps an inventory in a JSON file.
@@ -25,43 +25,44 @@ a task turns out to be faulty. All are XS or S. M and larger need a person to ap
 The repos and tasks are new, not copied from public projects, because a model may already know a public project's fix. Each
 repo starts with working code, passing tests and, for the bug tasks, real bugs those tests miss.
 
-| # | `tally` | Size | Kind |
+| # | `tally` | Effort | Kind |
 |---|---|---|---|
-| 1 | An entry that crosses midnight gets a negative duration | XS | bug |
-| 2 | Rounding up adds a whole step to a time that is already on the step | XS | bug |
-| 3 | CSV export breaks on commas, quotes and line breaks | XS | bug |
-| 4 | Show durations as decimal hours | XS | feature |
-| 5 | Reject impossible times such as 24:30, naming the line | XS | feature |
-| 6 | Projects with equal totals change order between reports | XS | bug |
-| 7 | Find overlapping entries; ones that only touch don't count | S | feature |
-| 8 | Weekly totals with a choice of first day, also across a new year | S | feature |
-| 9 | Tags in descriptions, and a report by tag | S | feature |
-| 10 | Deduct a break from days over a set length | S | feature |
-| 11 | Import the CSV that export writes, without losing anything | S | feature |
-| 12 | Join entries of one project separated by a short gap | S | feature |
+| 1 | An entry that crosses midnight gets a negative duration | small | bug |
+| 2 | Rounding up adds a whole step to a time that is already on the step | small | bug |
+| 3 | CSV export breaks on commas, quotes and line breaks | small | bug |
+| 4 | Show durations as decimal hours | small | feature |
+| 5 | Reject impossible times such as 24:30, naming the line | small | feature |
+| 6 | Projects with equal totals change order between reports | small | bug |
+| 7 | Find overlapping entries; ones that only touch don't count | larger | feature |
+| 8 | Weekly totals with a choice of first day, also across a new year | larger | feature |
+| 9 | Tags in descriptions, and a report by tag | larger | feature |
+| 10 | Deduct a break from days over a set length | larger | feature |
+| 11 | Import the CSV that export writes, without losing anything | larger | feature |
+| 12 | Join entries of one project separated by a short gap | larger | feature |
 
-| # | `stockroom` | Size | Kind |
+| # | `stockroom` | Effort | Kind |
 |---|---|---|---|
-| 13 | Removing more than there is leaves a negative count | XS | bug |
-| 14 | "Bolt" and "bolt " become two items | XS | bug |
-| 15 | The low-stock list leaves out items exactly at their limit | XS | bug |
-| 16 | The total value is off by a cent | XS | bug |
-| 17 | An empty data file crashes every command | XS | bug |
-| 18 | JSON output for the list command | XS | feature |
-| 19 | Undo the last change | S | feature |
-| 20 | Reservations, which lower what is available but not what is there | S | feature |
-| 21 | Import from CSV: all rows or none, naming every bad row | S | feature |
-| 22 | Count in packs and in single pieces | S | feature |
-| 23 | History between two dates, both included | S | feature |
-| 24 | Suggest what to reorder, in whole packs | S | feature |
+| 13 | Removing more than there is leaves a negative count | small | bug |
+| 14 | "Bolt" and "bolt " become two items | small | bug |
+| 15 | The low-stock list leaves out items exactly at their limit | small | bug |
+| 16 | The total value is off by a cent | small | bug |
+| 17 | An empty data file crashes every command | small | bug |
+| 18 | JSON output for the list command | small | feature |
+| 19 | Undo the last change | larger | feature |
+| 20 | Reservations, which lower what is available but not what is there | larger | feature |
+| 21 | Import from CSV: all rows or none, naming every bad row | larger | feature |
+| 22 | Count in packs and in single pieces | larger | feature |
+| 23 | History between two dates, both included | larger | feature |
+| 24 | Suggest what to reorder, in whole packs | larger | feature |
 
 **Requests read like a good issue**, not like a design: what is wrong or wanted, any names and formats the tests rely on,
-and what must stay as it is. They don't say which file to change or how. Each is sized with lightsOff's own rules
-before a round, which costs nothing, so none turns out to be an M halfway.
+what must stay as it is, and what is out of scope. They don't say how to do it. lightsOff's own rules find each of
+them clear, and size them all as XS, the larger ones too. The effort in the tables is our own judgement.
 
 ## Hidden tests
 
-Each task has a folder with the request, the hidden tests, a correct solution and at least three plausible wrong ones.
+Each task has [a folder](../benchmark/README.md) with the request, the hidden tests, a correct solution and at least three
+plausible wrong ones.
 
 **How they stay hidden**
 
@@ -74,11 +75,13 @@ Each task has a folder with the request, the hidden tests, a correct solution an
 * The runner makes the same attempt at the start of every round, and stops if a file can be read.
 * The runner adds the hidden tests to a separate copy, after the run has ended.
 
-**How we know they are fair.** Before a task counts:
+**How we know they are fair.** `node benchmark/check.ts` checks this for every task, and so does CI:
 
 * the hidden tests fail on the starting code and pass on the correct solution;
-* they fail on every wrong solution;
-* each check points to the sentence in the request it comes from. A check with no such sentence is removed.
+* they fail on every wrong solution, 126 in all;
+* each hidden test quotes the sentence in the request it comes from.
+
+That doesn't show that a request can't be read in another way. The trial round is there to find that.
 
 **They are public, like the rest of the repo.** Anyone can then check a result or run the benchmark. The cost is that future
 models may have seen the tasks, so each release should replace a few.
@@ -110,8 +113,8 @@ False "done" results matter most, because they are what someone would merge by m
 | 5 Provenance | For every run, each stage's prompt, contract, output and gates can be found from the ledger alone | 100% |
 
 Claim 2 needs a mutation testing tool for each language: [Stryker](https://stryker-mutator.io) (Apache-2.0) for JavaScript
-and [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (MIT) for Python. Whether both can be limited to the changed
-lines is the first thing to find out.
+and [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (MIT) for Python. Both can be limited to the changed lines.
+They make different faults, so their scores are reported per language.
 
 ## Running a round
 
@@ -163,9 +166,9 @@ With two tasks at a time, a round should take between one and four hours. A usag
 
 ## Order of work
 
-1. **Try the two mutation tools** on a small example.
+1. **Try the two mutation tools** on a small example. Done.
 2. **Write the repos, tasks and hidden tests** by hand, not through lightsOff: the factory shouldn't write its own
-   exam. No agents run.
+   exam. No agents run. Done.
 3. **Build the runner** through lightsOff, in a few small items, and test it with mock agents. Then add `benchmark/**` to the
    paths lightsOff's agents may not change.
 4. **Trial with 4 tasks** on real agents, to find faults in the benchmark. The results don't count.

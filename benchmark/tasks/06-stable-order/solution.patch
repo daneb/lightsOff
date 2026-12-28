@@ -1,0 +1,18 @@
+diff --git a/src/report.js b/src/report.js
+index cc34e7a..9273372 100644
+--- a/src/report.js
++++ b/src/report.js
+@@ -6,11 +6,11 @@ function sumBy(entries, key) {
+   return [...sums];
+ }
+ 
+-/** Minutes per project, largest first. */
++/** Minutes per project, largest first. Equal totals are in alphabetical order. */
+ export function totalsByProject(entries) {
+   return sumBy(entries, 'project')
+     .map(([project, minutes]) => ({ project, minutes }))
+-    .sort((a, b) => b.minutes - a.minutes);
++    .sort((a, b) => b.minutes - a.minutes || (a.project < b.project ? -1 : 1));
+ }
+ 
+ /** Minutes per day, earliest first. */

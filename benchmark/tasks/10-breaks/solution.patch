@@ -1,0 +1,27 @@
+diff --git a/src/index.js b/src/index.js
+index 26661f0..2397321 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,5 +1,5 @@
+ export { parseEntries } from './parse.js';
+ export { formatDuration } from './time.js';
+ export { roundEntries, roundMinutes } from './round.js';
+-export { renderReport, totalsByDay, totalsByProject } from './report.js';
++export { paidByDay, renderReport, totalsByDay, totalsByProject } from './report.js';
+ export { toCsv } from './csv.js';
+diff --git a/src/report.js b/src/report.js
+index cc34e7a..38de99b 100644
+--- a/src/report.js
++++ b/src/report.js
+@@ -20,6 +20,11 @@ export function totalsByDay(entries) {
+     .sort((a, b) => (a.date < b.date ? -1 : 1));
+ }
+ 
++/** Minutes per day, with a break taken off days longer than `after`. The break never takes a day below `after`. */
++export function paidByDay(entries, { after = 360, minutes: pause = 30 } = {}) {
++  return totalsByDay(entries).map(({ date, minutes }) => ({ date, minutes: minutes > after ? Math.max(after, minutes - pause) : minutes }));
++}
++
+ /** A text report by project, with a total. */
+ export function renderReport(entries) {
+   const rows = totalsByProject(entries).map(({ project, minutes }) => [project, minutes]);

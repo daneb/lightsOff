@@ -1,0 +1,13 @@
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..1d027cb 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -56,6 +56,8 @@ def remove(stock, name, count, date):
+     """Takes pieces of an item out."""
+     check_count(count)
+     item = find(stock, name)
++    if count > item["count"]:
++        raise StockError(f"there are only {item['count']} of '{name}'")
+     item["count"] -= count
+     record(stock, date, "remove", name, count)
+ 

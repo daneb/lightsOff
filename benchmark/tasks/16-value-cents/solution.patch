@@ -1,0 +1,14 @@
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..38e730f 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -70,7 +70,5 @@ def items(stock, low=False):
+ 
+ def value(stock):
+     """What everything is worth, as text with two decimals."""
+-    cents = 0
+-    for item in stock["items"].values():
+-        cents += int(float(item["price"]) * 100) * item["count"]
+-    return f"{cents // 100}.{cents % 100:02d}"
++    total = sum(int(Decimal(item["price"]) * 100) * item["count"] for item in stock["items"].values())
++    return f"{total // 100}.{total % 100:02d}"

@@ -1,0 +1,50 @@
+{
+  "title": "Import from CSV: all rows or none, naming every bad row",
+  "repo": "stockroom",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "stops at the first wrong row",
+      "file": "src/stockroom/delivery.py",
+      "from": "                    errors.append(f\"row {number}: {error}\")",
+      "to": "                    errors.append(f\"row {number}: {error}\")\n                    break"
+    },
+    {
+      "name": "imports the good rows anyway",
+      "file": "src/stockroom/delivery.py",
+      "from": "        raise RowErrors(\"\\n\".join(errors))",
+      "to": "        import sys\n        print(\"\\n\".join(errors), file=sys.stderr)"
+    },
+    {
+      "name": "counts rows without the header",
+      "file": "src/stockroom/delivery.py",
+      "from": "start=2",
+      "to": "start=1"
+    },
+    {
+      "name": "ignores the minimum",
+      "file": "src/stockroom/delivery.py",
+      "from": ", minimum=minimum)",
+      "to": ")"
+    },
+    {
+      "name": "sets an empty price to zero",
+      "file": "src/stockroom/delivery.py",
+      "from": "row[\"price\"] or None",
+      "to": "row[\"price\"] or \"0\""
+    },
+    {
+      "name": "accepts an empty name",
+      "file": "src/stockroom/delivery.py",
+      "from": "if not (row[\"name\"] or \"\").strip():",
+      "to": "if row[\"name\"] is None:"
+    },
+    {
+      "name": "splits on every comma",
+      "file": "src/stockroom/delivery.py",
+      "from": "csv.DictReader(file)",
+      "to": "csv.DictReader(file, quoting=csv.QUOTE_NONE)"
+    }
+  ]
+}

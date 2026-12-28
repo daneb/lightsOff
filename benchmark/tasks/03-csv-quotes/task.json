@@ -1,0 +1,38 @@
+{
+  "title": "CSV export breaks on commas, quotes and line breaks",
+  "repo": "tally",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "only looks for commas",
+      "file": "src/csv.js",
+      "from": "/[\",\\r\\n]/",
+      "to": "/,/"
+    },
+    {
+      "name": "leaves out carriage returns",
+      "file": "src/csv.js",
+      "from": "/[\",\\r\\n]/",
+      "to": "/[\",\\n]/"
+    },
+    {
+      "name": "does not double the quotes",
+      "file": "src/csv.js",
+      "from": "value.replaceAll('\"', '\"\"')",
+      "to": "value"
+    },
+    {
+      "name": "doubles only the first quote",
+      "file": "src/csv.js",
+      "from": "replaceAll",
+      "to": "replace"
+    },
+    {
+      "name": "quotes everything",
+      "file": "src/csv.js",
+      "from": "/[\",\\r\\n]/",
+      "to": "/^/"
+    }
+  ]
+}

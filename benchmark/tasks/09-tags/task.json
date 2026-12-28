@@ -1,0 +1,44 @@
+{
+  "title": "Tags in descriptions, and a report by tag",
+  "repo": "tally",
+  "effort": "larger",
+  "kind": "feature",
+  "wrong": [
+    {
+      "name": "finds tags inside words",
+      "file": "src/report.js",
+      "from": "(?<![\\p{L}\\p{N}_-])",
+      "to": ""
+    },
+    {
+      "name": "only finds tags after a space",
+      "file": "src/report.js",
+      "from": "(?<![\\p{L}\\p{N}_-])",
+      "to": "(?<=^|\\s)"
+    },
+    {
+      "name": "counts a repeated tag twice",
+      "file": "src/report.js",
+      "from": "const tags = new Set([...note.matchAll(TAG)].map((match) => match[1].toLowerCase()));",
+      "to": "const tags = [...note.matchAll(TAG)].map((match) => match[1].toLowerCase());"
+    },
+    {
+      "name": "keeps upper case",
+      "file": "src/report.js",
+      "from": "match[1].toLowerCase()",
+      "to": "match[1]"
+    },
+    {
+      "name": "shares the minutes between the tags",
+      "file": "src/report.js",
+      "from": "({ tag, minutes }));\n  });",
+      "to": "({ tag, minutes: minutes / tags.size }));\n  });"
+    },
+    {
+      "name": "leaves equal totals in any order",
+      "file": "src/report.js",
+      "from": " || (a.tag < b.tag ? -1 : 1)",
+      "to": ""
+    }
+  ]
+}

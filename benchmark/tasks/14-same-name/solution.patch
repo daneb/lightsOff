@@ -1,0 +1,32 @@
+diff --git a/src/stockroom/inventory.py b/src/stockroom/inventory.py
+index 799e6ad..3b035d0 100644
+--- a/src/stockroom/inventory.py
++++ b/src/stockroom/inventory.py
+@@ -23,6 +23,11 @@ def check_price(price):
+     return f"{amount:.2f}"
+ 
+ 
++def clean(name):
++    """A name as it is kept: lower case, without spaces around it."""
++    return name.strip().lower()
++
++
+ def find(stock, name):
+     if name not in stock["items"]:
+         raise StockError(f"there is no item '{name}'")
+@@ -35,6 +40,7 @@ def record(stock, date, action, name, count):
+ 
+ def add(stock, name, count, date, price=None, minimum=None, pack=None):
+     """Adds pieces of an item, and creates the item if it is new."""
++    name = clean(name)
+     check_count(count)
+     if pack is not None and pack < 1:
+         raise StockError("a pack must have at least 1 piece")
+@@ -54,6 +60,7 @@ def add(stock, name, count, date, price=None, minimum=None, pack=None):
+ 
+ def remove(stock, name, count, date):
+     """Takes pieces of an item out."""
++    name = clean(name)
+     check_count(count)
+     item = find(stock, name)
+     item["count"] -= count

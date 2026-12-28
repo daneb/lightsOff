@@ -1,0 +1,89 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..c886eb7 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -4,7 +4,7 @@ import argparse
+ import sys
+ from datetime import date
+ 
+-from stockroom import inventory, store
++from stockroom import delivery, inventory, store
+ 
+ 
+ def parser():
+@@ -23,6 +23,9 @@ def parser():
+     remove.add_argument("name")
+     remove.add_argument("count", type=int)
+ 
++    load = commands.add_parser("import", help="add every row of a CSV file")
++    load.add_argument("path", metavar="FILE", help="a file with the columns name, count, price and min")
++
+     show = commands.add_parser("list", help="show the items")
+     show.add_argument("--low", action="store_true", help="only what is running low")
+ 
+@@ -40,6 +43,9 @@ def run(args, stock):
+     if args.command == "remove":
+         inventory.remove(stock, args.name, args.count, today)
+         return True
++    if args.command == "import":
++        delivery.load(stock, args.path, today)
++        return True
+     if args.command == "list":
+         for name, item in inventory.items(stock, low=args.low):
+             print(f"{name}: {item['count']}")
+@@ -60,4 +66,7 @@ def main(argv=None):
+     except inventory.StockError as error:
+         print(f"error: {error}", file=sys.stderr)
+         return 1
++    except delivery.RowErrors as errors:
++        print(errors, file=sys.stderr)
++        return 1
+     return 0
+diff --git a/b/src/stockroom/delivery.py b/src/stockroom/delivery.py
+new file mode 100644
+index 0000000..b188b8e
+--- /dev/null
++++ b/src/stockroom/delivery.py
+@@ -0,0 +1,42 @@
++"""Reads a delivery from a CSV file."""
++
++import copy
++import csv
++
++from stockroom.inventory import StockError, add
++
++
++class RowErrors(Exception):
++    """Every wrong row, as text."""
++
++
++def whole(text, column):
++    try:
++        return int(text)
++    except ValueError:
++        raise StockError(f"the {column} '{text}' is not a whole number") from None
++
++
++def add_row(stock, row, date):
++    if not (row["name"] or "").strip():
++        raise StockError("the name is empty")
++    minimum = whole(row["min"], "minimum") if row["min"] else None
++    add(stock, row["name"], whole(row["count"] or "", "count"), date, price=row["price"] or None, minimum=minimum)
++
++
++def load(stock, path, date):
++    """Adds every row to the inventory, or none if any row is wrong."""
++    result = copy.deepcopy(stock)
++    errors = []
++    try:
++        with open(path, encoding="utf-8", newline="") as file:
++            for number, row in enumerate(csv.DictReader(file), start=2):
++                try:
++                    add_row(result, row, date)
++                except StockError as error:
++                    errors.append(f"row {number}: {error}")
++    except OSError as error:
++        raise StockError(f"can't read {path}: {error.strerror}") from None
++    if errors:
++        raise RowErrors("\n".join(errors))
++    stock.update(result)

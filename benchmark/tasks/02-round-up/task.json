@@ -1,0 +1,32 @@
+{
+  "title": "Rounding up adds a whole step to a time that is already on the step",
+  "repo": "tally",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "rounds to the nearest step",
+      "file": "src/round.js",
+      "from": "Math.ceil(minutes / step)",
+      "to": "Math.round(minutes / step)"
+    },
+    {
+      "name": "only fixes whole hours",
+      "file": "src/round.js",
+      "from": "Math.ceil(minutes / step) * step",
+      "to": "(minutes % 60 === 0 ? minutes : (Math.floor(minutes / step) + 1) * step)"
+    },
+    {
+      "name": "makes zero a whole step",
+      "file": "src/round.js",
+      "from": "Math.ceil(minutes / step) * step",
+      "to": "Math.max(1, Math.ceil(minutes / step)) * step"
+    },
+    {
+      "name": "subtracts a minute first, which breaks steps of one minute",
+      "file": "src/round.js",
+      "from": "Math.ceil(minutes / step) * step",
+      "to": "(step === 1 ? minutes + 1 : Math.ceil(minutes / step) * step)"
+    }
+  ]
+}

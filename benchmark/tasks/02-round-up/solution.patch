@@ -1,0 +1,12 @@
+diff --git a/src/round.js b/src/round.js
+index 23b1013..3dafc80 100644
+--- a/src/round.js
++++ b/src/round.js
+@@ -1,6 +1,6 @@
+ const MODES = {
+   nearest: (minutes, step) => Math.round(minutes / step) * step,
+-  up: (minutes, step) => (Math.floor(minutes / step) + 1) * step,
++  up: (minutes, step) => Math.ceil(minutes / step) * step,
+   down: (minutes, step) => Math.floor(minutes / step) * step,
+ };
+ 

@@ -1,0 +1,32 @@
+{
+  "title": "An empty data file crashes every command",
+  "repo": "stockroom",
+  "effort": "small",
+  "kind": "bug",
+  "wrong": [
+    {
+      "name": "treats every broken file as empty",
+      "file": "src/stockroom/store.py",
+      "from": "    return json.loads(text)",
+      "to": "    try:\n        return json.loads(text)\n    except json.JSONDecodeError:\n        return {\"items\": {}, \"log\": []}"
+    },
+    {
+      "name": "does not notice spaces and line breaks",
+      "file": "src/stockroom/store.py",
+      "from": "if not text.strip():",
+      "to": "if not text:"
+    },
+    {
+      "name": "forgets the log",
+      "file": "src/stockroom/store.py",
+      "from": "return {\"items\": {}, \"log\": []}",
+      "to": "return {\"items\": {}}"
+    },
+    {
+      "name": "treats short files as empty",
+      "file": "src/stockroom/store.py",
+      "from": "if not text.strip():",
+      "to": "if len(text.strip()) < 2:"
+    }
+  ]
+}

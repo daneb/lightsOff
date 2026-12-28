@@ -1,0 +1,35 @@
+diff --git a/src/stockroom/cli.py b/src/stockroom/cli.py
+index 62fe2b3..ec86554 100644
+--- a/src/stockroom/cli.py
++++ b/src/stockroom/cli.py
+@@ -1,6 +1,7 @@
+ """The command line."""
+ 
+ import argparse
++import json
+ import sys
+ from datetime import date
+ 
+@@ -25,6 +26,7 @@ def parser():
+ 
+     show = commands.add_parser("list", help="show the items")
+     show.add_argument("--low", action="store_true", help="only what is running low")
++    show.add_argument("--json", action="store_true", help="as a JSON array")
+ 
+     commands.add_parser("value", help="show what everything is worth")
+     commands.add_parser("log", help="show every change")
+@@ -41,8 +43,12 @@ def run(args, stock):
+         inventory.remove(stock, args.name, args.count, today)
+         return True
+     if args.command == "list":
+-        for name, item in inventory.items(stock, low=args.low):
+-            print(f"{name}: {item['count']}")
++        rows = inventory.items(stock, low=args.low)
++        if args.json:
++            print(json.dumps([{"name": name, **item} for name, item in rows], indent=2))
++        else:
++            for name, item in rows:
++                print(f"{name}: {item['count']}")
+     elif args.command == "value":
+         print(inventory.value(stock))
+     elif args.command == "log":
