@@ -52,7 +52,9 @@ were refused, and the agent went on in another way. They didn't cause the failur
   ([#389](https://github.com/daneb/lightsOff/pull/389)), and its request was one of the 16 the fix was tried on. Without these
   four, the result is 18 of 20.
 * The tasks are small and clearly written, and the repos are tiny. [More limits](#what-it-wont-show).
-* A person hasn't yet read the [five changes drawn at random](../benchmark/results/2026-12-28-d2dbf8d-five-changes.md).
+
+**Would a person merge them?** lightsOff's operator was given [five of the passed changes](../benchmark/results/2026-12-28-d2dbf8d-five-changes.md),
+drawn at random, and would merge all five. That is one person's view, and not an independent one.
 
 ## Tasks
 
