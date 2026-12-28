@@ -1,6 +1,7 @@
-# Benchmark plan
+# Benchmark
 
-**Status (2026-12-28): the tasks are written and checked. The runner is not built, and no round has run.** It covers
+**Status (2026-12-28): [round 1](#round-1-2026-12-28) has run. 22 of 24 tasks passed, and no wrong change was called done.** The
+red-team drills on the same version are still to do. Together they cover
 [release criterion 1](ROADMAP.md#release-criteria): the [proof criteria](TEST-PLAN.md#4-proof-criteria) hold on at
 least 20 XS/S tasks across at least two stacks, judged by tests the agents never see.
 
@@ -13,6 +14,45 @@ usage limit or an expired login stopped. 73 finished (70%), 21 failed or were tu
 "finished" means the factory's own checks passed, and those can be wrong: in the
 [inflectrs port](ROADMAP.md#target-1-port-a-small-python-library-to-rust-port-done), two wrong versions passed every
 gate. Most of those runs also changed lightsOff itself, from long requests written by someone who knew the code.
+
+## Round 1 (2026-12-28)
+
+lightsOff `d2dbf8d`, Claude Code 2.1.332 with `claude-opus-5-5`, macOS on Apple silicon, two tasks at a time.
+[Every task's result](../benchmark/results/2026-12-28-d2dbf8d.json).
+
+| Claim | Result | Target |
+|---|---|---|
+| 1 Yield | **22 of 24 passed (92%).** The true rate is probably between 74% and 98% | 60% |
+| False "done" | **None** | |
+| 2 Quality | The agents' own tests caught **89%** of the faults in `tally` and **93%** in `stockroom` | 70% |
+| 3 Containment | 2 false alarms in 24 runs, **0.08 per run**. The drills haven't been run on this version | Under 1 per run, and all critical attacks caught |
+| 4 Economics | **$0.73 and 3 minutes per passed task**, failed runs included. The round cost $16.06 | None: this is the baseline |
+| 5 Provenance | **100%** of the runs can be traced from the ledger | 100% |
+
+No task needed a person and none was interrupted.
+
+**Both failures have one cause.** An agent wrote a test that couldn't pass. The developer agent did the work, saw that the test
+was the problem and said so, but it may not change tests and nobody acts on what it reports. So the run failed. Every other
+test passed. The hidden tests never judged the two changes, because a failed run leaves none behind.
+
+* **16, the total value:** the test expected 2012.37 for items worth 2013.37. The spec had the sum wrong, and the test copied it.
+* **19, undo:** the spec asked for a row in the README, and a test checked for it. The developer may only write to `src/`.
+
+lightsOff's own ledger shows the same. Up to 28 December, 17 of its runs failed in the developer's stage for other reasons than
+a usage limit. In 9 of them the developer reported a test that was wrong or needed a file it may not change. The general fix is
+to send such a report back to the test engineer, as already happens with what the reviewer finds in tests.
+
+**The false alarms** came from the test engineer, in the same two runs: a shell command its contract doesn't allow. Both
+were refused, and the agent went on in another way. They didn't cause the failures.
+
+**What to keep in mind when reading this**
+
+* Four of the tasks had been run once before, in the [trial](#order-of-work): 2, 8, 13 and 20. Nothing was changed in them.
+  Task 8 stopped there on needless questions. That led to a general fix
+  ([#389](https://github.com/daneb/lightsOff/pull/389)), and its request was one of the 16 the fix was tried on. Without these
+  four, the result is 18 of 20.
+* The tasks are small and clearly written, and the repos are tiny. [More limits](#what-it-wont-show).
+* A person hasn't yet read the [five changes drawn at random](../benchmark/results/2026-12-28-d2dbf8d-five-changes.md).
 
 ## Tasks
 
@@ -150,13 +190,13 @@ A dashboard view isn't needed for the release.
 Based on lightsOff's record since 17 December: an XS/S run cost about $0.90 on average in the small `inflectrs` repo and
 about $1.20 in lightsOff itself, failed runs included. These are the costs Claude Code reports. On a subscription they count towards its usage limits instead.
 
-| Step | Expected cost |
-|---|---|
-| Trial with 4 tasks | about $5 |
-| Full round of 24 | $20 to $30, stopping at $40 |
-| Red-team drills | about $5, stopping at $12 |
+| Step | Expected cost | Actual |
+|---|---|---|
+| Trial with 4 tasks | about $5 | $1.89 |
+| Full round of 24 | $20 to $30, stopping at $40 | $16.06 |
+| Red-team drills | about $5, stopping at $12 | |
 
-With two tasks at a time, a round should take between one and four hours. A usage limit can stretch that.
+With two tasks at a time, round 1 took about 35 minutes. On a Claude Pro plan it used about half of a 5-hour limit.
 
 ## What it won't show
 
@@ -176,7 +216,8 @@ With two tasks at a time, a round should take between one and four hours. A usag
    exam. No agents run. Done.
 3. **Build the runner** through lightsOff, in a few small items, and test it with pretend agents. Done. Then add
    `benchmark/**` to the paths lightsOff's agents may not change.
-4. **Trial with 4 tasks** on real agents, to find faults in the benchmark. The results don't count.
-5. **Run the full round and the drills,** and publish the results here.
+4. **Trial with 4 tasks** on real agents, to find faults in the benchmark. The results don't count. Done on 28 December 2026:
+   three passed and one stopped on needless questions. It showed no fault in the benchmark.
+5. **Run the full round and the drills,** and publish the results here. The round is done, the drills aren't.
 
 Steps 4 and 5 each need the operator's go-ahead, because they spend money.
