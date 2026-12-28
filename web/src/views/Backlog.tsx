@@ -43,8 +43,8 @@ function PickerBar({ status, repoId, go }: { status: PickerStatus; repoId: strin
 
   return (
     <div>
-      <strong>{view.title}</strong> {view.text}
-      {view.workId && <button className="btn" onClick={() => go(`work/${view.workId}`)}>Open</button>}
+      <strong>{view.title}</strong> {view.text}{' '}
+      {view.workId && <button className="btn" onClick={() => go(`work/${view.workId}`)}>Open</button>}{' '}
       {view.action && <button className="btn" onClick={() => act(view.action!)}>{view.action === 'pause' ? 'Pause' : 'Resume'}</button>}
       {error && <div className="no">{error}</div>}
     </div>
