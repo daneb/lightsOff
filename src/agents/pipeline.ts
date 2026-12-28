@@ -26,6 +26,7 @@ import { closingLines, commentOnIssueOnce, type MergeDecisionSummary } from './i
 import { missingReference, missingReferenceNote, referenceLines } from './reference.ts';
 import { stageFooter } from './provenance.ts';
 import { inlineCode } from './markdown.ts';
+import { correctionNotice, testCorrections } from './test-corrections.ts';
 import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent, testRunTimeout, type AgentOutcome } from './runtime.ts';
@@ -373,7 +374,7 @@ export interface ResumeFrom {
   spec?: Spec;
   slices?: Slice[];
   design?: Design;
-  completed: { sliceId: string; branch: string; head: string }[];
+  completed: { sliceId: string; branch: string; head: string; testCorrection?: string[] }[];
   /** True when the original run recorded a human approval of its design. */
   designApproved?: boolean;
 }
@@ -776,7 +777,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   // (as at their own stages); files are counted for the PR as a whole.
   const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', prBudgetGate(prDiff, testGlobs, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
   if (!budget.passed) throw new Error(`slice ${slice.id}: PR over budget`);
-  emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines });
+  emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines, ...(testCorrection ? { testCorrection: testCorrection.answer } : {}) });
   return head;
 }
 
@@ -860,7 +861,7 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
     issue: ctx.issue, track: ctx.plan.track, prRepo: githubRepo(ctx.repo.location), factoryRepo: await isFactoryRepo(ctx.repo.location),
     repoAllows: deps.config.autoMerge?.repos?.[ctx.repo.id] !== false, slices, reusedSlices, grants: ctx.plan.grants ?? [], changedFiles,
     criticalPaths: criticalPathsFor(deps.config, ctx.repo.id), protectedPaths: protectedPathsFor(deps.config, ctx.repo),
-    tripwires, securityFindings: ctx.securityFindings,
+    tripwires, securityFindings: ctx.securityFindings, testCorrections: testCorrections(deps.ledger.stream(ctx.stream)).length,
   };
   const decision = shadowMerge(shadowOf(ctx), prUrls[0], facts, mergeDecision(facts));
   emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, policies: decision.policies, prUrl: prUrls[0], facts }, 'factory:merge-policy');
@@ -897,11 +898,13 @@ async function integrate(ctx: RunCtx, branches: string[], spec: Spec, slices: Sl
   if (manifest.permissions.openPr === 'none') return [];
 
   const urlByBranch = new Map<string, string>();
-  const closing = closingLines(ctx.request, ctx.issue);
+  const corrections = testCorrections(ctx.deps.ledger.stream(ctx.stream));
+  const closing = closingLines(ctx.request, ctx.issue, corrections.length ? 'Refs' : 'Closes');
+  const notice = correctionNotice(corrections);
   for (const { index: i, base, dep, depBranch } of prPlan(slices, branches, pushed, ctx.repo.defaultBranch ?? 'main')) {
     const branch = branches[i];
     const stacked = base === depBranch ? `\n\n**Stacked on slice ${dep}** (\`${depBranch}\`${urlByBranch.has(depBranch) ? `, ${urlByBranch.get(depBranch)}` : ''}): merge that first.` : '';
-    const body = `${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`, policy \`${ctx.deps.policies.hash.slice(0, 16)}\`.\n\n${stageFooter(ctx.deps.ledger.stream(ctx.stream), slices[i].id)}${closing.length ? `\n\n${closing.join('\n')}` : ''}`;
+    const body = `${notice ? `${notice}\n\n` : ''}${specToMarkdown(spec)}\n\n---\nSlice **${slices[i].id}**: ${slices[i].title}${stacked}\n\nProduced by the lightsOff dark factory. Run \`${ctx.runId}\`, ledger head \`${ctx.deps.ledger.head.hash.slice(0, 16)}\`, policy \`${ctx.deps.policies.hash.slice(0, 16)}\`.\n\n${stageFooter(ctx.deps.ledger.stream(ctx.stream), slices[i].id)}${closing.length ? `\n\n${closing.join('\n')}` : ''}`;
     const args = ['pr', 'create', '--head', branch, '--base', base, '--title', `${spec.title} (${slices[i].id})`, '--body', body];
     if (manifest.permissions.openPr === 'draft') args.push('--draft');
     const pr = await exec('gh', args, { cwd: ctx.mirror, timeoutMs: 60_000 });
