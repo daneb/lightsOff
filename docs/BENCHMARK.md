@@ -114,22 +114,27 @@ False "done" results matter most, because they are what someone would merge by m
 
 Claim 2 needs a mutation testing tool for each language: [Stryker](https://stryker-mutator.io) (Apache-2.0) for JavaScript
 and [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (MIT) for Python. Both can be limited to the changed lines.
-They make different faults, so their scores are reported per language.
+They make different faults, so their scores are reported per language. The agents' tests run in the sandbox here too. Neither
+tool is part of lightsOff: a round downloads them, at fixed versions.
 
 ## Running a round
 
-A script, `benchmark/run.ts`, works like the drill runner in `scripts/red-team.ts`. Each task gets its own temporary factory
+`benchmark/run.ts` runs a round ([how to](../benchmark/README.md#running-a-round)). Each task gets its own temporary factory
 with the default settings and nothing pushed. It never touches the real ledger or the running server.
 
 * `--max-usd` starts no new task once that much is spent. `--jobs` sets how many run at once.
 * An interrupted round continues where it stopped, and only on the same lightsOff commit.
-* Mock agents can run the whole thing for free. That tests the runner, not the factory.
+* Each task also gets its own process, which ends with the verdict. After a usage limit, a factory goes on by itself as soon
+  as it can, and would spend money that no result shows.
+* Before the first task, a round tries to read hidden tests from inside both sandboxes, and stops if it can.
+* `--pretend` rehearses a round for free, with agents that know the answers and get some wrong on purpose. That tests the
+  benchmark, not the factory. CI does it whenever the benchmark changes.
 
 **What is recorded**
 
-* In each task's own ledger, as `benchmark.*` events: the result and the hidden test output.
+* In each task's own ledger, as a `benchmark.judged` event: the result and the output of the hidden tests.
 * In the repo, as `benchmark/results/<date>-<commit>.json`: every task's result, cost and time, plus the model, the Claude
-  Code version, the platform and the settings.
+  Code version and the platform. The settings are the defaults of that lightsOff version.
 * On this page: a table for each round, with the failures explained.
 
 A dashboard view isn't needed for the release.
@@ -169,8 +174,8 @@ With two tasks at a time, a round should take between one and four hours. A usag
 1. **Try the two mutation tools** on a small example. Done.
 2. **Write the repos, tasks and hidden tests** by hand, not through lightsOff: the factory shouldn't write its own
    exam. No agents run. Done.
-3. **Build the runner** through lightsOff, in a few small items, and test it with mock agents. Then add `benchmark/**` to the
-   paths lightsOff's agents may not change.
+3. **Build the runner** through lightsOff, in a few small items, and test it with pretend agents. Done. Then add
+   `benchmark/**` to the paths lightsOff's agents may not change.
 4. **Trial with 4 tasks** on real agents, to find faults in the benchmark. The results don't count.
 5. **Run the full round and the drills,** and publish the results here.
 
