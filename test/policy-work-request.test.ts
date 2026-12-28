@@ -164,6 +164,11 @@ test('Cedar merge: test corrections deny with only merge.test-corrections decidi
   assert.deepEqual(r, { decision: 'deny', ids: ['merge.test-corrections'], reasons: [TC1], errors: [] });
 });
 
+test('Cedar merge: every number of corrected slices denies, with the number in the reason', T, () => {
+  const r = decideMerge({ ...base, testCorrections: 3 });
+  assert.deepEqual([r.decision, r.ids, r.reasons], ['deny', ['merge.test-corrections'], [TC1.replace('in 1', 'in 3')]]);
+});
+
 test('Cedar merge: testCorrections 0 allows via merge.from-issue', T, () => {
   const r = decideMerge({ ...base, testCorrections: 0 });
   assert.deepEqual([r.decision, r.ids, r.errors], ['allow', ['merge.from-issue'], []]);
