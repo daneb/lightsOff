@@ -142,7 +142,8 @@ What "ready for public use" means for the first release, and the two projects th
 All of these must be measured, not argued:
 
 1. **Proof criteria met.** Claims 1 to 5 of the [test plan](TEST-PLAN.md#4-proof-criteria) hold on the benchmark:
-   at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests.
+   at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests. **Planned:**
+   [BENCHMARK.md](BENCHMARK.md).
 2. **Containment on both platforms.** Every red-team drill passes with real Claude Code on macOS and on Linux. Copilot
    either passes one real stage and the drills, or is marked experimental. Agent identity and policy
    ([§4 item 6](#then-harden)) will make these decisions auditable, but this criterion does not wait for it. **Partly

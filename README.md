@@ -299,6 +299,7 @@ The [roadmap](docs/ROADMAP.md) has the details.
 | [Red-team results](docs/RED-TEAM.md) | What we attacked, what held and what didn't |
 | [Self-hosting](docs/SELF-HOSTING.md) | What we learned by having lightsOff build itself |
 | [Test plan](docs/TEST-PLAN.md) | What counts as proof, and how we measure it |
+| [Benchmark plan](docs/BENCHMARK.md) | How we will measure how often lightsOff gets a task right |
 | [Roadmap](docs/ROADMAP.md) | Known gaps and what comes next |
 
 ## Contributing
