@@ -1,8 +1,10 @@
-# Five changes to read
+# Five changes, read by a person
 
 From the [round of 2026-12-28](../../docs/BENCHMARK.md#round-1-2026-12-28): five of its 22 passed changes, drawn at random. Hidden tests
 can't say whether code is pleasant to maintain, so a person reads these and says of each whether they would merge it. The
 answers don't change the score.
+
+**Answer (2026-12-28):** lightsOff's operator would merge all five.
 
 The draw can be repeated: these are the five passed tasks whose SHA-256 of `<commit> <task id>` sorts first. Only the source
 is shown here. The agents also wrote tests for each change.
