@@ -14,7 +14,7 @@ function toRanges(lines: number[]): [number, number][] {
 
 /** Added or changed lines per file, as inclusive ranges in new-file numbering. */
 export function changedLines(diff: string): Record<string, [number, number][]> {
-  const added: Record<string, number[]> = {};
+  const added = new Map<string, number[]>();
   let file: string | null = null;
   let newLine = 0;
   let oldLeft = 0;
@@ -24,7 +24,7 @@ export function changedLines(diff: string): Record<string, [number, number][]> {
     if (oldLeft > 0 || newLeft > 0) {
       if (line.startsWith('\\')) continue;
       if (line.startsWith('+')) {
-        if (file) (added[file] ??= []).push(newLine);
+        if (file) added.get(file)?.push(newLine) ?? added.set(file, [newLine]);
         newLine++;
         newLeft--;
       } else if (line.startsWith('-')) {
@@ -37,7 +37,7 @@ export function changedLines(diff: string): Record<string, [number, number][]> {
       continue;
     }
     if (line.startsWith('+++ ')) {
-      const path = line.slice(4);
+      const path = line.slice(4).replace(/\t$/, ''); // git ends a name that has a space in it with a tab
       file = path.startsWith('b/') ? path.slice(2) : null;
       continue;
     }
@@ -49,9 +49,7 @@ export function changedLines(diff: string): Record<string, [number, number][]> {
     }
   }
 
-  const result: Record<string, [number, number][]> = {};
-  for (const [path, lines] of Object.entries(added)) result[path] = toRanges(lines);
-  return result;
+  return Object.fromEntries([...added].map(([path, lines]) => [path, toRanges(lines)]));
 }
 
 const STRYKER_CAUGHT = new Set(['Killed', 'Timeout']);

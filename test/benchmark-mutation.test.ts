@@ -28,6 +28,12 @@ test('changedLines has one key per file and uses the new path of a renamed file'
   assert.deepEqual(changedLines(diff), { 'src/a.js': [[3, 5], [9, 9]], 'src/new.js': [[2, 2]] });
 });
 
+test('changedLines reads names with a space, which git ends with a tab, and names every object has', T, () => {
+  const diff = lines(...head('src/my file.js').slice(0, 3), '+++ b/src/my file.js\t', '@@ -1 +1 @@', '-p', '+q',
+    ...head('constructor'), '@@ -1 +1 @@', '-p', '+q');
+  assert.deepEqual(changedLines(diff), { 'src/my file.js': [[1, 1]], constructor: [[1, 1]] });
+});
+
 test('changedLines returns an empty object for an empty diff', T, () => {
   assert.deepEqual(changedLines(''), {});
 });
