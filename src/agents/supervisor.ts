@@ -395,6 +395,15 @@ export function createWork(deps: FactoryDeps, input: { title: string; request: s
   return id;
 }
 
+/** Task text for the Supervisor's Definition-of-Ready check. */
+export const SUPERVISOR_TASK = [
+  'Decide whether work on this request can start. You can\'t see the code. The spec writer who comes next reads the whole repository, settles the details and writes down what it assumed.',
+  'Ready means: it is clear what should change and why, and one can tell from the outside whether it works.',
+  'Ask at most 5 precise questions, and only about what the requester alone can decide and a wrong guess would get wrong: a missing amount, limit or period, who it is for, which of two contradicting statements holds, what may be lost for good.',
+  'Don\'t ask what the code answers (names, types, fields, formats, what exists, how it behaves today), nor about details with a usual answer (empty or invalid input, order, wording, status codes, where a test goes). List those under `missing`; they don\'t make a request less ready.',
+  'Set `ready` to false exactly when you ask a question.',
+].join('\n');
+
 /**
  * Supervisor intake loop: Definition of Ready → (optional spec drafting) → complexity → plan.
  * Returns the new state; dispatching is the orchestrator's job.
@@ -415,7 +424,7 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
   const llm = await runAgent<ScopeAssessment>(deps, {
     contract: contractFor('supervisor', { config: deps.config }),
     stream: workStream(workId), stageId: newId('sv'), trace,
-    task: 'Assess whether this work request meets the Definition of Ready. Ask at most 5 precise questions for anything missing or ambiguous.',
+    task: SUPERVISOR_TASK,
     artifacts: { 'work-request': w.specAccepted && w.spec ? specToMarkdown(w.spec) : w.request, 'repo-profile': repo ? { id: repo.id, defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs } : 'none selected' },
     hints: { rubric }, issuedFor: { workId },
   });
