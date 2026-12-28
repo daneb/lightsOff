@@ -50,14 +50,14 @@ const done = (output: unknown): DriverResult => ({ ok: true, output, rawText: JS
 /** As `ObjectionDriver`: when `wrong`, the first tests are wrong, the developer objects and the test engineer corrects them. */
 class CorrectionDriver extends MockDriver {
   security = 0;
-  readonly o: { wrong: boolean; two?: boolean; breakPush: () => void };
-  constructor(o: { wrong: boolean; two?: boolean; breakPush: () => void }) { super(0); this.o = o; }
+  readonly o: { wrong: boolean; two?: boolean; notes?: string[]; breakPush: () => void };
+  constructor(o: { wrong: boolean; two?: boolean; notes?: string[]; breakPush: () => void }) { super(0); this.o = o; }
   override async run(req: DriverRequest): Promise<DriverResult> {
     const role = req.contract.role, file = join(req.cwd, TEST);
     if (role === 'security' && this.security++ === 0) this.o.breakPush();
     if (role === 'test-engineer' && req.prompt.includes(FEEDBACK)) {
       edit(file, "'a--b'", "'a-b'"); edit(file, 'RangeError', 'TypeError'); appendFileSync(file, '// corrected\n');
-      return done({ testsAdded: [{ file: TEST, name: 'collapses and trims separators', coversAc: 'AC3' }], expectedFailureReason: 'none', notes: NOTES });
+      return done({ testsAdded: [{ file: TEST, name: 'collapses and trims separators', coversAc: 'AC3' }], expectedFailureReason: 'none', notes: this.o.notes ?? NOTES });
     }
     if ([MORE, 'src/more.js'].some((f) => req.contract.fs.write.includes(f))) return this.second(req.cwd, role);
     const out = await super.run(req);
@@ -79,12 +79,12 @@ class CorrectionDriver extends MockDriver {
 }
 
 /** Issue work on a demo repo that git reads as GitHub; `breakPush` fails the first push while offline, then resumes. */
-async function setup(o: { wrong: boolean; breakPush?: boolean; two?: boolean }) {
+async function setup(o: { wrong: boolean; breakPush?: boolean; two?: boolean; notes?: string[] }) {
   writeFileSync(join(bin, 'calls'), ''); writeFileSync(join(bin, 'body'), ''); writeFileSync(join(bin, 'bodies'), '');
   const base = mkdtempSync(join(tmpdir(), 'lightsoff-corr-')), repo = join(base, 'textkit'), home = join(base, '.factory');
   execFileSync('bash', [join(ROOT, 'scripts/make-demo-repo.sh'), repo], { stdio: 'ignore' });
   const mirror = () => join(home, 'mirrors', readdirSync(join(home, 'mirrors')).find((d) => d.endsWith('.git'))!);
-  const driver = new CorrectionDriver({ wrong: o.wrong, two: o.two, breakPush: () => { if (o.breakPush) execFileSync('git', ['-C', mirror(), 'config', 'remote.origin.pushurl', join(base, 'gone')]); } });
+  const driver = new CorrectionDriver({ wrong: o.wrong, two: o.two, notes: o.notes, breakPush: () => { if (o.breakPush) execFileSync('git', ['-C', mirror(), 'config', 'remote.origin.pushurl', join(base, 'gone')]); } });
   const config: FactoryConfig = structuredClone({ ...DEFAULT_CONFIG, home });
   config.drivers.default = 'manifest';
   const factory = new Factory(createDeps(config, { mock: driver }));
@@ -167,5 +167,11 @@ test('with two slices, both PRs get the notice and Refs when only the first slic
   const r = await setup({ wrong: true, two: true });
   assert.deepEqual(Object.fromEntries(r.events('slice.completed').map((p) => [p.sliceId, p.testCorrection])), { S1: NOTES, S2: undefined });
   assert.deepEqual(r.bodies.map((b) => [b.startsWith(`${NOTICE}\n\n`), b.endsWith('\n\nRefs acme/textkit#12'), b.includes('Closes acme')]), [[true, true, false], [true, true, false]]);
+  assert.deepEqual([decision(r).facts.testCorrections, r.merges], [1, 0]);
+});
+test('a corrected test counts even when the test engineer gives no answer', T, async () => {
+  const r = await setup({ wrong: true, notes: [] });
+  assert.deepEqual(r.events('slice.completed').map((p) => p.testCorrection), [[]]);
+  assert.ok(r.body.startsWith('> [!WARNING]') && r.body.includes('\n> - (none)\n'), r.body.slice(0, 600));
   assert.deepEqual([decision(r).facts.testCorrections, r.merges], [1, 0]);
 });
