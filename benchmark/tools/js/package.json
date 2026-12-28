@@ -1,0 +1,6 @@
+{
+  "name": "benchmark-tools-js",
+  "private": true,
+  "description": "Mutation testing for the benchmark's JavaScript repo (docs/BENCHMARK.md). Not part of lightsOff.",
+  "devDependencies": { "@stryker-mutator/core": "10.3.0" }
+}
