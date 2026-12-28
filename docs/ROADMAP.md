@@ -47,7 +47,8 @@ and the subscription one) came before the factory recorded them as interruptions
   only writes integration tests under `tests/`, so private functions can't be tested first.
 * Hostile code. Agents and everything they run are in an OS sandbox, but it is new and has
   [known limits](SECURITY.md#the-sandbox).
-* Unattended or scheduled runs, or anything that pushes without you watching.
+* Unattended or scheduled runs, or anything that pushes without you watching. [Automatic start](AUTOMATIC-START.md)
+  is built and off by default, but not yet proven on real issues.
 
 ## 3. Known gaps (prioritised)
 

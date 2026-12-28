@@ -8,5 +8,6 @@
   "budgets": { "maxChangedLines": 200, "maxFiles": 8, "stageTimeoutMs": 900000 },
   "pipeline": { "maxParallelSlices": 2, "maxReviewLoops": 2, "planApprovalFrom": "M", "prApproval": true },
   "integration": { "push": false, "openPr": "draft", "branchPrefix": "factory/" },
+  "picker": { "repos": {}, "label": "ready", "maxUsdPerDay": 20, "maxWaiting": 3, "maxFailuresInARow": 2, "pollMs": 300000 },
   "telemetry": { "otlpEndpoint": "http://127.0.0.1:4318" }
 }
