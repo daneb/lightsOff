@@ -284,10 +284,13 @@ the factory, which doesn't prove the code is right. When lightsOff ported a Pyth
 [inflectrs](https://github.com/daneb/inflectrs), the result passed all 517 of the original's tests, which the agents never
 saw. Two wrong versions got past the factory's own checks on the way. [Every fault we found is written up](docs/SELF-HOSTING.md).
 
+In its first [benchmark](docs/BENCHMARK.md#round-1-2026-12-28), it got 22 of 24 small tasks right with nobody helping, judged by tests
+the agents never saw. The other two runs failed. None was wrongly called done.
+
 **Use it today** for XS and S changes on small, well-tested repositories, and review the result.<br>
 **Not yet** for untrusted code or unattended runs.
 
-**Next:** enforcing the Cedar policies, signed commits and ledger checkpoints, pluggable scanners, and a public benchmark.
+**Next:** enforcing the Cedar policies, signed commits and ledger checkpoints, and pluggable scanners.
 The [roadmap](docs/ROADMAP.md) has the details.
 
 ## Documentation
@@ -302,7 +305,7 @@ The [roadmap](docs/ROADMAP.md) has the details.
 | [Red-team results](docs/RED-TEAM.md) | What we attacked, what held and what didn't |
 | [Self-hosting](docs/SELF-HOSTING.md) | What we learned by having lightsOff build itself |
 | [Test plan](docs/TEST-PLAN.md) | What counts as proof, and how we measure it |
-| [Benchmark plan](docs/BENCHMARK.md) | How we will measure how often lightsOff gets a task right |
+| [Benchmark](docs/BENCHMARK.md) | How often lightsOff gets a small task right, and how we measure it |
 | [Roadmap](docs/ROADMAP.md) | Known gaps and what comes next |
 
 ## Contributing

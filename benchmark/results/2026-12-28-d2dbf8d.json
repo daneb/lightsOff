@@ -1,0 +1,510 @@
+{
+  "commit": "d2dbf8d83ec1d3f3af368fafdd0f76433c1fdf65",
+  "date": "2026-12-28",
+  "driver": "claude-code",
+  "driverVersion": "2.1.332 (Claude Code)",
+  "platform": "darwin arm64",
+  "maxUsd": 40,
+  "tasks": 24,
+  "interruptedUsd": 0,
+  "results": [
+    {
+      "task": "01-midnight",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.7716182,
+      "minutes": 2.189216666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 8,
+        "total": 8
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_bf44800331ed4e17",
+      "branch": "factory/wk_44dfa5b93cdf4e87/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 134.659
+    },
+    {
+      "task": "02-round-up",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.5862896,
+      "minutes": 2.4363166666666665,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 3,
+        "total": 3
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_b7c17caa2a074cd3",
+      "branch": "factory/wk_11e858d53e4a4152/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 148.507
+    },
+    {
+      "task": "03-csv-quotes",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.48741700000000004,
+      "minutes": 2.1899166666666665,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 9,
+        "total": 10
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_e8ea8a9a62bd4e3d",
+      "branch": "factory/wk_6a58ffd2047b4a57/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 134.959
+    },
+    {
+      "task": "04-decimal-hours",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.4872724,
+      "minutes": 2.271916666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 14,
+        "total": 15
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_1a13db4c1a8c4cb7",
+      "branch": "factory/wk_6147646d25f24b7a/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 140.073
+    },
+    {
+      "task": "05-impossible-times",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.5249776,
+      "minutes": 2.3560333333333334,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 18,
+        "total": 18
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_959e6b58f32b42cb",
+      "branch": "factory/wk_3ab60c421ea84118/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 145.92
+    },
+    {
+      "task": "06-stable-order",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.5021968000000001,
+      "minutes": 2.2592166666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 10,
+        "total": 15
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_e076ff95964d47d8",
+      "branch": "factory/wk_72ffb7edb4dc4159/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 139.432
+    },
+    {
+      "task": "07-overlaps",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.6346122000000001,
+      "minutes": 2.7575166666666666,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 31,
+        "total": 34
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_4d8a4f53139349e7",
+      "branch": "factory/wk_30949c6b76fe4799/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 175.951
+    },
+    {
+      "task": "08-weekly-totals",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.8745082,
+      "minutes": 3.5957666666666666,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 29,
+        "total": 31
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_5fb5636218484260",
+      "branch": "factory/wk_65812889e7464263/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 225.117
+    },
+    {
+      "task": "09-tags",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.7497668000000001,
+      "minutes": 3.0766666666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 30,
+        "total": 36
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_ae6b1095dace4dc9",
+      "branch": "factory/wk_4502c2a41e2748fa/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 191.9
+    },
+    {
+      "task": "10-breaks",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.6137928000000001,
+      "minutes": 2.59945,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 8,
+        "total": 9
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_1e0d8894bf3b4cd2",
+      "branch": "factory/wk_9805bc9e6e6b4f6c/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 159.102
+    },
+    {
+      "task": "11-csv-import",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.747388,
+      "minutes": 3.2546333333333335,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 115,
+        "total": 134
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_b8f2c716c8f94574",
+      "branch": "factory/wk_619541305bfc4e4e/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 226.596
+    },
+    {
+      "task": "12-join-entries",
+      "repo": "tally",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.7178056,
+      "minutes": 3.0003,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 51,
+        "total": 52
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_b82dd15526f143b8",
+      "branch": "factory/wk_7a26b1fcc7a34093/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 192.632
+    },
+    {
+      "task": "13-remove-too-many",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.5179678,
+      "minutes": 2.070116666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 8,
+        "total": 8
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_19851ca0eeed427d",
+      "branch": "factory/wk_72ecb942909146fa/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 136.408
+    },
+    {
+      "task": "14-same-name",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.6331770000000001,
+      "minutes": 2.5519,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 0,
+        "total": 0
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_dd97ca8ce7b648bc",
+      "branch": "factory/wk_d0a73e1afc2b496f/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 161.255
+    },
+    {
+      "task": "15-low-stock",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.5187546000000001,
+      "minutes": 2.2385166666666665,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 14,
+        "total": 15
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_6812fbeca3cf4d7c",
+      "branch": "factory/wk_2f6ef206dbfc4656/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 147.943
+    },
+    {
+      "task": "16-value-cents",
+      "repo": "stockroom",
+      "outcome": "failed",
+      "detail": "slice S1: developer stage failed (tests failing (exit 1))",
+      "costUsd": 0.4808752,
+      "minutes": 2.3695166666666667,
+      "falseAlarms": 1,
+      "mutants": null,
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_3971c326d9084025",
+      "branch": null,
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 145.566
+    },
+    {
+      "task": "17-empty-file",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.6164582,
+      "minutes": 2.7679833333333335,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 3,
+        "total": 3
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_1eb77fe5a6264d36",
+      "branch": "factory/wk_3aacc25302e94194/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 175.026
+    },
+    {
+      "task": "18-json-list",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.7090324000000001,
+      "minutes": 2.960166666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 2,
+        "total": 2
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_f5248a609ef5425e",
+      "branch": "factory/wk_43c3f9632a1a40d6/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 186.568
+    },
+    {
+      "task": "19-undo",
+      "repo": "stockroom",
+      "outcome": "failed",
+      "detail": "slice S1: developer stage failed (tests failing (exit 1))",
+      "costUsd": 0.8070122000000002,
+      "minutes": 3.3247333333333335,
+      "falseAlarms": 1,
+      "mutants": null,
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_318ef2d595634f87",
+      "branch": null,
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 203.268
+    },
+    {
+      "task": "20-reservations",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 1.0875868,
+      "minutes": 3.9896,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 67,
+        "total": 70
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_2c0f4c2f7e92433d",
+      "branch": "factory/wk_1bb49f1150984dcf/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 274.945
+    },
+    {
+      "task": "21-import",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.8535111999999999,
+      "minutes": 3.36385,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 27,
+        "total": 32
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_fc4627a3fdf848ee",
+      "branch": "factory/wk_0dd402fa7c8e4fe6/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 223.439
+    },
+    {
+      "task": "22-packs",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.8118045999999999,
+      "minutes": 3.2194333333333334,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 18,
+        "total": 21
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_08e9b11f50734e1f",
+      "branch": "factory/wk_c8bbbc236cb9402a/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 209.454
+    },
+    {
+      "task": "23-history",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.7004958000000001,
+      "minutes": 2.8779166666666667,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 34,
+        "total": 34
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_997ba7370049460d",
+      "branch": "factory/wk_c93411f23aea4887/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 193.946
+    },
+    {
+      "task": "24-reorder",
+      "repo": "stockroom",
+      "outcome": "passed",
+      "detail": "",
+      "costUsd": 0.6262784,
+      "minutes": 2.4303333333333335,
+      "falseAlarms": 0,
+      "mutants": {
+        "caught": 57,
+        "total": 62
+      },
+      "mutationError": null,
+      "traceable": true,
+      "runId": "run_540286d1749e401f",
+      "branch": "factory/wk_84e52e32aa2d4fba/s1",
+      "models": [
+        "claude-opus-5-5"
+      ],
+      "seconds": 177.4
+    }
+  ]
+}
