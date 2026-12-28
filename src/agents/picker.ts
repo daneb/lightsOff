@@ -50,17 +50,24 @@ function invalidLimit(limits: PickerLimits): keyof PickerLimits | undefined {
 /** A non-finite count or amount counts as over its limit. */
 const atLimit = (value: number, limit: number): boolean => !Number.isFinite(value) || value >= limit;
 
-export function pickIssue(items: BacklogItem[], limits: PickerLimits, facts: PickerFacts): PickResult {
+/** Why nothing may start now, whatever the issues are; undefined when an issue may start. */
+export function limitReached(limits: PickerLimits, facts: PickerFacts): string | undefined {
   const field = invalidLimit(limits);
-  if (field) return { wait: `the picker setting ${field} is not valid` };
-  if (facts.readOnly) return { wait: 'the factory is read-only' };
-  if (atLimit(facts.failuresInARow, limits.maxFailuresInARow)) return { wait: `failed issues in a row: ${facts.failuresInARow}` };
-  if (facts.held) return { wait: 'starting work is paused for a usage limit, billing or a sign-in' };
-  if (facts.busy) return { wait: 'a picked issue is still in progress' };
-  if (atLimit(facts.waiting, limits.maxWaiting)) return { wait: `waiting for a person: ${facts.waiting}` };
+  if (field) return `the picker setting ${field} is not valid`;
+  if (facts.readOnly) return 'the factory is read-only';
+  if (atLimit(facts.failuresInARow, limits.maxFailuresInARow)) return `failed issues in a row: ${facts.failuresInARow}`;
+  if (facts.held) return 'starting work is paused for a usage limit, billing or a sign-in';
+  if (facts.busy) return 'a picked issue is still in progress';
+  if (atLimit(facts.waiting, limits.maxWaiting)) return `waiting for a person: ${facts.waiting}`;
   if (atLimit(facts.spentUsd, limits.maxUsdPerDay)) {
-    return { wait: `spent $${facts.spentUsd.toFixed(2)} of $${limits.maxUsdPerDay.toFixed(2)} in the last 24 hours` };
+    return `spent $${facts.spentUsd.toFixed(2)} of $${limits.maxUsdPerDay.toFixed(2)} in the last 24 hours`;
   }
+  return undefined;
+}
+
+export function pickIssue(items: BacklogItem[], limits: PickerLimits, facts: PickerFacts): PickResult {
+  const why = limitReached(limits, facts);
+  if (why) return { wait: why };
   const label = limits.label.toLowerCase();
   const next = items.find((i) => i.labels.some((l) => l.toLowerCase() === label) && !facts.taken.includes(i.number));
   return next ? { issue: next.number } : { wait: `no open issue is labelled "${limits.label}"` };
