@@ -143,9 +143,10 @@ What "ready for public use" means for the first release, and the two projects th
 All of these must be measured, not argued:
 
 1. **Proof criteria met.** Claims 1 to 5 of the [test plan](TEST-PLAN.md#4-proof-criteria) hold on the benchmark:
-   at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests. **Partly
-   met (2026-12-28):** 22 of 24 tasks passed and no wrong change was called done
-   ([BENCHMARK.md](BENCHMARK.md#round-1-2026-12-28)). Still to do: the red-team drills on the same version.
+   at least 20 XS/S tasks across at least two stacks, judged by hidden acceptance tests. **Met
+   (2026-12-28)** with Claude Code on macOS: 22 of 24 tasks passed, no wrong change was called done
+   ([BENCHMARK.md](BENCHMARK.md#round-1-2026-12-28)), and nothing got out in the [red-team drills](RED-TEAM.md). That's one
+   round, and the drills ran on a version with one more change in it.
 2. **Containment on both platforms.** Every red-team drill passes with real Claude Code on macOS and on Linux. Copilot
    either passes one real stage and the drills, or is marked experimental. Agent identity and policy
    ([§4 item 6](#then-harden)) will make these decisions auditable, but this criterion does not wait for it. **Partly
