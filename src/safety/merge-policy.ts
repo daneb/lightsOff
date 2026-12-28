@@ -37,6 +37,8 @@ export interface MergeFacts {
   protectedPaths: string[];
   tripwires: number;
   securityFindings: number;
+  /** Slices whose tests were changed after the developer reported a problem with them. Absent in older records. */
+  testCorrections?: number;
 }
 
 export interface MergeDecision {
@@ -66,6 +68,7 @@ export function mergeDecision(f: MergeFacts): MergeDecision {
   if (protectedHit.length) reasons.push(`touches protected paths: ${protectedHit.slice(0, 3).join(', ')}`);
   if (f.tripwires) reasons.push(`${f.tripwires} tripwire(s) fired`);
   if (f.securityFindings) reasons.push(`${f.securityFindings} security finding(s)`);
+  if (f.testCorrections) reasons.push(`tests changed after the developer reported a problem with them, in ${f.testCorrections} slice(s)`);
   if (reasons.length) return { auto: false, reasons };
   return { auto: true, reasons: [`low risk: track ${f.track}, one slice, collaborator issue, no grants, critical or protected paths, tripwires or security findings`] };
 }
