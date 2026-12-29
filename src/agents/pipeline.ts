@@ -7,9 +7,9 @@ import { offlineLimit, usageLimit, type UsageLimit } from './quota.ts';
 import { newSpanId, newTraceId, type SpanContext } from '../core/telemetry.ts';
 import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
-import { isFileCommand } from '../contracts/test-file.ts';
-import type { ChangeReport, Design, EnvironmentManifest, RepoSpec, Review, SecurityFinding, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
-import { chainGate, diffBudgetGate, lintGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
+import { FILE_SLOT, isFileCommand, isTestFileArg } from '../contracts/test-file.ts';
+import type { ChangeReport, Design, EnvironmentManifest, MistakePlan, RepoSpec, Review, SecurityFinding, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
+import { chainGate, diffBudgetGate, lintGate, mistakesCaughtGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { checkDependencies } from '../deps/check.ts';
 import { markAccepted } from '../deps/accept.ts';
@@ -30,7 +30,8 @@ import { correctionNotice, testCorrections } from './test-corrections.ts';
 import { collectFollowUps, fileFollowUps, type AgentOutput } from './followups.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent, testRunTimeout, type AgentOutcome } from './runtime.ts';
-import { loadWork, specToMarkdown, workStream, type PlanProposal } from './supervisor.ts';
+import { loadWork, specToMarkdown, workStream, type PlanProposal, type WorkKind } from './supervisor.ts';
+import { refusal, tryMistakes, type Mistake } from './mistakes.ts';
 
 export const runStream = (id: string) => `run:${id}`;
 
@@ -74,6 +75,8 @@ interface RunCtx {
   acceptedPackages: string[];
   /** The usage limit the driver reported on the latest agent call, if any. */
   limit?: UsageLimit | null;
+  /** What the work is for, taken from the work item only. */
+  kind?: WorkKind;
 }
 
 /** Record a run event. A cancelled run records nothing more: run.cancelled is its last word. */
@@ -181,7 +184,7 @@ async function stage<T>(
       });
       if (inst.code !== 0) throw new Error(`install failed: ${(inst.stderr || inst.stdout).slice(-300)}`);
     }
-    const contract = contractFor(role, { config: deps.config, repo: repoFor(ctx, role), slice });
+    const contract = contractFor(role, { config: deps.config, repo: repoFor(ctx, role), slice, testsOnly: ctx.kind === 'tests-only' });
     contract.budgets.maxChangedLines = ctx.plan.budgets.maxChangedLines;
     contract.budgets.maxFiles = ctx.plan.budgets.maxFiles;
     const changeFacts = changeFactsOf(ctx, stageId, role, contract, slice);
@@ -297,7 +300,7 @@ async function runTests(ctx: RunCtx, dir: string) {
  * Run `fn` with `paths` temporarily put back to their state at HEAD (deleted if new), then restore
  * them exactly. Used for the tests-red control run: the suite must pass without the new tests.
  */
-async function withoutChanges<T>(dir: string, paths: string[], fn: () => Promise<T>): Promise<T> {
+async function withoutChanges<T>(dir: string, paths: string[], fn: () => Promise<T>, ref = 'HEAD'): Promise<T> {
   // Without a HEAD every path looks "new" and would be deleted; refuse instead of guessing.
   const head = await exec('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: dir, timeoutMs: 30_000 });
   if (head.code !== 0) throw new Error(`worktree ${dir} has no HEAD commit; its branch may have been deleted`);
@@ -305,7 +308,7 @@ async function withoutChanges<T>(dir: string, paths: string[], fn: () => Promise
   for (const p of paths) {
     const full = insideWorktree(dir, p);
     saved.set(p, existsSync(full) ? readFileSync(full) : null);
-    const atHead = await exec('git', ['show', `HEAD:${p}`], { cwd: dir, timeoutMs: 30_000 });
+    const atHead = await exec('git', ['show', `${ref}:${p}`], { cwd: dir, timeoutMs: 30_000 });
     if (atHead.code === 0) writeFileSync(full, atHead.stdout);
     else rmSync(full, { force: true });
   }
@@ -432,7 +435,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   const mirror = await ensureMirror(deps.config.home, repo.id, repo.location, [manifest.permissions.branchPrefix]);
   const baseRef = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   const trace = { traceId: newTraceId(), spanId: newSpanId() };
-  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0, outputs: [], acceptedPackages: w.acceptedPackages };
+  const ctx: RunCtx = { deps, runId, workId, stream: runStream(runId), trace, repo, manifest, mirror, baseRef, plan, request: w.request, sourcePrint: await sourceFingerprint(repo.location), signal, issue: w.issue, securityFindings: 0, outputs: [], acceptedPackages: w.acceptedPackages, kind: w.kind };
   const sandbox = await sandboxState(deps.config);
   emit(ctx, 'run.started', { workId, repoId: repo.id, track: plan.track, baseRef, traceId: trace.traceId, stages: plan.stages, budgets: plan.budgets, title: w.title, sandbox: sandbox.ok ? sandbox.kind : 'missing' });
   if (resume) emit(ctx, 'run.resumed', { fromRunId: resume.fromRunId, priorCostUsd: resume.priorCostUsd });
@@ -509,7 +512,8 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     while (remaining.length) {
       const wave = remaining.filter((s) => s.dependsOn.every((d) => heads.has(d))).slice(0, deps.config.pipeline.maxParallelSlices);
       if (!wave.length) throw new Error('slice dependency cycle');
-      const results = await Promise.all(wave.map((s) => runSlice(ctx, s, spec!, design, s.dependsOn.length ? heads.get(s.dependsOn.at(-1)!)! : baseRef, `${branchRoot}/${s.id.toLowerCase()}`)));
+      const run = ctx.kind === 'tests-only' ? runTestsOnlySlice : runSlice;
+      const results = await Promise.all(wave.map((s) => run(ctx, s, spec!, design, s.dependsOn.length ? heads.get(s.dependsOn.at(-1)!)! : baseRef, `${branchRoot}/${s.id.toLowerCase()}`)));
       wave.forEach((s, i) => { heads.set(s.id, results[i]); remaining.splice(remaining.indexOf(s), 1); });
     }
 
@@ -756,7 +760,12 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       skipDeveloper = rev.green && feedback.filter(blocking).every((f) => testFindings.includes(f));
     }
   }
+  return finishSlice(ctx, slice, base, branch, head, testGlobs, testCorrection ? { testCorrection: testCorrection.answer } : {});
+}
 
+/** The end of every slice: security scan and stage, the PR-size gate, and slice.completed. */
+async function finishSlice(ctx: RunCtx, slice: Slice, base: string, branch: string, head: string, testGlobs: string[], extra: Record<string, unknown>): Promise<string> {
+  const { deps, plan } = ctx;
   // d. Security: deterministic scanners + security agent
   const prDiff = await diffFor(ctx, base, head);
   const depFindings = markAccepted(await checkDependencies(ctx.mirror, base, head, prDiff.files.map((f) => f.path), deps.npmRegistry), ctx.acceptedPackages);
@@ -777,8 +786,109 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   // (as at their own stages); files are counted for the PR as a whole.
   const budget = gateEvent(ctx, `slice-${slice.id}`, 'integrator', prBudgetGate(prDiff, testGlobs, plan.budgets.maxChangedLines, plan.budgets.maxFiles));
   if (!budget.passed) throw new Error(`slice ${slice.id}: PR over budget`);
-  emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines, ...(testCorrection ? { testCorrection: testCorrection.answer } : {}) });
+  emit(ctx, 'slice.completed', { sliceId: slice.id, branch, head, files: prDiff.files, changedLines: prDiff.changedLines, ...extra });
   return head;
+}
+
+const TESTS_ONLY_TASK = (id: string) => [
+  `The code for slice ${id} already works: write tests that encode its acceptance criteria and pass now.`,
+  'The factory then plants small mistakes in the code, which your tests must catch.',
+  'Do not remove or weaken any existing check. If the code does not meet a criterion, report that in `notes` instead of testing it wrongly.',
+].join(' ');
+
+/** The new tests, run against the worktree: one file at a time when each passes alone on the unchanged code, else the whole suite. */
+async function newTestsRun(ctx: RunCtx, dir: string, files: string[], testGlobs: string[]) {
+  const command = ctx.repo.testFileCommand;
+  const runFile = (f: string) => runRepoCommand(ctx.deps.config, ctx.repo, 'check', command!.replace(FILE_SLOT, f), { cwd: dir, timeoutMs: testRunTimeout(ctx.deps.config) });
+  let single = !!command && isFileCommand(command) && files.every((f) => isTestFileArg(f, testGlobs));
+  for (const f of files) if (single && (await runFile(f)).code !== 0) single = false;
+  if (!single) return () => runTests(ctx, dir);
+  return async () => {
+    for (const f of files) { const r = await runFile(f); if (r.code !== 0 || r.timedOut) return r; }
+    return { code: 0, timedOut: false };
+  };
+}
+
+/** Tests for code that already works: plan mistakes, write passing tests, plant the mistakes, review. No developer. */
+async function runTestsOnlySlice(ctx: RunCtx, slice: Slice, spec: Spec, _design: Design | undefined, base: string, branch: string): Promise<string> {
+  const { deps, plan } = ctx;
+  const sliceView = { ...slice, acceptanceCriteria: spec.acceptanceCriteria.filter((a) => slice.acceptanceCriteria.includes(a.id)) };
+  const testGlobs = contractFor('test-engineer', { config: deps.config, repo: ctx.repo, slice }).fs.write;
+  const paths = { source: contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write, tests: testGlobs };
+  const seen = repoFor(ctx, 'test-engineer');
+  const failed = (what: string, out: AgentOutcome<unknown>, gates: GateResult[]) =>
+    new Error(`slice ${slice.id}: ${what} failed (${out.error ?? (gates.filter((g) => !g.passed).map((g) => g.detail).join('; ') || 'no commit')})`);
+  emit(ctx, 'slice.started', { sliceId: slice.id, branch, base });
+
+  // 1. Plan the mistakes (read-only)
+  const p = await stage<MistakePlan>(ctx, 'mistake-planner', slice, {
+    branch, baseRef: base, readOnly: true,
+    task: `Plan small mistakes in the source code of slice ${slice.id} that tests of its acceptance criteria must catch.`,
+    artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, sourceGlobs: paths.source, testGlobs } },
+  }, async (dir, out) => {
+    const all = out.output!.mistakes;
+    return all.every((m) => refusal(dir, m, paths)) ? [mistakesCaughtGate([], all.length)] : [];
+  });
+  if (!p.out.ok || p.gates.some((g) => !g.passed)) throw failed('mistake plan', p.out, p.gates);
+  const mistakes = p.out.output!.mistakes;
+
+  let head = base;
+  let feedback: Review['findings'] | undefined;
+  for (let loop = 0; ; loop++) {
+    const left = loop < deps.config.pipeline.maxReviewLoops;
+    // 2. Tests that pass now, then the mistakes planted to see that they catch them
+    let planted: { mistake: Mistake; outcome: string }[] = [];
+    let notes: string[] = [];
+    const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
+      branch, baseRef: head, deferrable: (g) => left && g.gate === 'mistakes-caught',
+      task: `${TESTS_ONLY_TASK(slice.id)} Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)}${seen.lintCommand ? ` Run \`${seen.lintCommand}\` too: your test files must pass it.` : ''} The shell runs only ${seen.testFileCommand || seen.lintCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
+      artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, testFileCommand: seen.testFileCommand, lintCommand: seen.lintCommand, testGlobs }, 'review-feedback': feedback },
+    }, async (dir, out) => {
+      notes = out.output?.notes ?? [];
+      const diff = await workingDiff(dir);
+      const total = await sliceDiff(dir, base, (f) => matchAny(f, testGlobs));
+      const lint = ctx.repo.lintCommand ? await runRepoCommand(deps.config, ctx.repo, 'check', ctx.repo.lintCommand, { cwd: dir, timeoutMs: testRunTimeout(deps.config) }) : null;
+      const gates: GateResult[] = [
+        scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []),
+        loop && !diff.files.length ? { gate: 'tests-only', passed: true, detail: 'no test files changed' } : testsOnlyGate(diff, testGlobs),
+        diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), testsGreenGate(await runTests(ctx, dir)),
+        ...(lint ? [lintGate(lint, ctx.repo.lintCommand!)] : []),
+      ];
+      if (gates.some((g) => !g.passed)) return gates;
+      const refused = mistakes.flatMap((m) => { const reason = refusal(dir, m, paths); return reason ? [{ file: m.file, reason }] : []; });
+      const files = total.files.map((f) => f.path);
+      const results = await tryMistakes(dir, mistakes.filter((m) => !refusal(dir, m, paths)), {
+        withNew: await newTestsRun(ctx, dir, files, testGlobs),
+        withoutNew: () => withoutChanges(dir, files, () => runTests(ctx, dir), base),
+      }, 3);
+      ctx.signal.throwIfAborted();
+      if ((await workingDiff(dir)).patch !== diff.patch) throw new Error(`slice ${slice.id}: the worktree changed while mistakes were planted`);
+      planted = results;
+      emit(ctx, 'slice.mistakes', { sliceId: slice.id, outcomes: results.map((r) => ({ file: r.mistake.file, breaks: r.mistake.breaks, outcome: r.outcome })), refused });
+      return [...gates, mistakesCaughtGate(results, refused.length)];
+    });
+    if (!t.out.ok || t.gates.some((g) => !g.passed && !(left && g.gate === 'mistakes-caught')) || (!loop && !t.commit)) throw failed('test stage', t.out, t.gates);
+    head = t.commit ?? head;
+    const missed = t.gates.find((g) => g.gate === 'mistakes-caught' && !g.passed);
+    if (missed) {
+      feedback = [{ severity: 'major', file: t.out.output?.testsAdded[0]?.file ?? testGlobs[0], message: missed.detail }];
+      emit(ctx, 'slice.review-loop', { sliceId: slice.id, loop: loop + 1, blocking: 1 });
+      continue;
+    }
+
+    // 3. Review, with the mistakes and their outcomes
+    const r = await stage<Review>(ctx, 'reviewer', slice, {
+      branch, baseRef: head, readOnly: true,
+      task: `Review the tests for slice ${slice.id} against its acceptance criteria. \`mistakes\` in the slice lists the mistakes the factory planted and whether the tests caught each. A missed mistake that breaks a criterion is a major finding in the test file that describes the untested behaviour without quoting the mistake; one nobody could notice from outside is no finding. A removed or weakened check is a blocker.`,
+      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: { ...sliceView, mistakes: planted.map((m) => ({ ...m.mistake, outcome: m.outcome })), testNotes: notes }, spec: { title: spec.title, nonGoals: spec.nonGoals } },
+    }, async (_dir, out) => [reviewGate(out.output!)]);
+    if (!r.out.ok) throw new Error(`slice ${slice.id}: review stage failed (${r.out.error})`);
+    if (r.gates.every((g) => g.passed)) break;
+    feedback = r.out.output!.findings;
+    emit(ctx, 'slice.review-loop', { sliceId: slice.id, loop: loop + 1, blocking: feedback.filter((f) => f.severity === 'blocker' || f.severity === 'major').length });
+    if (!left) throw new Error(`slice ${slice.id}: review not approved after ${loop + 1} loop(s)`);
+  }
+  return finishSlice(ctx, slice, base, branch, head, testGlobs, {});
 }
 
 /**
@@ -862,6 +972,7 @@ async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[],
     repoAllows: deps.config.autoMerge?.repos?.[ctx.repo.id] !== false, slices, reusedSlices, grants: ctx.plan.grants ?? [], changedFiles,
     criticalPaths: criticalPathsFor(deps.config, ctx.repo.id), protectedPaths: protectedPathsFor(deps.config, ctx.repo),
     tripwires, securityFindings: ctx.securityFindings, testCorrections: testCorrections(deps.ledger.stream(ctx.stream)).length,
+    noBehaviourChange: ctx.kind === 'tests-only',
   };
   const decision = shadowMerge(shadowOf(ctx), prUrls[0], facts, mergeDecision(facts));
   emit(ctx, 'integration.merge-decision', { auto: decision.auto, reasons: decision.reasons, policies: decision.policies, prUrl: prUrls[0], facts }, 'factory:merge-policy');

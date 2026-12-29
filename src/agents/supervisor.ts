@@ -312,7 +312,8 @@ function approvalReason(deps: FactoryDeps, c: ComplexityAssessment, plan: PlanPr
 
 export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = [], dependsOn: string[] = [], kind?: WorkKind): PlanProposal {
   const design = trackAtLeast(c.track, 'M');
-  const stages = ['spec-writer', ...(design ? ['architect'] : []), 'test-engineer', 'developer', 'reviewer', 'security', 'integrator', 'auditor'];
+  const writers = kind === 'tests-only' ? ['mistake-planner', 'test-engineer'] : ['test-engineer', 'developer'];
+  const stages = ['spec-writer', ...(design ? ['architect'] : []), ...writers, 'reviewer', 'security', 'integrator', 'auditor'];
   const drivers: Record<string, string> = {};
   for (const s of stages) if (s !== 'integrator') drivers[s] = deps.drivers.forRole(s).name;
   return {
