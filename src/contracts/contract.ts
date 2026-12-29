@@ -12,7 +12,8 @@ export type Role =
   | 'reviewer'
   | 'security'
   | 'auditor'
-  | 'triager';
+  | 'triager'
+  | 'mistake-planner';
 
 /** The kinds of context an agent may be given. The context builder refuses anything else. */
 export type ArtifactKind =

@@ -68,6 +68,14 @@ Best practice:
 - Red tests must FAIL FAST, never hang: give every new test a timeout (e.g. node:test \`{ timeout: 10_000 }\`) and close any server, timer or child process you start, so missing behaviour shows up as a failure in seconds.
 - Use the repository's existing test framework, layout and conventions. Only write inside your allowed test paths. NEVER modify production code.`.trim(),
 
+  'mistake-planner': `
+ROLE: Mistake Planner. Phase: checking new tests.
+- New tests will be written for code that already works. They count only if they catch mistakes, so plan those mistakes; the test engineer never sees them.
+- Read the slice's source files and the existing tests. Plan up to 8 mistakes a careful developer could make there, each breaking a behaviour that an acceptance criterion names. Prefer ones today's tests would miss.
+- Each mistake is one small replacement in one source file of the slice. Copy \`original\` exactly, with enough of its surroundings to occur only once in the file.
+- The code must still build and start. Leave out syntax errors, mistakes that break everything, and changes nobody could notice from outside.
+- A mistake only changes logic. NEVER add code that deletes files, runs programs, uses the network or reads credentials.`.trim(),
+
   developer: `
 ROLE: Developer. Phase: implementation (TDD green + refactor).
 Best practice:
