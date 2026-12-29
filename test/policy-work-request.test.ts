@@ -102,7 +102,7 @@ test('startRequest: dispatcher starts Plan with exact context', T, () => {
   assert.deepEqual(r.action, { type: 'Action', id: 'start' });
   assert.deepEqual(r.resource, { type: 'Plan', id: 'wk_1' });
   assert.deepEqual(r.entities.find((e) => e.uid.type === 'Plan'), { uid: { type: 'Plan', id: 'wk_1' }, attrs: {}, parents: [] });
-  assert.deepEqual(r.context, { track: 'M', approvalFrom: 'M', trackNeedsApproval: true, grants: ['g1', 'g2'], grantCount: 2, dependencyCount: 3, touchesCriticalPaths: true });
+  assert.deepEqual(r.context, { track: 'M', approvalFrom: 'M', trackNeedsApproval: true, grants: ['g1', 'g2'], grantCount: 2, dependencyCount: 3, touchesCriticalPaths: true, noBehaviourChange: false });
   assert.notEqual(r.context.grants, startFacts.grants);
 });
 
@@ -219,7 +219,59 @@ test('Cedar merge: without an issue, missing noBehaviourChange leaves only merge
   assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-issue'], reasons: ['not from an issue'], errors: [] });
 });
 
-const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+type StartFacts = Parameters<typeof startRequest>[1];
+const cleanStart: StartFacts = { track: 'S', approvalFrom: 'M', grants: [], dependsOn: [], touchesCriticalPaths: false };
+const decideStart = (facts: StartFacts) => {
+  const request = startRequest('wk_s', facts);
+  const d = decide(loadPolicies().policies, request);
+  return { decision: d.decision, ids: d.policies.map((p) => p.id), reasons: reasonsOf(d, request), errors: d.errors };
+};
+const NBC_START = 'this work must not change behaviour';
+
+test('startRequest: noBehaviourChange true goes into the context', T, () => {
+  assert.equal(ctx(startRequest('wk', { ...cleanStart, noBehaviourChange: true })).noBehaviourChange, true);
+});
+
+test('startRequest: missing noBehaviourChange defaults to false in the context', T, () => {
+  assert.equal(ctx(startRequest('wk', cleanStart)).noBehaviourChange, false);
+});
+
+test('Cedar start: no behaviour change denies with only start.no-behaviour-change deciding', T, () => {
+  const r = decideStart({ ...cleanStart, noBehaviourChange: true });
+  assert.deepEqual(r, { decision: 'deny', ids: ['start.no-behaviour-change'], reasons: [NBC_START], errors: [] });
+});
+
+test('Cedar start: with no behaviour change, a dependency leaves only start.dependencies deciding', T, () => {
+  const r = decideStart({ ...cleanStart, noBehaviourChange: true, dependsOn: ['w1'] });
+  assert.deepEqual(r, { decision: 'deny', ids: ['start.dependencies'], reasons: ['this work builds on other work items: merge the PRs of the work items it builds on first'], errors: [] });
+});
+
+test('Cedar start: with no behaviour change, a grant leaves only start.grants deciding', T, () => {
+  const r = decideStart({ ...cleanStart, noBehaviourChange: true, grants: ['g'] });
+  assert.deepEqual(r, { decision: 'deny', ids: ['start.grants'], reasons: ['this work has path grants'], errors: [] });
+});
+
+test('Cedar start: with no behaviour change, a critical path leaves only start.critical deciding', T, () => {
+  const r = decideStart({ ...cleanStart, noBehaviourChange: true, touchesCriticalPaths: true });
+  assert.deepEqual(r, { decision: 'deny', ids: ['start.critical'], reasons: ['this work touches critical paths'], errors: [] });
+});
+
+test('Cedar start: with no behaviour change, a track that needs approval leaves only start.track deciding', T, () => {
+  const r = decideStart({ ...cleanStart, noBehaviourChange: true, track: 'M' });
+  assert.deepEqual(r, { decision: 'deny', ids: ['start.track'], reasons: ['track ≥ M'], errors: [] });
+});
+
+test('Cedar start: noBehaviourChange false permits clean facts via start.dispatcher', T, () => {
+  const r = decideStart({ ...cleanStart, noBehaviourChange: false });
+  assert.deepEqual([r.decision, r.ids, r.errors], ['allow', ['start.dispatcher'], []]);
+});
+
+test('Cedar start: missing noBehaviourChange permits clean facts via start.dispatcher', T, () => {
+  const r = decideStart(cleanStart);
+  assert.deepEqual([r.decision, r.ids, r.errors], ['allow', ['start.dispatcher'], []]);
+});
+
+const TRUSTED = ['OWNER','MEMBER', 'COLLABORATOR'];
 const autoMergeAllowed = (r: PolicyRequest): boolean => {
   const c = ctx(r);
   const i = c.issue as { authorAssociation: string; injectionMarkers: number } | undefined;

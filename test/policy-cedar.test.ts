@@ -52,7 +52,7 @@ const MERGE_FACTS: MergeFacts[] = [
 const cleanStart = { track: 'S' as const, approvalFrom: 'M' as const, grants: [] as string[], dependsOn: [] as string[], touchesCriticalPaths: false };
 const START_FACTS = [
   cleanStart, { ...cleanStart, dependsOn: ['w1'] }, { ...cleanStart, grants: ['g'] }, { ...cleanStart, touchesCriticalPaths: true },
-  { ...cleanStart, track: 'M' as const },
+  { ...cleanStart, track: 'M' as const }, { ...cleanStart, noBehaviourChange: true },
 ];
 
 const agent = (role: Role, looseShell: boolean): Entity => agentPrincipal({ runId: 'run', stageId: 'stage', role, driver: 'claude-code', looseShell });
