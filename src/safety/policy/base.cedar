@@ -12,7 +12,7 @@ forbid (principal is Agent, action in [Action::"read", Action::"search", Action:
 unless {
   principal in [Role::"test-engineer", Role::"developer"]
   || (action in [Action::"read", Action::"search"]
-    && principal in [Role::"spec-writer", Role::"architect", Role::"reviewer", Role::"security"])
+    && principal in [Role::"spec-writer", Role::"architect", Role::"reviewer", Role::"security", Role::"mistake-planner"])
 };
 
 // 2. The path it names.
