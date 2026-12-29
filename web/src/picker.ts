@@ -1,10 +1,30 @@
 export interface PickerStatus { on: string[]; label: string; paused: boolean; last?: { at: string; started?: string; issue?: number; continued?: string; wait?: string } }
 export interface PickerView { title: string; text: string; action?: 'pause' | 'resume'; workId?: string }
 
+export interface IssueWork { id: string; status: string; createdAt: string; repoId: string | null; issue?: { number: number } }
+
 const ON = 'Automatic start is on.';
+const FINISHED = new Set(['done', 'failed', 'halted', 'cancelled', 'interrupted', 'rejected', 'split']);
+const GITHUB = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/i;
+
+/** The id of the newest unfinished work for an issue, so that it isn't started twice. */
+export function openWork(works: Record<string, IssueWork>, repoId: string, issue: number): string | undefined {
+  let newest: IssueWork | undefined;
+  for (const w of Object.values(works)) {
+    if (w.repoId !== repoId || w.issue?.number !== issue || FINISHED.has(w.status)) continue;
+    if (!newest || w.createdAt > newest.createdAt) newest = w;
+  }
+  return newest?.id;
+}
+
+/** Whether a repo's location is on GitHub; automatic start works for no other repo. */
+export function onGithub(location: string): boolean {
+  return GITHUB.test(location.trim());
+}
 
 /** `time` is when the latest look happened, already formatted. */
-export function pickerView(p: PickerStatus, repoId: string, time: string): PickerView {
+export function pickerView(p: PickerStatus, repoId: string, time: string, github = true): PickerView {
+  if (!github) return { title: 'Automatic start is off.', text: 'It only works for repositories on GitHub.' };
   if (!p.on.includes(repoId)) {
     return {
       title: 'Automatic start is off.',

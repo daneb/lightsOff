@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, get, post } from '../api';
 import { Badge, Empty, Panel } from '../components/ui';
-import { pickerView, type PickerStatus } from '../picker';
+import { onGithub, openWork, pickerView, type PickerStatus } from '../picker';
 import { singleFlight } from '../single-flight';
 
 interface BacklogItem { number: number; url: string; title: string; labels: string[]; triaged: boolean; type?: string; priority?: string; size?: string }
@@ -25,16 +25,16 @@ export function Backlog({ state, go }: { state: any; go: (p: string) => void }) 
           </select>
         </label>
       </div>
-      {repoId && state.picker && <PickerBar status={state.picker} repoId={repoId} go={go} />}
-      {repoId && <RepoBacklog key={repoId} repoId={repoId} go={go} />}
+      {repoId && state.picker && <PickerBar status={state.picker} repoId={repoId} github={onGithub(repos.find((r) => r.id === repoId)?.location ?? '')} go={go} />}
+      {repoId && <RepoBacklog key={repoId} repoId={repoId} state={state} go={go} />}
     </Panel>
   );
 }
 
-function PickerBar({ status, repoId, go }: { status: PickerStatus; repoId: string; go: (p: string) => void }) {
+function PickerBar({ status, repoId, github, go }: { status: PickerStatus; repoId: string; github: boolean; go: (p: string) => void }) {
   const [error, setError] = useState('');
   const time = status.last ? new Date(status.last.at).toLocaleString() : '';
-  const view = pickerView(status, repoId, time);
+  const view = pickerView(status, repoId, time, github);
   const act = async (action: 'pause' | 'resume') => {
     setError('');
     try { await post(`/api/picker/${action}`); }
@@ -51,7 +51,7 @@ function PickerBar({ status, repoId, go }: { status: PickerStatus; repoId: strin
   );
 }
 
-function RepoBacklog({ repoId, go }: { repoId: string; go: (p: string) => void }) {
+function RepoBacklog({ repoId, state, go }: { repoId: string; state: any; go: (p: string) => void }) {
   const [items, setItems] = useState<BacklogItem[] | null>(null);
   const [loadError, setLoadError] = useState('');
   const [startError, setStartError] = useState('');
@@ -98,14 +98,19 @@ function RepoBacklog({ repoId, go }: { repoId: string; go: (p: string) => void }
       {items && items.length === 0 && <Empty>No open issues in this repository's backlog.</Empty>}
       {items && items.length > 0 && (
         <table className="runs-table"><thead><tr><th>#</th><th>title</th><th>type</th><th>priority</th><th>size</th><th>labels</th><th /></tr></thead>
-          <tbody>{items.map((it) => (
+          <tbody>{items.map((it) => {
+            const open = openWork(state.works, repoId, it.number);
+            return (
             <tr key={it.number}>
               <td className="mono"><a href={it.url} target="_blank" rel="noreferrer">#{it.number}</a></td>
               <td>{it.title}</td><td>{it.type ?? '—'}</td><td>{it.priority ?? '—'}</td><td>{it.size ?? '—'}</td>
               <td>{it.labels.map((l) => <Badge key={l}>{l}</Badge>)}</td>
-              <td><button className="btn" disabled={starting} onClick={() => start(it)}>Start</button></td>
+              <td>{open
+                ? <button className="btn" onClick={() => go(`work/${open}`)}>Open</button>
+                : <button className="btn" disabled={starting} onClick={() => start(it)}>Start</button>}</td>
             </tr>
-          ))}</tbody>
+            );
+          })}</tbody>
         </table>
       )}
     </>
