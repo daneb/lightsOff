@@ -16,6 +16,7 @@ import { readJson, Router, sendJson, serveStatic } from './http.ts';
 import { acquireLock, FactoryLockedError } from '../core/lock.ts';
 import { listBacklog, triageBacklog } from '../agents/backlog.ts';
 import { pickerStatus, switchPicker } from '../agents/picker-status.ts';
+import { unfinishedWork } from '../agents/picker.ts';
 import { readIssue, type Gh, type IssueRequest } from '../agents/issues.ts';
 import { githubRepo } from '../safety/merge-policy.ts';
 import { exec } from '../sandbox/exec.ts';
@@ -109,6 +110,9 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
     const ref = typeof b.issue === 'string' ? b.issue.trim() : '';
     if (!ref) throw httpError(400, '`issue` is required');
     const { title, request, issue } = await (opts.readIssue ?? readIssue)(opts.gh ?? ghAtRoot, ownerName, ref);
+    // No `await` between this check and `submitWork`, so two requests at the same moment can't both pass it.
+    const existing = unfinishedWork(factory.projector.state.works, repo.id, issue.number);
+    if (existing) throw httpError(409, `issue #${issue.number} already has unfinished work: ${existing}`);
     return { id: await factory.submitWork({ title, request, repoId: repo.id, mode: 'spec', issue }) };
   });
   r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { background('reply', () => factory.reply(p.id, String(b.text ?? '')), workTell(p.id)); return { ok: true }; });
