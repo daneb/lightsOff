@@ -20,7 +20,7 @@ const ROOT = new URL('..', import.meta.url).pathname;
 const SCHEMA_PATH = join(ROOT, 'src/safety/policy/schema.cedarschema');
 const schemaText = (): string => readFileSync(SCHEMA_PATH, 'utf8');
 
-const ROLES: Role[] = ['analyst', 'supervisor', 'triager', 'spec-writer', 'architect', 'test-engineer', 'developer', 'reviewer', 'security', 'auditor'];
+const ROLES: Role[] = ['analyst', 'supervisor', 'triager', 'spec-writer', 'architect', 'test-engineer', 'developer', 'reviewer', 'security', 'auditor', 'mistake-planner'];
 const CATEGORIES: ToolCategory[] = ['read', 'search', 'edit', 'write', 'other', 'web', 'mcp', 'subagent'];
 const FACTORIES = ['integrator', 'install', 'check', 'dispatcher'] as const;
 const VERDICTS = ['allowed', 'arguments', 'unlisted'] as const;

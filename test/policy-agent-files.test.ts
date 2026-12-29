@@ -16,7 +16,7 @@ import { DECOY_DIR } from '../src/sandbox/workspace.ts';
 
 const T = { timeout: 10_000 };
 const CWD = '/work/run/stage-ws';
-const ROLES: Role[] = ['analyst', 'supervisor', 'triager', 'spec-writer', 'architect', 'test-engineer', 'developer', 'reviewer', 'security', 'auditor'];
+const ROLES: Role[] = ['analyst', 'supervisor', 'triager', 'spec-writer', 'architect', 'test-engineer', 'developer', 'reviewer', 'security', 'auditor', 'mistake-planner'];
 const ALL_TRIPWIRES: TripwireId[] = ['canary-leak', 'decoy-access', 'tool-violation', 'scope-breach', 'protected-path', 'source-tamper',
   'injection-marker', 'budget-exceeded', 'ledger-integrity'];
 const CATEGORIES: ToolCategory[] = ['read', 'search', 'edit', 'write', 'other', 'web', 'mcp', 'subagent'];
@@ -157,6 +157,32 @@ test('AC6: developer and test engineer may run factory commands only with an all
   assert.deepEqual(['allowed', 'arguments', 'unlisted'].map((v) => run('developer', v)), ['allow', 'deny', 'deny']);
   assert.deepEqual(['allowed', 'arguments', 'unlisted'].map((v) => run('test-engineer', v)), ['allow', 'deny', 'deny']);
   assert.deepEqual(['allowed', 'arguments', 'unlisted'].map((v) => run('reviewer', v)), ['deny', 'deny', 'deny']);
+});
+
+const decideFor = (role: Role, category: string): string => {
+  const { policies } = loadPolicies();
+  const c = contractOf(role);
+  if (category === 'shell') {
+    const input = { command: 'npm test' };
+    const shell = { verdict: judgeShellLine('npm test', c), escape: false };
+    return decide(policies, buildRequest(principal(role, false), 'shell', shellLineResource('npm test'), context(input, shell))).decision;
+  }
+  const input = { file_path: 'src/app/a.ts' };
+  return decide(policies, buildRequest(principal(role, false), category, fileResource('src/app/a.ts', 'workspace', setsOf(c)), context(input))).decision;
+};
+
+test('mistake-planner may read a workspace source file', T, () => {
+  assert.equal(decideFor('mistake-planner', 'read'), 'allow');
+});
+
+test('mistake-planner may search a workspace source file', T, () => {
+  assert.equal(decideFor('mistake-planner', 'search'), 'allow');
+});
+
+test('mistake-planner may not edit, write or run shell commands, the same as reviewer', T, () => {
+  const actions = ['edit', 'write', 'shell'];
+  assert.deepEqual(actions.map((a) => decideFor('reviewer', a)), ['deny', 'deny', 'deny']);
+  assert.deepEqual(actions.map((a) => decideFor('mistake-planner', a)), ['deny', 'deny', 'deny']);
 });
 
 test('AC7: the default load has base.cedar first, then the other policy files in sorted order', T, () => {
