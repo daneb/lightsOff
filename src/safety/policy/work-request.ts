@@ -44,6 +44,7 @@ export function mergeRequest(prUrl: string, facts: MergeFacts): PolicyRequest {
     tripwires: facts.tripwires,
     securityFindings: facts.securityFindings,
     testCorrections: facts.testCorrections ?? 0,
+    noBehaviourChange: facts.noBehaviourChange ?? false,
     sameRepo,
   };
   if (facts.issue) context.issue = issueContext(facts.issue);

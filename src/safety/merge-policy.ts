@@ -39,6 +39,8 @@ export interface MergeFacts {
   securityFindings: number;
   /** Slices whose tests were changed after the developer reported a problem with them. Absent in older records. */
   testCorrections?: number;
+  /** The work must not change behaviour (e.g. a refactor). Absent in older records. */
+  noBehaviourChange?: boolean;
 }
 
 export interface MergeDecision {
@@ -69,6 +71,7 @@ export function mergeDecision(f: MergeFacts): MergeDecision {
   if (f.tripwires) reasons.push(`${f.tripwires} tripwire(s) fired`);
   if (f.securityFindings) reasons.push(`${f.securityFindings} security finding(s)`);
   if (f.testCorrections) reasons.push(`tests changed after the developer reported a problem with them, in ${f.testCorrections} slice(s)`);
+  if (f.noBehaviourChange) reasons.push('work without a behaviour change always needs a human review');
   if (reasons.length) return { auto: false, reasons };
   return { auto: true, reasons: [`low risk: track ${f.track}, one slice, collaborator issue, no grants, critical or protected paths, tripwires or security findings`] };
 }

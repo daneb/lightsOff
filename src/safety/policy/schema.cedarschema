@@ -42,6 +42,6 @@ action merge appliesTo {
     issue?: { repo: String, authorAssociation: String, authorLabel: String, injectionMarkers: Long },
     track: String, repoAllows: Bool, slices: Long, reusedSlices: Long, grants: Set<String>, grantCount: Long,
     criticalFiles: Set<String>, criticalFileCount: Long, protectedFiles: Set<String>, protectedFileCount: Long,
-    tripwires: Long, securityFindings: Long, testCorrections: Long, sameRepo: Bool
+    tripwires: Long, securityFindings: Long, testCorrections: Long, noBehaviourChange: Bool, sameRepo: Bool
   }
 };
