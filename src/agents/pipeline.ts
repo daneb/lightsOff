@@ -388,7 +388,8 @@ export interface Approvals {
   awaitDesign: (runId: string) => Promise<boolean>;
 }
 
-const THREAT_MODEL_TASK = ' Include a STRIDE threat model in `risks`: one entry per threat, each prefixed by its STRIDE category (for example `Tampering: ...`).';
+const TESTS_ONLY_DESIGN_TASK = ' This work only adds tests for code that already works: `sourcePaths` lists the source files under test, which must not change, and `estimatedLines` counts lines of tests.';
+const THREAT_MODEL_TASK =' Include a STRIDE threat model in `risks`: one entry per threat, each prefixed by its STRIDE category (for example `Tampering: ...`).';
 
 export function resumeFrom(deps: FactoryDeps, fromRunId: string, priorCostUsd: number): ResumeFrom {
   const r: ResumeFrom = { fromRunId, priorCostUsd, completed: [] };
@@ -475,7 +476,8 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
         branch: `${branchRoot}/design`, baseRef, readOnly: true,
         task: `Design this change and slice it into at most ${plan.maxSlices} slice(s), each ≤ ${plan.budgets.maxChangedLines} changed lines of implementation (its tests get a separate budget of ${plan.budgets.maxChangedLines} lines; estimatedLines is implementation only).` +
           (grants.length ? ` A human granted this work item these paths beyond the source globs; slices may include them: ${grants.join(', ')}.` : '') +
-          (designGated ? THREAT_MODEL_TASK : ''),
+          (designGated ? THREAT_MODEL_TASK : '') +
+          (ctx.kind === 'tests-only' ? TESTS_ONLY_DESIGN_TASK : ''),
         artifacts: { spec, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs } },
         hints: { spec, sourceGlobs: repo.sourceGlobs, testGlobs: repo.testGlobs, grants },
       }, async (_dir, out) => {

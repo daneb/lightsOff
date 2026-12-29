@@ -10,6 +10,7 @@ import { anyReachable } from '../agents/online.ts';
 import { Factory } from '../agents/orchestrator.ts';
 import { Picker } from '../agents/picker-loop.ts';
 import { INTERVIEW } from '../agents/analyst.ts';
+import type { WorkKind } from '../agents/supervisor.ts';
 import { contractFor, ROLES } from '../contracts/roles.ts';
 import { PLAYBOOKS } from '../contracts/playbooks.ts';
 import { readJson, Router, sendJson, serveStatic } from './http.ts';
@@ -35,6 +36,13 @@ export interface AppOptions {
 }
 
 const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+/** The kind of work a person asked for: left out (undefined, null or '') or exactly `tests-only`. */
+function workKindFrom(b: Record<string, unknown>): {} | { kind: WorkKind } {
+  if (b.kind === undefined || b.kind === null || b.kind === '') return {};
+  if (b.kind === 'tests-only') return { kind: 'tests-only' };
+  throw httpError(400, '`kind` must be `tests-only` or left out');
+}
 
 export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptions = {}) {
   const token = randomToken(24);
@@ -101,8 +109,12 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
   });
   r.on('POST', '/api/setup/verify', () => { background('verification', () => factory.verify(), setupTell); return { ok: true }; });
 
-  r.on('POST', '/api/work', async (_q, _s, _p, b) => ({ id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request', grants: Array.isArray(b.grants) ? b.grants.map(String) : [] }) }));
+  r.on('POST', '/api/work', async (_q, _s, _p, b) => {
+    const kind = workKindFrom(b);
+    return { id: await factory.submitWork({ title: String(b.title ?? 'Untitled'), request: String(b.request ?? ''), repoId: b.repoId || undefined, mode: b.mode === 'spec' ? 'spec' : 'request', grants: Array.isArray(b.grants) ? b.grants.map(String) : [], ...kind }) };
+  });
   r.on('POST', '/api/work/from-issue', async (_q, _s, _p, b) => {
+    const kind = workKindFrom(b);
     const repo = factory.manifest()?.repos.find((x) => x.id === b.repoId);
     if (!repo) throw httpError(404, `unknown repo ${String(b.repoId)}`);
     const ownerName = githubRepo(repo.location);
@@ -113,7 +125,7 @@ export function buildApp(factory: Factory, config: FactoryConfig, opts: AppOptio
     // No `await` between this check and `submitWork`, so two requests at the same moment can't both pass it.
     const existing = unfinishedWork(factory.projector.state.works, repo.id, issue.number);
     if (existing) throw httpError(409, `issue #${issue.number} already has unfinished work: ${existing}`);
-    return { id: await factory.submitWork({ title, request, repoId: repo.id, mode: 'spec', issue }) };
+    return { id: await factory.submitWork({ title, request, repoId: repo.id, mode: 'spec', issue, ...kind }) };
   });
   r.on('POST', '/api/work/:id/reply', (_q, _s, p, b) => { background('reply', () => factory.reply(p.id, String(b.text ?? '')), workTell(p.id)); return { ok: true }; });
   r.on('POST', '/api/work/:id/draft-spec', (_q, _s, p) => { background('spec draft', () => factory.draftSpec(p.id), workTell(p.id)); return { ok: true }; });
