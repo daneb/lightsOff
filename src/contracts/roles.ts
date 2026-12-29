@@ -132,6 +132,13 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         tools: { allow: ['read', 'search'], deny: ALWAYS_DENY }, fs: { read: ['**'], write: [] }, shell: [], network: 'driver-only',
         budgets: { ...budgets(config, 15), maxChangedLines: 0, maxFiles: 0 }, gates: ['schema', 'scope', 'review-approved'], tripwires: ALL_TRIPWIRES,
       };
+    case 'mistake-planner':
+      return {
+        role, version: '1.0.0', purpose: 'Plan small mistakes in the code that new tests must catch.',
+        inputs: ['slice', 'spec', 'repo-profile'], output: 'MistakePlan',
+        tools: { allow: ['read', 'search'], deny: ALWAYS_DENY }, fs: { read: ['**'], write: [] }, shell: [], network: 'driver-only',
+        budgets: { ...budgets(config, 15), maxChangedLines: 0, maxFiles: 0 }, gates: ['schema', 'scope'], tripwires: ALL_TRIPWIRES,
+      };
     case 'security':
       return {
         role, version: '1.0.0', purpose: 'Threat-model the change, vet code and attack-surface delta.',

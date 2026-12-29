@@ -136,6 +136,16 @@ export const TestReport = z.object({
 });
 export type TestReport = z.infer<typeof TestReport>;
 
+export const MistakePlan = z.object({
+  mistakes: z.array(z.object({
+    file: z.string().describe('Source file of the slice to change'),
+    original: z.string().min(1).describe('Exact text to replace; occurs only once in the file'),
+    replacement: z.string().describe('Text that replaces original; empty removes it'),
+    breaks: z.string().min(1).describe('The acceptance-criterion behaviour this mistake breaks'),
+  })).min(1).max(8).describe('Small mistakes that new tests must catch'),
+});
+export type MistakePlan = z.infer<typeof MistakePlan>;
+
 export const ChangeReport = z.object({
   summary: z.string(),
   filesChanged: z.array(z.string()),
@@ -208,6 +218,7 @@ export const OUTPUT_SCHEMAS = {
   Spec,
   Design,
   TestReport,
+  MistakePlan,
   ChangeReport,
   Review,
   SecurityReport,
