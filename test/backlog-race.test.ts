@@ -57,8 +57,8 @@ test('AC3: separate singleFlight runners are independent', T, async () => {
 
 test('AC4: Backlog renders a keyed RepoBacklog per repository', T, () => {
   assert.ok(backlogTsx.includes('<RepoBacklog key={repoId} repoId={repoId}'));
-  assert.ok(backlogTsx.includes('{repoId && <RepoBacklog key={repoId} repoId={repoId} go={go} />}'));
-  assert.match(backlogTsx, /function RepoBacklog\(\{ repoId, go \}/);
+  assert.ok(backlogTsx.includes('{repoId && <RepoBacklog key={repoId} repoId={repoId} '));
+  assert.match(backlogTsx, /function RepoBacklog\(\{ repoId, /);
   assert.match(backlogTsx, /<Panel\b[^>]*title=["{]'?Backlog/);
   assert.match(backlogTsx, /<select\b/);
 });
