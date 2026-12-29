@@ -100,6 +100,28 @@ checkout. Agents never run `git`; the factory commits each stage's output with t
 `Factory-Principal`, `Factory-Credential`), so every commit traces to its contract, its ledger entry
 and the agent turn that made it. `Factory-Credential` is the credential's id, never its token.
 
+#### Tests-only work
+
+Tests for code that already works can't fail first. For these, choose "Tests only" on the Work page, or send
+`"kind": "tests-only"` to `POST /api/work` or `POST /api/work/from-issue`. Only a person can choose it. Stages 3 to 5 change:
+
+| # | Stage | Agent | Gate before hand-off |
+|---|---|---|---|
+| 3 | Plan mistakes | `mistake-planner` (read-only) | At least one of its mistakes can be planted |
+| 4 | Tests | `test-engineer` | Only test paths changed; **all tests green**; **mistakes caught** |
+| 5 | Review | `reviewer` | Verdict `approve`; it sees every mistake and which tests caught it |
+
+* The factory plants the mistakes one at a time in the throwaway worktree, runs the tests in the sandbox and puts the
+  file back. No planted mistake is ever committed.
+* The new tests must catch at least one mistake that today's tests miss. A test run that times out doesn't count as a catch.
+* It refuses a mistake outside the slice's source files, one whose original text isn't found exactly once, and one that
+  its scanners say adds risky code.
+* The test engineer learns only how many mistakes were caught, never which ones.
+* A person always approves the plan and the merge.
+
+This shows that the new tests notice some mistakes, not that they would notice every one. Documentation, version numbers
+and removing tests still have to be changed by hand.
+
 ## 4. The immutable store
 
 * **Ledger** — `events(seq, id, ts, stream, type, actor, payload, payload_hash, prev_hash, hash)`.

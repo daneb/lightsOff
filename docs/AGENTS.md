@@ -16,8 +16,8 @@ The source of truth is [`src/contracts/roles.ts`](../src/contracts/roles.ts) (co
 
 ```ts
 interface AgentContract {
-  role: Role;                 // analyst | supervisor | spec-writer | architect | test-engineer
-                              // | developer | reviewer | security | auditor
+  role: Role;                 // analyst | supervisor | spec-writer | architect | mistake-planner
+                              // | test-engineer | developer | reviewer | security | auditor
   version: string;            // contracts are versioned; changes are new events
   purpose: string;
   inputs: ArtifactKind[];     // least knowledge: the ONLY artifacts the context builder may pass
@@ -42,6 +42,7 @@ interface AgentContract {
 | **Spec writer** | request, repo map | Read/Glob/Grep | nothing | `Spec` (Gherkin ACs) | DoR passes |
 | **Architect** | spec, repo map, key interfaces | Read/Glob/Grep | nothing | `Design` (ADR, slices) | slice budgets, interfaces named |
 | **Test engineer** | slice ACs, design slice, test conventions | Read/Glob/Grep/Edit/Write, `Bash(<test cmd>)` | test paths only | `TestReport` | tests-only scope, **red** |
+| **Mistake planner** (tests-only work) | slice ACs, spec, repo profile | Read/Glob/Grep | nothing | `MistakePlan` | at least one mistake can be planted |
 | **Developer** | slice ACs, design slice, failing test names | Read/Glob/Grep/Edit/Write, `Bash(<test cmd>)`, `Bash(<lint cmd>)` | slice source paths only (not tests) | `ChangeReport` | scope, tests untouched, **green**, diff budget |
 | **Reviewer** | diff, slice ACs, design slice | Read/Glob/Grep | nothing | `Review` | verdict approve |
 | **Security** | diff, surface-area delta, dependency delta | Read/Glob/Grep | nothing | `SecurityReport` (STRIDE) | no high/critical |
@@ -86,6 +87,12 @@ denied), scrubbed environment, a fresh worktree, armed tripwires.
 * Arrange-Act-Assert, one behaviour per test, descriptive names, no logic in tests.
 * Cover the happy path, boundaries, error paths and regression cases. Deterministic: no sleeps, network or clock without fakes.
 * Follow the repo's existing test framework and conventions. Never touch production code.
+* In tests-only work the code already works, so the tests must pass now and catch the mistakes the factory plants.
+
+### Mistake planner: checking new tests
+* Runs only for tests-only work. Plans up to 8 small mistakes that a careful developer could make, each breaking a behaviour
+  that an acceptance criterion names. The test engineer never sees them.
+* Each is one small replacement in one source file of the slice. It changes logic only, and the code must still build.
 
 ### Developer: implement
 * TDD green, then refactor: make the failing tests pass with the minimal clean change.
