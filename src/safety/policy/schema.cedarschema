@@ -33,7 +33,7 @@ action start appliesTo {
   principal: [Factory, Agent], resource: Plan,
   context: {
     track: String, approvalFrom: String, trackNeedsApproval: Bool, grants: Set<String>, grantCount: Long,
-    dependencyCount: Long, touchesCriticalPaths: Bool
+    dependencyCount: Long, touchesCriticalPaths: Bool, noBehaviourChange: Bool
   }
 };
 action merge appliesTo {

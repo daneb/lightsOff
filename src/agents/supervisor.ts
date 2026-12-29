@@ -299,14 +299,18 @@ export function sanitizeGrants(globs: unknown): string[] {
 
 const touchesCriticalPaths = (c: ComplexityAssessment) => c.factors.some((f) => f.name === CRITICAL_PATHS);
 
+/** What a work item is for, when it is narrower than a general change. */
+export type WorkKind = 'tests-only';
+
 function approvalReason(deps: FactoryDeps, c: ComplexityAssessment, plan: PlanProposal, dependsOn: string[]): string {
   if (dependsOn.length) return 'this work builds on other work items: merge the PRs of the work items it builds on first';
   if (plan.grants.length) return 'this work has path grants';
   if (touchesCriticalPaths(c)) return 'this work touches critical paths';
-  return `track ≥ ${deps.config.pipeline.planApprovalFrom}`;
+  if (trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom)) return `track ≥ ${deps.config.pipeline.planApprovalFrom}`;
+  return 'this work must not change behaviour';
 }
 
-export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = [], dependsOn: string[] = []): PlanProposal {
+export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest: EnvironmentManifest, grants: string[] = [], dependsOn: string[] = [], kind?: WorkKind): PlanProposal {
   const design = trackAtLeast(c.track, 'M');
   const stages = ['spec-writer', ...(design ? ['architect'] : []), 'test-engineer', 'developer', 'reviewer', 'security', 'integrator', 'auditor'];
   const drivers: Record<string, string> = {};
@@ -316,8 +320,8 @@ export function proposePlan(deps: FactoryDeps, c: ComplexityAssessment, manifest
     stages,
     maxSlices: c.track === 'L' ? 3 : c.track === 'M' ? 2 : 1,
     // A grant widens what agents may change, so a human always approves the plan.
-    // So does work that touches a repo's critical paths, or builds on other work items.
-    needsApproval: grants.length > 0 || dependsOn.length > 0 || touchesCriticalPaths(c) || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom),
+    // So does work that touches a repo's critical paths, builds on other work items, or must not change behaviour.
+    needsApproval: grants.length > 0 || dependsOn.length > 0 || touchesCriticalPaths(c) || trackAtLeast(c.track, deps.config.pipeline.planApprovalFrom) || kind !== undefined,
     budgets: { maxChangedLines: Math.min(manifest.constraints.maxChangedLines, deps.config.budgets.maxChangedLines), maxFiles: Math.min(manifest.constraints.maxFiles, deps.config.budgets.maxFiles) },
     drivers,
     grants,
@@ -349,6 +353,8 @@ export interface WorkState {
   parentId?: string;
   /** Work ids this work builds on. */
   dependsOn: string[];
+  /** What this work is for, when it is narrower than a general change. */
+  kind?: WorkKind;
   /** Dependency finding messages a person accepted for this work (from `work.packages.accepted`). */
   acceptedPackages: string[];
   /** Child works created when this work's split was approved. */
@@ -364,7 +370,7 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   for (const ev of deps.ledger.stream(workStream(id))) {
     const p = ev.payload as Record<string, any>;
     switch (ev.type) {
-      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], dependsOn: p.dependsOn ?? [], acceptedPackages: [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}) }; break;
+      case 'work.created': w = { id, title: p.title, repoId: p.repoId, request: p.request, specAccepted: false, status: 'scoping', runIds: [], grants: p.grants ?? [], dependsOn: p.dependsOn ?? [], acceptedPackages: [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.kind ? { kind: p.kind } : {}) }; break;
       case 'work.request.amended': if (w) w.request = p.request; break;
       case 'work.spec.drafted': if (w) { w.spec = p.spec; w.status = 'needs-info'; } break;
       case 'work.spec.accepted': if (w) w.specAccepted = true; break;
@@ -385,12 +391,12 @@ export function loadWork(deps: FactoryDeps, id: string): WorkState | undefined {
   return w;
 }
 
-export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; parentId?: string; dependsOn?: string[]; picked?: boolean }): string {
+export function createWork(deps: FactoryDeps, input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; parentId?: string; dependsOn?: string[]; picked?: boolean; kind?: WorkKind }): string {
   const id = newId('wk');
   const { text, redacted } = redactSecrets(input.request);
   const lineage = { ...(input.parentId ? { parentId: input.parentId } : {}), ...(input.dependsOn?.length ? { dependsOn: input.dependsOn } : {}) };
   const picked = input.picked === true;
-  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: picked ? 'factory:picker' : 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}), ...lineage, ...(picked ? { picked: true } : {}) } });
+  deps.ledger.append({ stream: workStream(id), type: 'work.created', actor: picked ? 'factory:picker' : 'user', payload: { title: input.title, request: text, repoId: input.repoId ?? null, mode: input.mode, grants: sanitizeGrants(input.grants), redactedSecrets: redacted, ...(input.issue ? { issue: input.issue } : {}), ...lineage, ...(picked ? { picked: true } : {}), ...(input.kind ? { kind: input.kind } : {}) } });
   deps.ledger.append({ stream: workStream(id), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
   return id;
 }
@@ -454,11 +460,11 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
     say(deps, workId, `Complexity **${complexity.score}/10 (XL)**. That's too large to ship as small, safe PRs. ${complexity.rationale} Asking the **Architect** to propose a split into independent work items…`);
     return loadWork(deps, workId)!;
   }
-  const plan = proposePlan(deps, complexity, manifest, w.grants, w.dependsOn);
+  const plan = proposePlan(deps, complexity, manifest, w.grants, w.dependsOn, w.kind);
   const reason = shadowStart(
     { policies: deps.policies, blobs: deps.blobs, record: (type, payload) => deps.ledger.append({ stream: workStream(workId), type, actor: 'factory:policy', payload }) },
     workId,
-    { track: complexity.track, approvalFrom: deps.config.pipeline.planApprovalFrom, grants: plan.grants, dependsOn: w.dependsOn, touchesCriticalPaths: touchesCriticalPaths(complexity) },
+    { track: complexity.track, approvalFrom: deps.config.pipeline.planApprovalFrom, grants: plan.grants, dependsOn: w.dependsOn, touchesCriticalPaths: touchesCriticalPaths(complexity), noBehaviourChange: w.kind !== undefined },
     plan.needsApproval ? approvalReason(deps, complexity, plan, w.dependsOn) : undefined,
   );
   plan.needsApproval = reason !== undefined;
