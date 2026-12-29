@@ -12,9 +12,12 @@ turn automatic merging off for it in `factory.config.json`:
 { "autoMerge": { "repos": { "daneb-inflectrs": false } } }
 ```
 
-**This is new.** The full suite covers the picker, but it hasn't worked through real issues yet, and
-[unattended use isn't recommended](ROADMAP.md#2-is-it-usable-today) until the factory is more reliable. Start with one
-small repository, a few issues and a low `maxUsdPerDay`, and stay nearby.
+**This is new.** On 29 December 2026 it handled its first real issue, a small bug in
+[inflectrs](https://github.com/daneb/inflectrs/pull/46), without anyone's help: it waited for the daily limit, then started,
+built, merged and closed the issue in under four minutes, for $0.80. That is one small issue. Pausing, stopping after failures
+and carrying on after a restart or sleep are covered by tests or by design, but haven't happened in real use yet, and
+[unattended use isn't recommended](ROADMAP.md#2-is-it-usable-today) until the factory is more reliable. Start with one small
+repository, a few issues and a low `maxUsdPerDay`, and stay nearby.
 
 ## The picker
 
@@ -65,7 +68,7 @@ What happens when something interrupts it:
 
 launchd starts the server when you log in, and again if it stops. It has run on one Mac so far.
 
-Run them from the checkout, in a normal Terminal window: a script or an agent's shell can have another `PATH`, and the
+Run the commands below from the checkout, in a normal Terminal window: a script or an agent's shell can have another `PATH`, and the
 service would copy that. The first only checks that no other lightsOff server is running, because two can't share a factory
 home.
 
@@ -88,6 +91,12 @@ the service's `PATH`. Add the tools that your repositories' install and test com
 
 ```bash
 for t in node git gh claude pnpm cargo; do echo "== $t"; env -i HOME="$HOME" PATH="$(plutil -extract EnvironmentVariables.PATH raw ~/Library/LaunchAgents/com.lightsoff.factory.plist)" sh -c "command -v $t && $t --version"; done
+```
+
+Check the sign-ins the same way. `claude` needs `USER` to find its sign-in; launchd sets that for the service by itself.
+
+```bash
+for t in gh claude; do echo "== $t"; env -i HOME="$HOME" USER="$USER" PATH="$(plutil -extract EnvironmentVariables.PATH raw ~/Library/LaunchAgents/com.lightsoff.factory.plist)" sh -c "$t auth status"; done
 ```
 
 Then start it:
