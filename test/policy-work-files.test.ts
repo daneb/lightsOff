@@ -154,7 +154,7 @@ test('policy files parse with the required ids and no condition uses authorLabel
   assert.deepEqual(ids('merge.cedar'), ['merge.from-issue', 'merge.no-issue', 'merge.factory-repo', 'merge.repo-off', 'merge.other-repo',
     'merge.author', 'merge.injection', 'merge.track', 'merge.slices', 'merge.reused', 'merge.grants', 'merge.critical', 'merge.protected',
     'merge.tripwires', 'merge.security', 'merge.test-corrections', 'merge.no-behaviour-change']);
-  assert.deepEqual(ids('start.cedar'), ['start.dispatcher', 'start.dependencies', 'start.grants', 'start.critical', 'start.track']);
+  assert.deepEqual(ids('start.cedar'), ['start.dispatcher', 'start.dependencies', 'start.grants', 'start.critical', 'start.track', 'start.no-behaviour-change']);
   assert.deepEqual(ids('approve.cedar'), ['approve.user']);
   assert.ok(!JSON.stringify(all().map((p) => p.conditions)).includes('authorLabel'));
 });

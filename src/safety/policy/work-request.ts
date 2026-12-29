@@ -57,6 +57,7 @@ export function startRequest(workId: string, facts: {
   grants: string[];
   dependsOn: string[];
   touchesCriticalPaths: boolean;
+  noBehaviourChange?: boolean;
 }): PolicyRequest {
   return buildRequest(factoryPrincipal('dispatcher'), 'start', resource('Plan', workId), {
     track: facts.track,
@@ -66,5 +67,6 @@ export function startRequest(workId: string, facts: {
     grantCount: facts.grants.length,
     dependencyCount: facts.dependsOn.length,
     touchesCriticalPaths: facts.touchesCriticalPaths,
+    noBehaviourChange: facts.noBehaviourChange ?? false,
   });
 }

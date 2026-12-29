@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import * as pipelineMod from '../src/agents/pipeline.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assess, complexityScore, createWork, estimateTouchedFiles, proposePlan, referencedPaths, scopeRubric, specToMarkdown, stripNegatedClauses, workStream } from '../src/agents/supervisor.ts';
+import { assess, complexityScore, createWork, estimateTouchedFiles, loadWork, proposePlan, referencedPaths, scopeRubric, specToMarkdown, stripNegatedClauses, workStream } from '../src/agents/supervisor.ts';
 import * as configMod from '../src/core/config.ts';
 import { DEFAULT_CONFIG } from '../src/core/config.ts';
 import type { Spec } from '../src/contracts/schemas.ts';
@@ -228,6 +228,40 @@ test('assess: the plan message names the critical paths reason for approval', as
   assert.equal(w.plan?.needsApproval, true);
   assert.match(plan?.text ?? '', /approval is required/);
   assert.match(plan?.text ?? '', /this work touches critical paths/);
+});
+
+const kindDeps = () => createDeps(structuredClone({ ...DEFAULT_CONFIG, home: join(mkdtempSync(join(tmpdir(), 'lightsoff-kind-')), '.factory') }) as any, { mock: new MockDriver(0) });
+const createdPayload = (deps: ReturnType<typeof createDeps>, id: string) => [...deps.ledger.stream(workStream(id))].find((e) => e.type === 'work.created')?.payload as Record<string, unknown>;
+
+test('createWork: kind tests-only is recorded on the work item and in work.created', { timeout: 10_000 }, () => {
+  const deps = kindDeps();
+  const id = createWork(deps, { title: 't', request: CRITICAL_REQUEST, repoId: 'r', mode: 'request', kind: 'tests-only' });
+  assert.equal(loadWork(deps, id)?.kind, 'tests-only');
+  assert.equal(createdPayload(deps, id).kind, 'tests-only');
+});
+
+test('createWork: without a kind there is no kind key on the work item or in work.created', { timeout: 10_000 }, () => {
+  const deps = kindDeps();
+  const id = createWork(deps, { title: 't', request: CRITICAL_REQUEST, repoId: 'r', mode: 'request' });
+  assert.equal('kind' in loadWork(deps, id)!, false);
+  assert.equal('kind' in createdPayload(deps, id), false);
+});
+
+test('proposePlan: a track S assessment with kind tests-only needs approval', { timeout: 10_000 }, () => {
+  assert.equal(proposePlan(planDeps, assessment('S', []), MANIFEST, [], [], 'tests-only').needsApproval, true);
+});
+
+test('proposePlan: a track S assessment without a kind does not need approval', { timeout: 10_000 }, () => {
+  assert.equal(proposePlan(planDeps, assessment('S', []), MANIFEST).needsApproval, false);
+});
+
+test('assess: a small tests-only work item awaits approval because it must not change behaviour', { timeout: 10_000 }, async () => {
+  const deps = kindDeps();
+  const id = createWork(deps, { title: 't', request: CRITICAL_REQUEST, repoId: 'r', mode: 'request', kind: 'tests-only' });
+  const w = await assess(deps, id, MANIFEST);
+  const plan = [...deps.ledger.stream(workStream(id))].map((e) => e.payload as any).filter((p) => p.kind === 'plan').at(-1);
+  assert.equal(w.status, 'awaiting-approval');
+  assert.ok((plan?.text ?? '').includes('**Your approval is required** before I dispatch (this work must not change behaviour).'), plan?.text);
 });
 
 const RECOVERY = (text: string) => complexityScore(text, undefined, { files: [] }).factors.find((f) => f.name === 'recovery / restart');

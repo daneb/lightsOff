@@ -19,3 +19,7 @@ when { context.dependencyCount == 0 && context.grantCount == 0 && context.touche
 @id("start.track") @reason("track ≥ {approvalFrom}")
 forbid (principal, action == Action::"start", resource)
 when { context.dependencyCount == 0 && context.grantCount == 0 && !context.touchesCriticalPaths && context.trackNeedsApproval };
+
+@id("start.no-behaviour-change") @reason("this work must not change behaviour")
+forbid (principal, action == Action::"start", resource)
+when { context.dependencyCount == 0 && context.grantCount == 0 && !context.touchesCriticalPaths && !context.trackNeedsApproval && context.noBehaviourChange };
