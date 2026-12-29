@@ -37,6 +37,8 @@ careful senior team would follow, and enforces it with code rather than prompts.
   is too large comes back as a proposed split.
 * **Test-first, and proven.** One agent writes the tests and the factory confirms they fail. Another agent makes them pass
   and can't edit them.
+* **Missing tests, for code that already works.** Choose "Tests only" when you submit the work. The factory plants small
+  mistakes in the code, and the new tests must catch at least one that today's tests miss. You approve the plan and the merge.
 * **Least privilege.** Every agent works in a throwaway worktree, under a contract that says what it may read, write
   and run. Agents, and the code they write, run in an operating-system sandbox.
 * **Gated by code.** Deterministic gates stand between hand-offs. An agent's word that its work is done is never enough.
@@ -191,7 +193,7 @@ Agent output is treated as untrusted input. The controls are layered, so one fai
 | **Identity** | Each agent gets a short-lived credential for its stage, checked whenever it asks the factory to run a command. Its commits name its identity, contract and policy version. |
 | **Environment** | An allow-listed environment. No version-control, cloud or registry tokens reach an agent. |
 | **Knowledge** | Agents get only the inputs their contract declares, and what was withheld is recorded. |
-| **Gates** | 13 in all: schema, scope, protected paths, tests-only, tests-red, tests-green, tests-unmodified, lint, diff budget, secret scan, review, security and chain integrity |
+| **Gates** | 14 in all: schema, scope, protected paths, tests-only, tests-red, mistakes-caught, tests-green, tests-unmodified, lint, diff budget, secret scan, review, security and chain integrity |
 | **Tripwires** | 9 in all: canary leak, decoy access, tool violation, scope breach, protected path, source tamper, injection markers, budget exceeded and ledger integrity |
 | **Server** | Loopback only, with a DNS-rebinding guard, a token for every mutating request and a strict content security policy |
 
