@@ -155,7 +155,7 @@ For repositories hosted on GitHub, using your own `gh` login:
   if a person has to review it.
 * **Triage the backlog.** The Backlog page lists open issues, and can label them with a type, priority and size.
 * **Traceable PRs.** Each PR lists the stages that built it, with their identities, contracts and ledger ranges.
-* **Automatic merge for low-risk work.** A PR you approved merges itself once CI passes, but **only** if it came from a
+* **Automatic merge for low-risk work.** A PR merges itself once CI passes, without your approval, but **only** if it came from a
   collaborator's issue, is a single XS or S slice, and touched no protected or critical path, tripped nothing and had no
   security finding. A repository without CI never auto-merges.
 * **Follow-ups are filed as issues.** Minor findings that didn't block a run become GitHub issues.

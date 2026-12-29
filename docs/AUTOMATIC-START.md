@@ -1,7 +1,16 @@
 # Automatic start: letting lightsOff work through issues
 
 Two parts, and each works without the other: the **picker** starts labelled GitHub issues, and a **background service** keeps
-the server running. You still review and merge every pull request.
+the server running.
+
+**Low-risk work merges without you.** When an issue's pull request is low risk and its CI passes, the factory merges it: track
+XS or S, one slice, no path grants, no critical or protected paths, no tripwires and no security findings. Everything else
+waits for your review, and so does every change to lightsOff itself. To review every pull request of a repository yourself,
+turn automatic merging off for it in `factory.config.json`:
+
+```json
+{ "autoMerge": { "repos": { "daneb-inflectrs": false } } }
+```
 
 **This is new.** The full suite covers the picker, but it hasn't worked through real issues yet, and
 [unattended use isn't recommended](ROADMAP.md#2-is-it-usable-today) until the factory is more reliable. Start with one
@@ -54,8 +63,7 @@ What happens when something interrupts it:
 
 ## The background service (macOS)
 
-launchd starts the server when you log in, and again if it stops. The file and the tool
-check below are tested, but nobody has run the service under launchd yet.
+launchd starts the server when you log in, and again if it stops. It has run on one Mac so far.
 
 Run them from the checkout, in a normal Terminal window: a script or an agent's shell can have another `PATH`, and the
 service would copy that. The first only checks that no other lightsOff server is running, because two can't share a factory
