@@ -44,6 +44,8 @@ export interface ContractParams {
   config: FactoryConfig;
   repo?: RepoSpec;
   slice?: Slice;
+  /** The work only adds tests for code that already works. */
+  testsOnly?: boolean;
 }
 
 function budgets(config: FactoryConfig, maxTurns: number, overrides: Partial<AgentContract['budgets']> = {}): AgentContract['budgets'] {
@@ -111,7 +113,8 @@ export function contractFor(role: Role, p: ContractParams): AgentContract {
         inputs: ['slice', 'spec', 'repo-profile', 'review-feedback'], output: 'TestReport',
         tools: { allow: ['read', 'search', 'edit', 'write', 'shell'], deny: ALWAYS_DENY },
         fs: { read: ['**'], write: testGlobs }, shell: [...testCmd, ...fileCmd, ...lintCmd], shellFileGlobs, network: 'driver-only',
-        budgets: budgets(config, 30), gates: ['schema', 'scope', 'protected-paths', 'tests-only', 'tests-red', 'diff-budget', 'secret-scan'],
+        budgets: budgets(config, 30),
+        gates: ['schema', 'scope', 'protected-paths', 'tests-only', ...(p.testsOnly ? ['tests-green', 'mistakes-caught'] as const : ['tests-red'] as const), 'diff-budget', 'secret-scan'],
         tripwires: ALL_TRIPWIRES,
       };
     case 'developer':
