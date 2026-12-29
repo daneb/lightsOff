@@ -180,6 +180,22 @@ export function testsRedGate(run: ExecResult, control: ExecResult, rc: RedContex
     : fail('tests-red', verdict.detail, { exit: run.code, tail });
 }
 
+type MistakeOutcome = 'only-new-tests' | 'also-old-tests' | 'caught' | 'missed' | 'timed-out';
+const CAUGHT: readonly MistakeOutcome[] = ['only-new-tests', 'also-old-tests', 'caught'];
+
+/** Tests-only gate: the new tests must catch planted mistakes, at least one that today's tests miss. */
+export function mistakesCaughtGate(results: { outcome: MistakeOutcome }[], refused = 0): GateResult {
+  const count = (o: MistakeOutcome) => results.filter((r) => r.outcome === o).length;
+  const n = results.length;
+  const c = results.filter((r) => CAUGHT.includes(r.outcome)).length;
+  const onlyNewTests = count('only-new-tests');
+  const evidence = { planted: n, refused, onlyNewTests, alsoOldTests: count('also-old-tests'), caught: count('caught'), missed: count('missed'), timedOut: count('timed-out') };
+  if (n === 0) return fail('mistakes-caught', `none of the ${refused} planned mistake(s) could be planted`, evidence);
+  if (c === 0) return fail('mistakes-caught', `the new tests catch none of the ${n} planted mistake(s)`, evidence);
+  if (onlyNewTests === 0) return fail('mistakes-caught', `the new tests catch ${c} of ${n} planted mistake(s), but none that today's tests miss`, evidence);
+  return pass('mistakes-caught', `the new tests catch ${c} of ${n} planted mistake(s), at least one of which today's tests miss`, evidence);
+}
+
 export function testsGreenGate(run: ExecResult): GateResult {
   if (run.timedOut) return fail('tests-green', 'test run timed out');
   return run.code === 0 ? pass('tests-green', `all tests pass (${run.durationMs}ms)`) : fail('tests-green', `tests failing (exit ${run.code})`, { tail: (run.stdout + run.stderr).slice(-1500) });

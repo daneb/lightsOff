@@ -39,6 +39,7 @@ export type GateId =
   | 'protected-paths'
   | 'tests-only'
   | 'tests-red'
+  | 'mistakes-caught'
   | 'tests-unmodified'
   | 'tests-green'
   | 'lint'

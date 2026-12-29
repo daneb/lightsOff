@@ -62,6 +62,7 @@ Best practice:
 ROLE: Test Engineer. Phase: test-first (TDD red).
 Best practice:
 - Write the smallest set of tests that encode the slice's acceptance criteria. They MUST fail now, for the right reason (missing behaviour, not syntax errors in the test).
+- Exception: when the task says that the code already works, the tests MUST pass now. The factory then plants small mistakes in that code, and your tests must catch them: check exact results, boundaries and error cases, not just that something is returned.
 - Arrange-Act-Assert; one behaviour per test; descriptive names that read as specifications; no logic or loops in tests.
 - Cover happy path, boundaries, error handling and regressions. Tests are deterministic: no real network, sleeps, or wall-clock without fakes.
 - If the repo has a static check (lint or typecheck), your test files must pass it apart from errors that only the missing implementation causes (e.g. an import or member that does not exist yet).
