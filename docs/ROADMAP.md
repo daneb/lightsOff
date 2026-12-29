@@ -48,7 +48,7 @@ and the subscription one) came before the factory recorded them as interruptions
 * Hostile code. Agents and everything they run are in an OS sandbox, but it is new and has
   [known limits](SECURITY.md#the-sandbox).
 * Unattended or scheduled runs, or anything that pushes without you watching. [Automatic start](AUTOMATIC-START.md)
-  is built and off by default, but not yet proven on real issues.
+  is built and off by default. It has handled one small real issue so far.
 
 ## 3. Known gaps (prioritised)
 
