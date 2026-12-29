@@ -215,7 +215,7 @@ export class Factory {
     const ids = new Map<string, string>();
     for (const item of ordered) {
       const dependsOn = item.dependsOn.map((k) => ids.get(k)!);
-      ids.set(item.key, supervisor.createWork(this.deps, { title: item.title, request: item.request, repoId: parent.repoId ?? undefined, mode: 'request', grants: parent.grants, parentId: workId, dependsOn }));
+      ids.set(item.key, supervisor.createWork(this.deps, { title: item.title, request: item.request, repoId: parent.repoId ?? undefined, mode: 'request', grants: parent.grants, parentId: workId, dependsOn, kind: parent.kind }));
     }
     const children = parent.split.items.map((i) => ({ key: i.key, workId: ids.get(i.key)! }));
     this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.split.approved', actor: 'user', payload: { children } });
@@ -252,7 +252,7 @@ export class Factory {
   async verify() { this.#guard(); return analyst.verify(this.deps); }
 
   // ── Intake (Supervisor) ──
-  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; picked?: boolean }): Promise<string> {
+  async submitWork(input: { title: string; request: string; repoId?: string; mode: 'spec' | 'request'; grants?: string[]; issue?: IssueLink; picked?: boolean; kind?: supervisor.WorkKind }): Promise<string> {
     this.#guard();
     const id = supervisor.createWork(this.deps, input);
     if (input.mode === 'spec') this.#background(this.draftSpec(id));
