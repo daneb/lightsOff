@@ -79,6 +79,37 @@ test('mergeDecision: without an issue, test corrections give only "not from an i
   assert.deepEqual(d.reasons, ['not from an issue']);
 });
 
+const NBC = 'work without a behaviour change always needs a human review';
+
+test('mergeDecision: work without a behaviour change sends an otherwise low-risk PR to a human with only that reason', { timeout: 10_000 }, () => {
+  const d = mergeDecision({ ...low, noBehaviourChange: true });
+  assert.equal(d.auto, false);
+  assert.deepEqual(d.reasons, [NBC]);
+});
+
+test('mergeDecision: the no-behaviour-change reason comes last, after test corrections', { timeout: 10_000 }, () => {
+  const d = mergeDecision({ ...low, testCorrections: 1, noBehaviourChange: true });
+  assert.equal(d.auto, false);
+  assert.deepEqual(d.reasons, [TC(1), NBC]);
+});
+
+test('mergeDecision: noBehaviourChange false decides as before', { timeout: 10_000 }, () => {
+  const before = mergeDecision(low);
+  assert.deepEqual(mergeDecision({ ...low, noBehaviourChange: false }), before);
+  assert.equal(before.auto, true);
+  assert.equal(before.reasons.length, 1);
+});
+
+test('mergeDecision: without an issue, noBehaviourChange true gives only "not from an issue"', { timeout: 10_000 }, () => {
+  const d = mergeDecision({ ...low, issue: undefined, noBehaviourChange: true });
+  assert.equal(d.auto, false);
+  assert.deepEqual(d.reasons, ['not from an issue']);
+});
+
+test('mergeDecision: without an issue, noBehaviourChange false gives only "not from an issue"', { timeout: 10_000 }, () => {
+  assert.deepEqual(mergeDecision({ ...low, issue: undefined, noBehaviourChange: false }).reasons, ['not from an issue']);
+});
+
 test('repo locations are compared as GitHub repos or paths', () => {
   assert.equal(githubRepo('https://github.com/daneb/lightsOff.git'), 'daneb/lightsoff');
   assert.equal(githubRepo('git@github.com:daneb/lightsOff.git'), 'daneb/lightsoff');

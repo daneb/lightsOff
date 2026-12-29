@@ -19,7 +19,7 @@ const base: MergeFacts = {
 const noIssue: MergeFacts = { ...base, issue: undefined };
 delete noIssue.issue;
 const startFacts = { track: 'M' as const, approvalFrom: 'M' as const, grants: ['g1', 'g2'], dependsOn: ['w1', 'w2', 'w3'], touchesCriticalPaths: true };
-const MERGE_KEYS = ['criticalFileCount', 'criticalFiles', 'grantCount', 'grants', 'protectedFileCount', 'protectedFiles', 'repoAllows', 'reusedSlices', 'sameRepo', 'securityFindings', 'slices', 'testCorrections', 'track', 'tripwires'];
+const MERGE_KEYS = ['criticalFileCount', 'criticalFiles', 'grantCount', 'grants', 'noBehaviourChange', 'protectedFileCount', 'protectedFiles', 'repoAllows', 'reusedSlices', 'sameRepo', 'securityFindings', 'slices', 'testCorrections', 'track', 'tripwires'];
 const ctx = (r: PolicyRequest) => r.context as Record<string, unknown>;
 const issueCtx = (r: PolicyRequest) => r.context.issue as { repo: string; authorAssociation: string; authorLabel: string; injectionMarkers: number };
 
@@ -181,6 +181,41 @@ test('Cedar merge: missing testCorrections allows via merge.from-issue', T, () =
 
 test('Cedar merge: without an issue, test corrections leave only merge.no-issue deciding', T, () => {
   const r = decideMerge({ ...noIssue, testCorrections: 1 });
+  assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-issue'], reasons: ['not from an issue'], errors: [] });
+});
+
+const NBC = 'work without a behaviour change always needs a human review';
+
+test('mergeRequest: noBehaviourChange true goes into the context', T, () => {
+  assert.equal(ctx(mergeRequest(URL, { ...base, noBehaviourChange: true })).noBehaviourChange, true);
+});
+
+test('mergeRequest: missing noBehaviourChange defaults to false in the context', T, () => {
+  assert.equal(ctx(mergeRequest(URL, base)).noBehaviourChange, false);
+});
+
+test('Cedar merge: no behaviour change denies with only merge.no-behaviour-change deciding', T, () => {
+  const r = decideMerge({ ...base, noBehaviourChange: true });
+  assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-behaviour-change'], reasons: [NBC], errors: [] });
+});
+
+test('Cedar merge: noBehaviourChange false allows via merge.from-issue', T, () => {
+  const r = decideMerge({ ...base, noBehaviourChange: false });
+  assert.deepEqual([r.decision, r.ids, r.errors], ['allow', ['merge.from-issue'], []]);
+});
+
+test('Cedar merge: without an issue, noBehaviourChange true leaves only merge.no-issue deciding', T, () => {
+  const r = decideMerge({ ...noIssue, noBehaviourChange: true });
+  assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-issue'], reasons: ['not from an issue'], errors: [] });
+});
+
+test('Cedar merge: without an issue, noBehaviourChange false leaves only merge.no-issue deciding', T, () => {
+  const r = decideMerge({ ...noIssue, noBehaviourChange: false });
+  assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-issue'], reasons: ['not from an issue'], errors: [] });
+});
+
+test('Cedar merge: without an issue, missing noBehaviourChange leaves only merge.no-issue deciding', T, () => {
+  const r = decideMerge(noIssue);
   assert.deepEqual(r, { decision: 'deny', ids: ['merge.no-issue'], reasons: ['not from an issue'], errors: [] });
 });
 
