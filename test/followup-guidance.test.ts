@@ -45,7 +45,7 @@ test('system prompts carry each new line only for its own role', { timeout: 10_0
   const expected = Object.fromEntries(roles.map((role) => [role, [0, 0]]));
   assert.deepEqual(actual, { ...expected, developer: [1, 0], reviewer: [0, 1] });
   assert.deepEqual(roles.toSorted(), [
-    'analyst', 'architect', 'auditor', 'developer', 'reviewer',
+    'analyst', 'architect', 'auditor', 'developer', 'mistake-planner', 'reviewer',
     'security', 'spec-writer', 'supervisor', 'test-engineer', 'triager',
   ]);
 });
