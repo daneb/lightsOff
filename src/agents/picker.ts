@@ -149,6 +149,13 @@ export function pickerFacts(state: PickerState, o: {
   };
 }
 
+const FINISHED_STATUSES = ['done', 'failed', 'halted', 'cancelled', 'interrupted', 'rejected', 'split'];
+
+/** The id of unfinished work for an issue, so that the issue isn't started twice. */
+export function unfinishedWork(works: PickerState['works'], repoId: string, issue: number): string | undefined {
+  return Object.values(works).find((w) => w.repoId === repoId && w.issue?.number === issue && !FINISHED_STATUSES.includes(w.status))?.id;
+}
+
 export function issueRefusal(issue: IssueLink): string | undefined {
   if (!COLLABORATORS.includes(issue.authorAssociation.toUpperCase())) return "the issue's author is not a repo collaborator";
   if (issue.injection.length > 0) return 'the issue text contains prompt-injection markers';
