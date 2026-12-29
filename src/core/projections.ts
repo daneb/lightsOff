@@ -3,6 +3,7 @@ import type { Assessment } from './assessment.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
 import type { InterventionPayload } from './interventions.ts';
 import { usageLimit } from '../agents/quota.ts';
+import type { WorkKind } from '../agents/supervisor.ts';
 
 /** True when a stage error or gate detail is a driver usage-limit message. */
 const isLimitText = (text: unknown): boolean => usageLimit(String(text ?? '')) !== null;
@@ -115,6 +116,8 @@ export interface WorkView {
   children?: { key: string; workId: string }[];
   /** The issue picker started this work. */
   picked?: true;
+  /** Set only for `tests-only` work; ordinary work has no `kind` key. */
+  kind?: WorkKind;
 }
 
 export interface FactoryState {
@@ -184,7 +187,7 @@ export class Projector {
     if (e.stream.startsWith('work:')) {
       const id = e.stream.slice(5);
       if (e.type === 'work.created') {
-        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.dependsOn ? { dependsOn: p.dependsOn } : {}), ...(p.picked === true ? { picked: true as const } : {}) };
+        s.works[id] = { id, title: p.title, repoId: p.repoId, status: 'scoping', createdAt: e.ts, messages: [], specAccepted: false, runIds: [], grants: p.grants ?? [], ...(p.issue ? { issue: p.issue } : {}), ...(p.parentId ? { parentId: p.parentId } : {}), ...(p.dependsOn ? { dependsOn: p.dependsOn } : {}), ...(p.picked === true ? { picked: true as const } : {}), ...(p.kind === 'tests-only' ? { kind: 'tests-only' as const } : {}) };
         return;
       }
       const w = s.works[id];

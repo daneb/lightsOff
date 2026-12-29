@@ -6,6 +6,7 @@ export const ROLE_META: Record<string, { label: string; glyph: string; color: st
   'spec-writer': { label: 'Spec', glyph: '✎', color: 'var(--sky)' },
   architect: { label: 'Architect', glyph: '⌬', color: 'var(--violet)' },
   'test-engineer': { label: 'Tests', glyph: '◇', color: 'var(--amber)' },
+  'mistake-planner': { label: 'Mistakes', glyph: '✗', color: 'var(--red)' },
   developer: { label: 'Developer', glyph: '⟨⟩', color: 'var(--cyan)' },
   reviewer: { label: 'Review', glyph: '◉', color: 'var(--sky)' },
   security: { label: 'Security', glyph: '⛨', color: 'var(--red)' },

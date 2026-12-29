@@ -4,7 +4,9 @@ import { Badge, Empty, Meter, Panel, statusTone } from '../components/ui';
 import { decideSplit, lineage, splitRows } from '../split';
 import { Chat } from './Setup';
 
-function FromIssue({ repoId, onCreated }: { repoId: string | undefined; onCreated: (id: string) => void }) {
+type Kind = '' | 'tests-only';
+
+function FromIssue({ repoId, kind, onCreated }: { repoId: string | undefined; kind: Kind; onCreated: (id: string) => void }) {
   const [issue, setIssue] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -12,7 +14,7 @@ function FromIssue({ repoId, onCreated }: { repoId: string | undefined; onCreate
     const text = issue.trim();
     if (!text || busy) return;
     setBusy(true); setError('');
-    try { const { id } = await post('/api/work/from-issue', { repoId, issue: text }); setIssue(''); onCreated(id); }
+    try { const { id } = await post('/api/work/from-issue', { repoId, issue: text, ...(kind === 'tests-only' ? { kind } : {}) }); setIssue(''); onCreated(id); }
     catch (e: any) { setError(e?.message ?? String(e)); }
     finally { setBusy(false); }
   };
@@ -44,7 +46,9 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
   const [repoId, setRepoId] = useState('');
   const [mode, setMode] = useState<'request' | 'spec'>('request');
   const [grants, setGrants] = useState('');
+  const [kind, setKind] = useState<Kind>('');
   const [busy, setBusy] = useState(false);
+  const created = (id: string) => { setKind(''); onCreated(id); };
   return (
     <Panel title="New work">
       <div className="form">
@@ -56,7 +60,14 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
           </select>
           <span className="xs dim">Add more on the <a href="#/setup">Setup</a> page.</span>
         </label>
-        <FromIssue repoId={repoId || repos[0]?.id} onCreated={onCreated} />
+        <label>Kind of work
+          <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+            <option value="">New or changed behaviour</option>
+            <option value="tests-only">Tests only: the code already works</option>
+          </select>
+          {kind === 'tests-only' && <span className="xs dim">No source file changes. The factory plants small mistakes in the code, and the new tests must catch at least one that today's tests miss. You approve both the plan and the merge.</span>}
+        </label>
+        <FromIssue repoId={repoId || repos[0]?.id} kind={kind} onCreated={created} />
         <div className="seg">
           <button className={mode === 'request' ? 'on' : ''} onClick={() => setMode('request')}>I'll write the spec</button>
           <button className={mode === 'spec' ? 'on' : ''} onClick={() => setMode('spec')}>Draft the spec for me</button>
@@ -70,7 +81,7 @@ function NewWork({ state, onCreated }: { state: any; onCreated: (id: string) => 
         </label>
         <button className="btn primary" disabled={busy || !request.trim() || (!repoId && repos.length > 1)} onClick={async () => {
           setBusy(true);
-          try { const { id } = await post('/api/work', { title: title || request.split('\n')[0].slice(0, 60), request, repoId: repoId || repos[0]?.id, mode, grants: grants.split(',').map((g) => g.trim()).filter(Boolean) }); onCreated(id); setTitle(''); setRequest(''); setGrants(''); } finally { setBusy(false); }
+          try { const { id } = await post('/api/work', { title: title || request.split('\n')[0].slice(0, 60), request, repoId: repoId || repos[0]?.id, mode, grants: grants.split(',').map((g) => g.trim()).filter(Boolean), ...(kind === 'tests-only' ? { kind } : {}) }); created(id); setTitle(''); setRequest(''); setGrants(''); } finally { setBusy(false); }
         }}>Submit to Supervisor</button>
       </div>
     </Panel>
@@ -126,7 +137,7 @@ function WorkDetail({ w, works, go }: { w: any; works: Record<string, any>; go: 
   const busy = last?.from === 'user' || w.status === 'scoping';
   return (
     <div className="grid-2 narrow-right">
-      <Panel title={<>{w.title} <Badge tone={statusTone(w.status)}>{w.status}</Badge></>}>
+      <Panel title={<>{w.title} <Badge tone={statusTone(w.status)}>{w.status}</Badge>{w.kind === 'tests-only' && <> <Badge tone="amber">tests only</Badge></>}</>}>
         <IssueNote issue={w.issue} />
         <Chat messages={w.messages} busy={busy && !['done', 'failed', 'halted', 'running', 'queued', 'rejected', 'split-proposed', 'split', 'blocked'].includes(w.status)} placeholder="Answer the Supervisor's questions, or say “draft the spec”…" onSend={(text) => post(`/api/work/${w.id}/reply`, { text })} />
       </Panel>
