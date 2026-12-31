@@ -483,12 +483,17 @@ export async function assess(deps: FactoryDeps, workId: string, manifest: Enviro
 
 /** User replies to the supervisor: amend the request and re-assess. */
 export async function reply(deps: FactoryDeps, workId: string, rawText: string, manifest: EnvironmentManifest | undefined): Promise<WorkState> {
+  amendRequest(deps, workId, rawText);
+  return assess(deps, workId, manifest);
+}
+
+/** Records the user's reply and adds it to the work's request. */
+export function amendRequest(deps: FactoryDeps, workId: string, rawText: string): void {
   const w = loadWork(deps, workId);
   if (!w) throw new Error(`unknown work ${workId}`);
   const { text } = redactSecrets(rawText);
   deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
   deps.ledger.append({ stream: workStream(workId), type: 'work.request.amended', actor: 'user', payload: { request: `${w.request}\n\n${text}` } });
-  return assess(deps, workId, manifest);
 }
 
 export function acceptSpec(deps: FactoryDeps, workId: string): void {

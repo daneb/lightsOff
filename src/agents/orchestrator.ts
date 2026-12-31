@@ -56,6 +56,8 @@ export class Factory {
   #active = 0;
   /** Work ids with a run from #launch until that run has ended; the ledger projection catches up too late. */
   readonly #launched = new Set<string>();
+  /** Work whose spec the Spec Writer is drafting, from the start of draftSpec until it has ended or failed. */
+  readonly #drafting = new Set<string>();
   /** workId → a unique token of its newest assessment still under way; only the newest may start or split the work. */
   readonly #assessments = new Map<string, symbol>();
   readonly maxParallelRuns: number;
@@ -264,7 +266,13 @@ export class Factory {
     this.#guard();
     this.#refuseWhileSplitting(workId);
     if (this.#launched.has(workId)) throw httpError(409, `work ${workId} has an active run; reply once it has ended`);
+    const inSpecReview = this.projector.state.works[workId]?.status === 'spec-review';
+    if (inSpecReview) this.#refuseWhileDrafting(workId);
     this.#dequeue(workId);
+    if (inSpecReview) {
+      supervisor.amendRequest(this.deps, workId, text);
+      return this.draftSpec(workId);
+    }
     if (/\b(draft|write) (the |a )?spec\b/i.test(text)) {
       this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'user', payload: { from: 'user', text } });
       return this.draftSpec(workId);
@@ -277,13 +285,23 @@ export class Factory {
     this.#refuseWhileSplitting(workId);
     const m = this.manifest();
     if (!m) return supervisor.assess(this.deps, workId, undefined);
-    this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: 'Asking the **Spec Writer** to draft a specification (read-only access to the repo)…' } });
-    await draftSpec(this.deps, workId, m);
+    this.#drafting.add(workId);
+    try {
+      this.deps.ledger.append({ stream: supervisor.workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: 'Asking the **Spec Writer** to draft a specification (read-only access to the repo)…' } });
+      await draftSpec(this.deps, workId, m);
+    } finally {
+      this.#drafting.delete(workId);
+    }
+  }
+
+  #refuseWhileDrafting(workId: string) {
+    if (this.#drafting.has(workId)) throw httpError(409, `work ${workId}: the Spec Writer is still drafting; reply or accept once the draft shows`);
   }
 
   async acceptSpec(workId: string) {
     this.#guard();
     this.#refuseWhileSplitting(workId);
+    this.#refuseWhileDrafting(workId);
     supervisor.acceptSpec(this.deps, workId);
     await this.#assessAndMaybeDispatch(workId);
   }
