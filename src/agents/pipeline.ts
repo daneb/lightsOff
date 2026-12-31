@@ -38,6 +38,10 @@ export const runStream = (id: string) => `run:${id}`;
 export const ONE_AC_PER_BEHAVIOUR = 'Write one acceptance criterion per behaviour; put several examples of the same behaviour (such as a table of inputs and results) in that criterion\'s `then`, not one criterion each.';
 const COPY_REFERENCE = 'Later agents see only the spec, not the request: copy reference code, rule tables and data in the request word for word into `constraints`; do not summarise them or replace them with a pointer to the request.';
 export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR + ' ' + COPY_REFERENCE;
+export const TESTS_ONLY_SPEC_TASK = ' This work only adds tests for code that already works: only test files may change. Write each criterion for behaviour the code has today, and never allow or suggest a change to a source file, not even a small one to make testing easier.';
+const LAST_DRAFT = 'The last draft of the specification. Keep what the request above doesn\'t ask to change:';
+
+const specTaskSuffix = (kind: WorkKind | undefined) => (kind === 'tests-only' ? TESTS_ONLY_SPEC_TASK : '');
 
 class Halt extends Error {}
 
@@ -333,26 +337,28 @@ export async function draftSpec(deps: FactoryDeps, workId: string, manifest: Env
   const dir = join(deps.config.home, 'work', 'specs', newId('sp'));
   const base = await resolveRef(mirror, repo.defaultBranch ?? 'HEAD');
   await createWorktree(mirror, dir, null, base);
+  const request = w.spec && !w.specAccepted ? `${w.request}\n\n---\n${LAST_DRAFT}\n\n${specToMarkdown(w.spec)}` : w.request;
+  let out: AgentOutcome<Spec>;
   try {
     const files = await trackedFiles(dir);
-    const out = await runAgent<Spec>(deps, {
+    out = await runAgent<Spec>(deps, {
       contract: contractFor('spec-writer', { config: deps.config, repo }),
       stream: workStream(workId), stageId: newId('st_spec'), trace: { traceId: newTraceId(), spanId: newSpanId() }, cwd: dir,
-      task: SPEC_WRITER_TASK,
-      artifacts: { 'work-request': w.request, 'repo-map': repoMap(files) },
+      task: SPEC_WRITER_TASK + specTaskSuffix(w.kind),
+      artifacts: { 'work-request': request, 'repo-map': repoMap(files) },
       hints: { request: w.request, title: w.title }, issuedFor: { workId },
     });
-    if (out.ok && out.output) {
-      const note = missingReferenceNote(missingReference(w.request, out.output), referenceLines(w.request).length);
-      deps.ledger.append({ stream: workStream(workId), type: 'work.spec.drafted', actor: 'agent:spec-writer', payload: { spec: out.output } });
-      deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', kind: 'spec', text: `The Spec Writer drafted this. **Accept** it to continue, or reply with changes.\n\n${specToMarkdown(out.output)}${note}` } });
-      return out.output;
-    }
-    deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Spec drafting failed: ${out.error}` } });
-    return undefined;
   } finally {
     await removeWorktree(mirror, dir);
   }
+  if (out.ok && out.output) {
+    const note = missingReferenceNote(missingReference(w.request, out.output), referenceLines(w.request).length);
+    deps.ledger.append({ stream: workStream(workId), type: 'work.spec.drafted', actor: 'agent:spec-writer', payload: { spec: out.output } });
+    deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', kind: 'spec', text: `The Spec Writer drafted this. **Accept** it to continue, or reply with changes.\n\n${specToMarkdown(out.output)}${note}` } });
+    return out.output;
+  }
+  deps.ledger.append({ stream: workStream(workId), type: 'work.message', actor: 'agent:supervisor', payload: { from: 'supervisor', text: `Spec drafting failed: ${out.error}` } });
+  return undefined;
 }
 
 // ── The run ───────────────────────────────────────────────────────────────────────
@@ -453,7 +459,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
     if (!spec) {
       const s = await stage<Spec>(ctx, 'spec-writer', undefined, {
         branch: `${branchRoot}/spec`, baseRef, readOnly: true,
-        task: SPEC_WRITER_TASK,
+        task: SPEC_WRITER_TASK + specTaskSuffix(w.kind),
         artifacts: { 'work-request': w.request, 'repo-map': repoMap(files), 'repo-profile': { defaultBranch: repo.defaultBranch, testCommand: repo.testCommand } }, hints: { title: w.title },
       });
       if (!s.out.ok || !s.out.output) throw new Error(`spec stage failed: ${s.out.error}`);
