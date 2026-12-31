@@ -133,6 +133,52 @@ class PaidAgents extends MockDriver {
   }
 }
 
+/** The mock agents; during the auditor turn a second ledger appends a `run.integrated` that names no branch. */
+class BranchlessAgents extends MockDriver {
+  readonly #ledgerPath: string;
+  constructor(ledgerPath: string) { super(0); this.#ledgerPath = ledgerPath; }
+  override async run(req: DriverRequest) {
+    const result = await super.run(req);
+    if (req.contract.role === 'auditor') {
+      const ledger = new Ledger(this.#ledgerPath);
+      const real = ledger.streamPrefix('run:').findLast((e) => e.type === 'run.integrated');
+      if (real) ledger.append({ stream: real.stream, type: 'run.integrated', actor: 'test', payload: { mirror: (real.payload as { mirror?: string }).mirror } });
+      ledger.close();
+    }
+    return result;
+  }
+}
+
+function branchless() {
+  const t = task();
+  t.opts.driverOverrides = { mock: new BranchlessAgents(join(t.dir, 'factory', 'ledger.db')) };
+  const calls: string[] = [];
+  t.opts.mutate = async (d: string) => { calls.push(d); return { caught: 1, total: 1 }; };
+  return { ...t, calls };
+}
+
+test('AC2: a run that completed without a branch is a false-done with no tests, copy or mutation, and is persisted', T, async () => {
+  const { input, opts, dir, added, calls } = branchless();
+  const record = await runTask(input, opts);
+  assert.deepEqual([record.outcome, record.detail], ['false-done', 'the run completed without a branch']);
+  assert.equal(record.branch, null);
+  assert.equal(record.testOutput, '');
+  assert.equal(typeof record.runId, 'string');
+  assert.deepEqual(added, []);
+  assert.ok(!existsSync(join(dir, 'judged')));
+  assert.deepEqual(calls, []);
+  assert.deepEqual([record.mutants, record.mutationError], [null, null]);
+  const ledger = new Ledger(join(dir, 'factory', 'ledger.db'));
+  const integrated = ledger.stream(`run:${record.runId}`).filter((e) => e.type === 'run.integrated');
+  assert.ok(integrated.length >= 2, `run.integrated events: ${integrated.length}`);
+  assert.equal(((integrated.at(-1)!.payload as { branches?: string[] }).branches ?? []).length, 0);
+  assert.ok(((integrated[0].payload as { branches?: string[] }).branches ?? []).length > 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8')), record);
+  const judged = ledger.stream('benchmark:t1').filter((e) => e.type === 'benchmark.judged');
+  assert.equal(judged.length, 1);
+  assert.deepEqual(judged[0].payload, JSON.parse(JSON.stringify(record)));
+});
+
 test('adds up every turn, the supervisor\'s too, and a changed ledger is not traceable', T, async () => {
   const { input, opts } = task();
   const agents = new PaidAgents();
