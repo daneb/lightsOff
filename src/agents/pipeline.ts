@@ -43,6 +43,15 @@ const LAST_DRAFT = 'The last draft of the specification. Keep what the request a
 
 const specTaskSuffix = (kind: WorkKind | undefined) => (kind === 'tests-only' ? TESTS_ONLY_SPEC_TASK : '');
 
+/** Design-stage gate: slices must not list protected paths. Tests-only work never changes source, so only test paths count there. */
+export function designPathsGate(slices: Pick<Slice, 'id' | 'sourcePaths' | 'testPaths'>[], protectedGlobs: string[], grants: string[], kind?: WorkKind): GateResult {
+  const offending = slices
+    .map((s) => ({ id: s.id, paths: [...(kind === 'tests-only' ? [] : s.sourcePaths), ...s.testPaths].filter((p) => matchAny(p, protectedGlobs) && !matchAny(p, grants)) }))
+    .filter((s) => s.paths.length > 0);
+  if (!offending.length) return { gate: 'protected-paths', passed: true, detail: 'slice paths avoid protected paths' };
+  return { gate: 'protected-paths', passed: false, detail: `slices list protected paths: ${offending.map((s) => `${s.id} (${s.paths.join(', ')})`).join('; ')}` };
+}
+
 class Halt extends Error {}
 
 /** An offline hold when the connection check answers false; null when online or when the check itself fails. */
@@ -491,7 +500,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
         const over = d.slices.filter((s) => s.estimatedLines > plan.budgets.maxChangedLines);
         return [
           { gate: 'diff-budget', passed: over.length === 0 && d.slices.length <= plan.maxSlices, detail: `${d.slices.length}/${plan.maxSlices} slice(s); over budget: ${over.map((s) => s.id).join(', ') || 'none'}` },
-          { gate: 'protected-paths', passed: !d.slices.some((s) => [...s.sourcePaths, ...s.testPaths].some((p) => matchAny(p, protectedPathsFor(deps.config, ctx.repo)) && !matchAny(p, grants))), detail: 'slice paths avoid protected paths' },
+          designPathsGate(d.slices, protectedPathsFor(deps.config, ctx.repo), grants, ctx.kind),
         ];
       });
       if (!a.out.ok || !a.out.output || a.gates.some((g) => !g.passed)) throw new Error(`design stage failed: ${a.out.error ?? a.gates.find((g) => !g.passed)?.detail}`);
