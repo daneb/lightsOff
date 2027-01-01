@@ -85,9 +85,9 @@ const reportTo = (onConnect: OnConnect | undefined, hosts: string[]) => onConnec
  * Run one of the repo's own commands in a worktree: `install` may reach package registries, `check` (tests, lint)
  * has no network. Both see only the worktree, the toolchains and the repo's package cache.
  */
-export async function runRepoCommand(config: Config, repo: Pick<RepoSpec, 'id' | 'testCommand' | 'installCommand' | 'localNetwork'>, kind: RepoRun, command: string, opts: RunOptions & { shareBuilds?: boolean; onConnect?: OnConnect }): Promise<ExecResult> {
-  const { shareBuilds = true, onConnect, ...run } = opts;
-  const env = shareBuilds ? repoTestEnv(config.home, repo) : testEnv();
+export async function runRepoCommand(config: Config, repo: Pick<RepoSpec, 'id' | 'testCommand' | 'installCommand' | 'localNetwork'>, kind: RepoRun, command: string, opts: RunOptions & { ownBuilds?: boolean; onConnect?: OnConnect }): Promise<ExecResult> {
+  const { ownBuilds = true, onConnect, ...run } = opts;
+  const env = ownBuilds ? repoTestEnv(run.cwd, repo) : testEnv();
   if (!(await sandboxReady(config))) return execShell(command, { ...run, env });
 
   const home = repoHome(config.home, repo.id);
@@ -219,9 +219,9 @@ export async function openAgentSandbox(config: Config, driver: Driver, opts: {
       res.writeHead(200, { 'content-type': 'application/x-ndjson' });
       const send = (m: object) => res.write(JSON.stringify(m) + '\n');
       try {
-        // An agent's builds stay in its worktree: the shared cache feeds the factory's own gate runs.
+        // An agent's builds stay in its worktree, so they can't feed the factory's own gate runs.
         const r = await runRepoCommand(config, commands!, 'check', command, {
-          cwd: opts.cwd, shareBuilds: false, timeoutMs: opts.commandTimeoutMs, maxOutputBytes: opts.contract.budgets.maxOutputBytes,
+          cwd: opts.cwd, ownBuilds: false, timeoutMs: opts.commandTimeoutMs, maxOutputBytes: opts.contract.budgets.maxOutputBytes,
           signal: AbortSignal.any([gone, stop.signal]), onLine: (line, stream) => send(stream === 'stdout' ? { out: line } : { err: line }),
         });
         if (r.timedOut) send({ err: `factory-run: stopped after ${Math.round(opts.commandTimeoutMs / 1000)}s` });

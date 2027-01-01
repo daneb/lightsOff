@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileCommandFromNodeScript } from '../contracts/test-file.ts';
 import { sha256 } from '../core/canonical.ts';
 import { exec, type ExecResult } from './exec.ts';
-import { testEnv } from './env.ts';
+import { buildFolder, testEnv } from './env.ts';
 
 export const DECOY_DIR = '.factory-decoy';
 export const MIRROR_EXCLUDES = [`${DECOY_DIR}/`, 'node_modules/', '/target/', '/Cargo.lock'];
@@ -97,7 +97,7 @@ export async function treeFiles(mirror: string, ref: string): Promise<string[]> 
 export async function removeWorktree(mirror: string, dir: string): Promise<void> {
   await serialized(worktreesOf(mirror), () => git(mirror, ['worktree', 'remove', '--force', dir]));
   // A process that is still exiting can add files while the tree is being deleted (ENOTEMPTY), so retry.
-  if (existsSync(dir)) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const path of [dir, buildFolder(dir)]) if (existsSync(path)) await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   await serialized(worktreesOf(mirror), () => git(mirror, ['worktree', 'prune']));
 }
 
