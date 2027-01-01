@@ -40,9 +40,10 @@ it. Every value can be overridden per repo in the manifest (`testCommand`, `test
 
 ## Rust specifics
 
-* **Shared build cache.** The factory's own Rust builds (verification and gate test runs) share one
-  target directory per repo under `.factory/cache/<repo>/`, so dependencies compile once. Cargo locks
-  it, so parallel slices take turns. Agents' own `cargo` runs stay in their worktree.
+* **One build folder per worktree.** The factory's own Rust builds (verification and gate test runs) go to
+  `<worktree>.build`, which is deleted with the worktree, so every stage compiles the dependencies again. Cargo
+  tells old builds from new by file times, not by folder, so with a shared folder one run could test another's code.
+  Agents' own `cargo` runs stay in their worktree.
 * **The tests-red gate reads rustc errors.**
   * Unresolved names or imports (`E0425`, `E0432`, …) count as "not implemented yet".
   * A panic in a new test counts as an assertion failure.

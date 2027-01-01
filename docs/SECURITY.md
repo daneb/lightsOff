@@ -63,7 +63,7 @@ setup and on the Agents page.
 |---|---|---|
 | **Network** | None, not even DNS or `127.0.0.1`. Installs reach package registries through the factory's proxy | Only the hosts the driver declares, through the factory's proxy |
 | **Reads** | The worktree, the system, toolchains, the repo's git data in the factory's mirror | The worktree, the system, toolchains, the CLI and its login |
-| **Writes** | The worktree except `.git`, a private temp folder, the repo's Rust build cache | The worktree except `.git`, a private temp folder, the login file or session logs the driver declares |
+| **Writes** | The worktree except `.git`, a private temp folder, the worktree's Rust build folder | The worktree except `.git`, a private temp folder, the login file or session logs the driver declares |
 | **Home folder** | One per repo, owned by the factory. Installs write it, tests only read it | The user's, hidden apart from the above |
 | **Other processes** | No debugging, memory, open files, arguments, environment or signals | The same |
 
@@ -82,7 +82,8 @@ What the sandbox doesn't cover:
   (`--ignore-scripts`), but a repo's `.pnpmfile.cjs` or Yarn plugins still run.
 * **Names, not contents.** On macOS, code can check whether a path it already knows exists, and can see which programs
   are running, by id and name. Bun also has to list the folders above the worktree.
-* **The Rust build cache** is shared by one repo's runs, so code under test could change what a later gate run builds.
+* **The Rust build folder** belongs to one worktree, but code under test could change what a later check in that same
+  worktree builds.
 * **Kernel bugs, and using up CPU, memory or disk.** Time and output are capped; the rest isn't. Apple calls
   `sandbox-exec` deprecated, though it still ships and is tested on first use. For code you believe is hostile, use a VM.
 
@@ -156,6 +157,6 @@ tripwire event stores the evidence hash. Halted runs need a human acknowledgemen
 * The factory itself runs as your user, outside the sandbox, and reads what agents leave behind. It refuses
   planted git repositories and links that lead out of the worktree before it touches them.
 * Tripwires detect. They don't prevent everything. The ledger makes every action attributable.
-* Rust builds run by the factory share one target directory per repo (`.factory/cache/<repo>/`), so
-  dependencies compile once. Agents' own `cargo` runs stay in their worktree. A build script (`build.rs`) runs
+* Rust builds run by the factory have their own folder for each worktree (`<worktree>.build`), deleted with it, so
+  one run can't change or test another's build. Agents' own `cargo` runs stay in their worktree. A build script (`build.rs`) runs
   code during `cargo test` either way, inside the sandbox.
