@@ -62,7 +62,7 @@ What happens when something interrupts it:
 | Usage limit, billing or expired sign-in | Waits for the reset, or tries again every 30 minutes, then carries on. This doesn't count as a failure. |
 | No internet connection | Checks again every 5 minutes, then carries on. |
 | Server restart | Carries on with the issue it was working on, at most twice per issue. |
-| Sleeping Mac | Nothing happens while it sleeps. It carries on after it wakes. |
+| Sleeping Mac | The factory keeps the Mac from going to sleep by itself during a run. It can't stop a closed lid or **Sleep** in the Apple menu. A step that such a sleep cut off starts again two minutes after the Mac wakes, at most three times. |
 
 ## The background service (macOS)
 
