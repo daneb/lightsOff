@@ -7,6 +7,7 @@ import type { LedgerEvent } from '../core/ledger.ts';
 import { validateIntervention } from '../core/interventions.ts';
 import { createDeps } from '../agents/deps.ts';
 import { anyReachable } from '../agents/online.ts';
+import { keepAwake } from '../agents/keep-awake.ts';
 import { Factory } from '../agents/orchestrator.ts';
 import { Picker } from '../agents/picker-loop.ts';
 import { SleepWatch } from '../agents/sleep-watch.ts';
@@ -204,6 +205,7 @@ if (import.meta.main) {
   deps.sleep = new SleepWatch().start();
   const factory = new Factory(deps);
   const { chainOk } = factory.boot();
+  keepAwake(factory);
   const server = buildApp(factory, config);
   server.on('error', (err: NodeJS.ErrnoException) => {
     console.error(err.code === 'EADDRINUSE' ? `\n  Port ${config.server.port} is in use by another program. Set FACTORY_PORT to use a different one.\n` : err);
