@@ -170,6 +170,13 @@ export const reportTask = (wrong: string[], written: string[]) =>
   `The test files you wrote are: ${written.map(inlineCode).join(', ') || '(none)'}. ` +
   `Return the report again with every \`testsAdded\` entry pointing at one of the files you wrote. Don't change what any test checks.`;
 
+interface StageOptions {
+  branch: string; baseRef: string; task: string; artifacts: Record<string, unknown>; hints?: Record<string, unknown>;
+  readOnly?: boolean; deferrable?: (g: GateResult) => boolean;
+}
+
+interface StageResult<T> { out: AgentOutcome<T>; gates: GateResult[]; commit: string | null }
+
 /** A static-check failure the developer can fix: its output was read, and its errors are not only in test files. */
 const isOwnLint = (g: GateResult) => {
   const e = g.evidence as { tail?: string; testFilesOnly?: boolean } | undefined;
@@ -184,16 +191,16 @@ const sumUsage = (a: AgentOutcome['usage'], b: AgentOutcome['usage']): AgentOutc
   ({ inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, costUsd: a.costUsd + b.costUsd, turns: a.turns + b.turns });
 
 /** One stage = one fresh worktree = one agent = one contract (plus at most one trim/correction turn under it). */
-async function stage<T>(
+async function stageOnce<T>(
   ctx: RunCtx,
+  stageId: string,
   role: Role,
   slice: Slice | undefined,
-  opts: { branch: string; baseRef: string; task: string; artifacts: Record<string, unknown>; hints?: Record<string, unknown>; readOnly?: boolean; deferrable?: (g: GateResult) => boolean },
+  opts: StageOptions,
   after?: (dir: string, out: AgentOutcome<T>, stageId: string) => Promise<GateResult[]>,
-): Promise<{ out: AgentOutcome<T>; gates: GateResult[]; commit: string | null }> {
+): Promise<StageResult<T>> {
   const { deps } = ctx;
   ctx.signal.throwIfAborted();
-  const stageId = newId(`st_${role.replace('-', '')}`);
   const dir = join(deps.config.home, 'work', ctx.runId, stageId);
   emit(ctx, 'stage.started', { stageId, role, sliceId: slice?.id ?? null, branch: opts.branch });
   await createWorktree(ctx.mirror, dir, opts.readOnly ? null : opts.branch, opts.baseRef);
@@ -320,6 +327,39 @@ async function stage<T>(
     // Throwing here would replace the stage's own outcome: a halt would be recorded as a plain failure.
     if (!keepWorktree) await removeWorktree(ctx.mirror, dir).catch((e) => emit(ctx, 'stage.cleanup-failed', { stageId, role, path: dir, error: String(e) }));
   }
+}
+
+/** Sleep shorter than this doesn't cost a stage its time limit or its connection. */
+const MIN_SLEEP_MS = 60_000;
+const MAX_SLEEP_RESTARTS = 3;
+
+/** A stage that the machine's sleep cut off starts again, once the machine stays awake; any other result stands. */
+async function stage<T>(ctx: RunCtx, role: Role, slice: Slice | undefined, opts: StageOptions, after?: Parameters<typeof stageOnce<T>>[5]): Promise<StageResult<T>> {
+  for (let restarts = 0; ; restarts++) {
+    const from = Date.now();
+    const stageId = newId(`st_${role.replace('-', '')}`);
+    let result: StageResult<T> | undefined;
+    let error: unknown;
+    try {
+      result = await stageOnce<T>(ctx, stageId, role, slice, opts, after);
+    } catch (err) {
+      error = err;
+    }
+    const cutOff = result ? !result.out.ok || result.gates.some((g) => !g.passed && /timed out/.test(g.detail)) : !(error instanceof Halt);
+    const sleptMs = cutOff && !ctx.limit && !ctx.signal.aborted && restarts < MAX_SLEEP_RESTARTS ? ctx.deps.sleep.sleptSince(from) : 0;
+    if (sleptMs < MIN_SLEEP_MS) {
+      if (result) return result;
+      throw error;
+    }
+    emit(ctx, 'stage.restarted', { stageId, role, sliceId: slice?.id ?? null, reason: 'sleep', sleptMs });
+    await ctx.deps.sleep.settled(ctx.signal);
+  }
+}
+
+/** A run's tripwires, without the time limits that sleep used up: those stages ran again. */
+export function countTripwires(events: { type: string; payload: Record<string, unknown> }[]): number {
+  const restarted = new Set(events.filter((e) => e.type === 'stage.restarted').map((e) => e.payload.stageId));
+  return events.filter((e) => e.type === 'tripwire.tripped' && !(e.payload.id === 'budget-exceeded' && restarted.has(e.payload.stageId))).length;
 }
 
 async function runTests(ctx: RunCtx, dir: string) {
@@ -1007,7 +1047,7 @@ async function notifyIssue(ctx: RunCtx, prUrl: string | undefined, decision: Mer
 async function maybeAutoMerge(ctx: RunCtx, prUrls: string[], branches: string[], slices: number, reusedSlices: number) {
   const { deps } = ctx;
   const changedFiles = (await rangeDiff(ctx.mirror, ctx.baseRef, await resolveRef(ctx.mirror, branches.at(-1)!))).files.map((f) => f.path);
-  const tripwires = [...deps.ledger.stream(ctx.stream)].filter((e) => e.type === 'tripwire.tripped').length;
+  const tripwires = countTripwires([...deps.ledger.stream(ctx.stream)]);
   const facts: MergeFacts = {
     issue: ctx.issue, track: ctx.plan.track, prRepo: githubRepo(ctx.repo.location), factoryRepo: await isFactoryRepo(ctx.repo.location),
     repoAllows: deps.config.autoMerge?.repos?.[ctx.repo.id] !== false, slices, reusedSlices, grants: ctx.plan.grants ?? [], changedFiles,
