@@ -9,6 +9,7 @@ import type { Role } from '../contracts/contract.ts';
 import { contractFor } from '../contracts/roles.ts';
 import { FILE_SLOT, isFileCommand, isTestFileArg } from '../contracts/test-file.ts';
 import type { ChangeReport, Design, EnvironmentManifest, MistakePlan, RepoSpec, Review, SecurityFinding, SecurityReport, Slice, Spec, TestReport } from '../contracts/schemas.ts';
+import { existingTestsGate, KEEP_EXISTING_TESTS, keepsExistingTests } from './existing-tests.ts';
 import { chainGate, diffBudgetGate, lintGate, mistakesCaughtGate, prBudgetGate, protectedPathsGate, reviewGate, scopeGate, secretScanGate, securityGate, testsGreenGate, testsOnlyGate, testsRedGate, testsUnmodifiedGate, type GateResult } from '../safety/gates.ts';
 import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { checkDependencies } from '../deps/check.ts';
@@ -621,10 +622,11 @@ async function sliceDiff(dir: string, from: string, keep: (path: string) => bool
 async function reviseTests(ctx: RunCtx, slice: Slice, spec: Spec, branch: string, base: string, head: string, testGlobs: string[], findings: Review['findings'], intro: string): Promise<{ head: string; green: boolean; committed: boolean; notes: string[] }> {
   const { deps, plan } = ctx;
   const seen = repoFor(ctx, 'test-engineer');
+  const keep = keepsExistingTests(spec.constraints ?? []);
   let green = false;
   const r = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: head,
-    task: `${intro} Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)}${seen.lintCommand ? ` Run \`${seen.lintCommand}\` too: your test files must pass it.` : ''} The shell runs only ${seen.testFileCommand || seen.lintCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    task: `${intro} Use \`${seen.testCommand}\` to run the tests.${iterateAdvice(seen)}${seen.lintCommand ? ` Run \`${seen.lintCommand}\` too: your test files must pass it.` : ''} The shell runs only ${seen.testFileCommand || seen.lintCommand ? 'those commands' : 'that command'}; look at files with the Read, Grep and Glob tools, not cat or ls.${keep ? ` ${KEEP_EXISTING_TESTS}` : ''}`,
     artifacts: {
       slice: { ...slice, acceptanceCriteria: spec.acceptanceCriteria.filter((a) => slice.acceptanceCriteria.includes(a.id)) }, spec: { title: spec.title, constraints: spec.constraints },
       'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: seen.testCommand, testFileCommand: seen.testFileCommand, lintCommand: seen.lintCommand, testGlobs }, 'review-feedback': findings,
@@ -639,6 +641,11 @@ async function reviseTests(ctx: RunCtx, slice: Slice, spec: Spec, branch: string
     return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), plan.grants ?? []), testsOnly, secretScanGate(diff), diffBudgetGate(total, plan.budgets.maxChangedLines, plan.budgets.maxFiles)];
   });
   if (!r.out.ok || r.gates.some((g) => !g.passed)) throw new Error(`slice ${slice.id}: test revision failed (${r.out.error ?? r.gates.find((g) => !g.passed)?.detail})`);
+  if (keep && r.commit) {
+    // Diffed from `base`, so test lines added earlier in this slice count as new and may still change.
+    const g = gateEvent(ctx, `slice-${slice.id}`, 'test-engineer', existingTestsGate((await diffFor(ctx, base, r.commit)).patch, testGlobs));
+    if (!g.passed) throw new Error(`slice ${slice.id}: test revision failed (${g.detail})`);
+  }
   return { head: r.commit ?? head, green, committed: !!r.commit, notes: r.out.output?.notes ?? [] };
 }
 
@@ -652,13 +659,14 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   const testRepo = repoFor(ctx, 'test-engineer');
   const devRepo = repoFor(ctx, 'developer');
   const devGlobs = contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write.join(', ');
+  const keep = keepsExistingTests(spec.constraints ?? []);
   emit(ctx, 'slice.started', { sliceId: slice.id, branch, base });
 
   // a. Tests first (red)
   let testFiles: string[] = [];
   const t = await stage<TestReport>(ctx, 'test-engineer', slice, {
     branch, baseRef: base,
-    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${testRepo.testCommand}\` to confirm they fail.${iterateAdvice(testRepo)}${testRepo.lintCommand ? ` Run \`${testRepo.lintCommand}\` too: your test files must pass it apart from errors that only the missing implementation causes.` : ''} The shell runs only ${testRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
+    task: `Write failing tests for slice ${slice.id} that encode its acceptance criteria. Use \`${testRepo.testCommand}\` to confirm they fail.${iterateAdvice(testRepo)}${testRepo.lintCommand ? ` Run \`${testRepo.lintCommand}\` too: your test files must pass it apart from errors that only the missing implementation causes.` : ''} The shell runs only ${testRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.${keep ? ` ${KEEP_EXISTING_TESTS}` : ''}`,
     artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints }, 'repo-profile': { defaultBranch: ctx.repo.defaultBranch, testCommand: testRepo.testCommand, testFileCommand: testRepo.testFileCommand, testGlobs } },
   }, async (dir, out) => {
     const diff = await workingDiff(dir);
@@ -670,7 +678,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       claimedFiles: [...new Set((out.output?.testsAdded ?? []).map((t) => t.file))],
       implGlobs: contractFor('developer', { config: deps.config, repo: ctx.repo, slice }).fs.write,
     });
-    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []), testsOnlyGate(diff, testGlobs), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
+    return [scopeGate(diff, testGlobs), protectedPathsGate(diff, protectedPathsFor(deps.config, ctx.repo), ctx.plan.grants ?? []), testsOnlyGate(diff, testGlobs), ...(keep ? [existingTestsGate(diff.patch, testGlobs)] : []), diffBudgetGate(diff, plan.budgets.maxChangedLines, plan.budgets.maxFiles), secretScanGate(diff), red];
   });
   if (!t.out.ok || t.gates.some((g) => !g.passed) || !t.commit) throw new Error(`slice ${slice.id}: test stage failed (${t.out.error ?? t.gates.find((g) => !g.passed)?.detail ?? 'no commit'})`);
   let head = t.commit;
@@ -759,7 +767,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
     const r = await stage<Review>(ctx, 'reviewer', slice, {
       branch, baseRef: head, readOnly: true,
       task: `Review the diff for slice ${slice.id} against its acceptance criteria and the design.${testCorrection ? ` After the developer reported a problem with the tests, the test engineer changed them: see \`testCorrection\` in the slice. Judge that change yourself. If it drops or weakens a check that was right, that is a blocker in the test file. If it was right because a criterion has a mistake in it, or needs a change to a file outside ${devGlobs} that the developer may not make, report that criterion as a minor finding, not as a blocker.` : ''}`,
-      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: testCorrection ? { ...sliceView, testCorrection } : sliceView, spec: { title: spec.title, nonGoals: spec.nonGoals }, design: designSlice },
+      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: testCorrection ? { ...sliceView, testCorrection } : sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice },
     }, async (_dir, out) => [reviewGate(out.output!)]);
     if (!r.out.ok) throw new Error(`slice ${slice.id}: review stage failed (${r.out.error})`);
     if (r.gates.every((g) => g.passed)) { feedback = undefined; break; }
