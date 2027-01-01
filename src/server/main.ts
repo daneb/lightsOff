@@ -9,6 +9,7 @@ import { createDeps } from '../agents/deps.ts';
 import { anyReachable } from '../agents/online.ts';
 import { Factory } from '../agents/orchestrator.ts';
 import { Picker } from '../agents/picker-loop.ts';
+import { SleepWatch } from '../agents/sleep-watch.ts';
 import { INTERVIEW } from '../agents/analyst.ts';
 import type { WorkKind } from '../agents/supervisor.ts';
 import { contractFor, ROLES } from '../contracts/roles.ts';
@@ -200,6 +201,7 @@ if (import.meta.main) {
   process.on('unhandledRejection', (err) => console.error('[lightsOff] unhandled rejection (server kept running):', err));
   const deps = createDeps(config);
   deps.online = () => anyReachable();
+  deps.sleep = new SleepWatch().start();
   const factory = new Factory(deps);
   const { chainOk } = factory.boot();
   const server = buildApp(factory, config);

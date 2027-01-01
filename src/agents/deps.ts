@@ -11,6 +11,7 @@ import type { Driver } from '../drivers/types.ts';
 import type { DriverName } from '../core/config.ts';
 import { npmRegistry } from '../deps/npm.ts';
 import type { FetchJson } from '../deps/registry.ts';
+import type { SleepWatch } from './sleep-watch.ts';
 
 /** Everything an agent-orchestrating module needs, passed explicitly (no globals). */
 export interface FactoryDeps {
@@ -27,6 +28,8 @@ export interface FactoryDeps {
   npmRegistry: FetchJson;
   /** Whether the machine has an internet connection; always true unless the server wires in a real probe. */
   online: () => Promise<boolean>;
+  /** When the machine slept; it never does unless the server wires in a real watch. */
+  sleep: Pick<SleepWatch, 'sleptSince' | 'settled'>;
 }
 
 export function createDeps(config: FactoryConfig, driverOverrides: Partial<Record<DriverName, Driver>> = {}): FactoryDeps {
@@ -43,5 +46,6 @@ export function createDeps(config: FactoryConfig, driverOverrides: Partial<Recor
     policies,
     npmRegistry,
     online: async () => true,
+    sleep: { sleptSince: () => 0, settled: async () => {} },
   };
 }
