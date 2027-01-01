@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import type { DriverName } from '../core/config.ts';
 import type { RepoSpec } from '../contracts/schemas.ts';
 
@@ -40,13 +40,15 @@ export function testEnv(): NodeJS.ProcessEnv {
 
 const usesCargo = (repo: Pick<RepoSpec, 'testCommand' | 'installCommand'>) => [repo.testCommand, repo.installCommand].some((c) => c?.trim().startsWith('cargo '));
 
+/** The Rust build folder of a worktree: next to it, out of its agent's reach, and deleted with it by `removeWorktree`. */
+export const buildFolder = (dir: string) => `${resolve(dir)}.build`;
+
 /**
- * Environment for the factory's own install and test runs in a repo. Rust builds share one target
- * directory per repo, so dependencies compile once instead of in every stage's worktree. Cargo locks
- * the directory, so parallel slices take turns. Agents' own `cargo` runs stay in their worktree.
+ * Environment for the factory's own install and test runs in the worktree `dir`. Each worktree has its own Rust build
+ * folder: Cargo tells old builds from new by file times, not by folder, so with a shared one a run can test another's code.
  */
-export function repoTestEnv(home: string, repo: Pick<RepoSpec, 'id' | 'testCommand' | 'installCommand'>): NodeJS.ProcessEnv {
+export function repoTestEnv(dir: string, repo: Pick<RepoSpec, 'testCommand' | 'installCommand'>): NodeJS.ProcessEnv {
   const env = testEnv();
-  if (usesCargo(repo)) env.CARGO_TARGET_DIR = join(home, 'cache', repo.id, 'cargo-target');
+  if (usesCargo(repo)) env.CARGO_TARGET_DIR = buildFolder(dir);
   return env;
 }
