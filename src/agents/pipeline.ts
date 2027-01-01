@@ -170,6 +170,16 @@ export const reportTask = (wrong: string[], written: string[]) =>
   `The test files you wrote are: ${written.map(inlineCode).join(', ') || '(none)'}. ` +
   `Return the report again with every \`testsAdded\` entry pointing at one of the files you wrote. Don't change what any test checks.`;
 
+/** A static-check failure the developer can fix: its output was read, and its errors are not only in test files. */
+const isOwnLint = (g: GateResult) => {
+  const e = g.evidence as { tail?: string; testFilesOnly?: boolean } | undefined;
+  return g.gate === 'lint' && !!e?.tail && !e.testFilesOnly;
+};
+
+export const lintTask = (lint: string, test = '') =>
+  `\`${lint}\` fails on your change. Its output is in the review feedback. Fix only the errors in the files you may change, ` +
+  `and don't change what the code does. Fix the code itself: don't turn a rule off. Run \`${lint}\`${test && ` and \`${test}\``} again to confirm.`;
+
 const sumUsage = (a: AgentOutcome['usage'], b: AgentOutcome['usage']): AgentOutcome['usage'] =>
   ({ inputTokens: a.inputTokens + b.inputTokens, outputTokens: a.outputTokens + b.outputTokens, costUsd: a.costUsd + b.costUsd, turns: a.turns + b.turns });
 
@@ -240,19 +250,24 @@ async function stage<T>(
     // The gate's own count, which for a review fix includes the stage's earlier commits.
     const counted = Math.max(diff.changedLines, ...failing.map((g) => Number(/(\d+)\/\d+ lines/.exec(g.detail)?.[1] ?? 0)));
     const claim = role === 'test-engineer' ? failing.find(isReportClaim) : undefined;
+    const lint = role === 'developer' ? failing.find(isOwnLint) : undefined;
     const trim = failing.some((g) => g.gate === 'diff-budget');
-    if (out.ok && !opts.readOnly && failing.length && failing.every((g) => g.gate === 'diff-budget' || g === claim)
+    if (out.ok && !opts.readOnly && failing.length && failing.every((g) => g.gate === 'diff-budget' || g === claim || g === lint)
       && counted <= budget * TRIM_LIMIT && diff.files.length <= maxFiles) {
       const before = { lines: counted, files: diff.files.length };
       const first = out;
       const wrong = claim ? claim.detail.slice(REPORT_CLAIM.length).split(',').map((f) => f.trim()).filter(Boolean) : [];
+      const seen = repoFor(ctx, role);
       const task = [
         claim && reportTask(wrong, diff.files.map((f) => f.path)),
-        trim && trimTask(counted, budget, repoFor(ctx, role).testCommand),
+        lint && lintTask(seen.lintCommand!, seen.testCommand),
+        trim && trimTask(counted, budget, seen.testCommand),
       ].filter(Boolean).join('\n\n');
+      const lintTail = (lint?.evidence as { tail?: string } | undefined)?.tail;
+      const artifacts = lint ? { ...opts.artifacts, 'review-feedback': [{ severity: 'major', message: lintTail }] } : opts.artifacts;
       out = await runAgent<T>(deps, {
         contract, stream: ctx.stream, stageId, trace: ctx.trace, task, cwd: dir, repo: ctx.repo,
-        artifacts: opts.artifacts as never, hints: { request: ctx.request, ...opts.hints, ...(trim ? { trim: true } : {}) },
+        artifacts: artifacts as never, hints: { request: ctx.request, ...opts.hints, ...(trim ? { trim: true } : {}) },
         issuedFor: { runId: ctx.runId, stageId, workId: ctx.workId },
         protectedPaths: protectedPathsFor(deps.config, ctx.repo), grants: ctx.plan.grants ?? [], signal: ctx.signal,
         track: ctx.plan.track, sliceId: slice?.id, testGlobs: changeFacts?.sets.tests,
@@ -265,6 +280,7 @@ async function stage<T>(
       const fixed = out.ok && gates.every((g) => g.passed || !!opts.deferrable?.(g));
       if (trim) emit(ctx, 'stage.trimmed', { stageId, role, before, after: { lines: diff.changedLines, files: diff.files.length }, passed: fixed });
       if (claim) emit(ctx, 'stage.corrected', { stageId, role, reason: 'report-claims-unwritten-files', passed: fixed });
+      if (lint) emit(ctx, 'stage.corrected', { stageId, role, reason: 'lint', passed: fixed });
     }
     if (out.ok && out.output && slice) ctx.outputs.push({ role, slice: slice.id, output: out.output });
     // A deferrable failure (one a later stage repairs) still lets the stage commit; the caller handles it.
@@ -709,7 +725,7 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const objectable = () => !objectionUsed && testsFailed && concerns.length > 0;
       const d = await stage<ChangeReport>(ctx, 'developer', slice, {
         branch, baseRef: head,
-        task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${devRepo.testCommand}\`.${iterateAdvice(devRepo)} The shell runs only ${devRepo.testFileCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
+        task: `Make the failing tests for slice ${slice.id} pass with a minimal, clean change. Do not modify tests. Run \`${devRepo.testCommand}\`.${iterateAdvice(devRepo)}${devRepo.lintCommand ? ` Run \`${devRepo.lintCommand}\` too: your change must pass it.` : ''} The shell runs only ${devRepo.testFileCommand || devRepo.lintCommand ? 'those commands' : 'that command'} (pipes into grep/head/tail are fine); look at files with the Read, Grep and Glob tools, not cat or ls.`,
         artifacts: { slice: sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice, 'failing-tests': testFiles, 'review-feedback': feedback },
         deferrable: (g) => (testLintFailure(g) && (!testRepairUsed || objectable())) || (g.gate === 'tests-green' && objectable()),
       }, async (dir, out) => {
