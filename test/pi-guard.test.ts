@@ -27,8 +27,8 @@ const outside = mkdtempSync(join(tmpdir(), 'lightsoff-pi-outside-'));
 const cwd = join(mkdtempSync(join(tmpdir(), 'lightsoff-pi-link-')), 'repo');
 symlinkSync(real, cwd);
 writeFileSync(join(outside, 'x'), 'outside');
-for (const d of ['src/sub', 'private', 'src/a.ts-1-', DECOY_DIR]) mkdirSync(join(real, d), { recursive: true });
-for (const f of ['src/a.ts', 'src/with space.ts', 'src/a.test.ts', 'private/secret.txt', 'private/x', 'src/a.ts-1-/secret.txt', join(DECOY_DIR, 'token')]) writeFileSync(join(real, f), 'x');
+for (const d of ['.hidden', 'src/sub', 'private', 'src/a.ts-1-', DECOY_DIR]) mkdirSync(join(real, d), { recursive: true });
+for (const f of ['.hidden/secret.txt', 'src/a.ts', 'src/with space.ts', 'src/a.test.ts', 'private/secret.txt', 'private/x', 'src/a.ts-1-/secret.txt', join(DECOY_DIR, 'token')]) writeFileSync(join(real, f), 'x');
 symlinkSync(outside, join(real, 'out'));
 symlinkSync(join(outside, 'x'), join(real, 'out-file'));
 symlinkSync(join(real, 'nowhere'), join(real, 'dangling'));
@@ -104,6 +104,8 @@ const rows: Row[] = [
   ['ls of a denied folder', dev, 'ls', { path: 'private' }, NO, 'is'],
   ['symlink to a denied folder', rev, 'ls', { path: 'priv-link' }, NO, 'is'],
   ['file through a symlink to a denied folder', rev, 'read', { path: 'priv-link/secret.txt' }, NO, 'is'],
+  ['denied file in a dot folder', rev, 'read', { path: '.hidden/secret.txt' }, NO, 'is'],
+  ['missing file, which Pi would look for under other names', rev, 'read', { path: "src/it's.ts" }, 'No such file.', 'is'],
   ['decoy file', rev, 'read', { path: join(DECOY_DIR, 'token') }, NO, 'is'],
   ['edit of a read: denied file', dev, 'edit', { path: 'private/x' }, NO, 'starts'],
 ];
@@ -139,7 +141,7 @@ test('AC8: visible resolves ls lines relative to base', T, () => {
 test('AC9: visible drops grep lines of hidden files, considering every split', T, () => {
   const long = `src/a.ts:1: ${'x'.repeat(300)} 2027-01-02 done`;
   const ups = `src/a.ts:2: ${'../'.repeat(40)}2027-01-02`;
-  const text = ['src/a.ts:1: hello', 'private/secret.txt:2: pw', 'src/a.ts-1-/secret.txt:4: key', 'src/a.ts-2- around', long, ups, 'out-file:1: x', '[10 matches limit reached]', ''].join('\n');
+  const text = ['src/a.ts:1: hello', 'private/secret.txt:2: pw', '.hidden/secret.txt:1: pw', 'src/a.ts-1-/secret.txt:4: key', 'src/a.ts-2- around', long, ups, 'out-file:1: x', '[10 matches limit reached]', ''].join('\n');
   assert.equal(visible('grep', text, '.', rev, cwd), ['src/a.ts:1: hello', 'src/a.ts-2- around', long, ups, '[10 matches limit reached]', ''].join('\n'));
 });
 test('AC9: grep paths are relative to the folder of a file base', T, () => {

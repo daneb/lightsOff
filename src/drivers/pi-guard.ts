@@ -38,6 +38,9 @@ function real(abs: string): string | undefined {
 
 const denies = (config: GuardConfig, kind: string) => config.contract.tools.deny.filter((d) => d.startsWith(kind)).map((d) => d.slice(kind.length));
 const matchesAny = (rel: string, globs: string[]) => globs.some((g) => matchesGlob(rel, g));
+/** A `*` in a glob skips names that start with a dot. A rule that forbids must not, so here those dots count as letters. */
+const undot = (s: string) => s.replace(/(^|[/{,])\./g, '$1\u0001');
+const deniedBy = (rel: string, globs: string[]) => matchesAny(undot(rel), globs.map(undot));
 
 /** The path relative to the real cwd, or a refusal when it is outside the repository or `read:`-denied. */
 function judge(abs: string, config: GuardConfig, cwd: string): { rel?: string; reason?: string } {
@@ -46,7 +49,7 @@ function judge(abs: string, config: GuardConfig, cwd: string): { rel?: string; r
   const rel = where === undefined ? '..' : relative(root, where) || '.';
   if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return { reason: 'Outside the repository.' };
   const hidden = denies(config, 'read:');
-  if (matchesAny(rel, hidden) || matchesAny(`${rel}/x`, hidden)) return { reason: NO };
+  if (deniedBy(rel, hidden) || deniedBy(`${rel}/x`, hidden)) return { reason: NO };
   return { rel };
 }
 
@@ -66,9 +69,12 @@ export function refusal(tool: string, input: unknown, config: GuardConfig, cwd: 
   const path = args.path === undefined && SEARCH.includes(tool) ? '.' : args.path;
   if (typeof path !== 'string' || /^(~|@|file:)/i.test(path) || /[\0]|[^\S ]/u.test(path)) return 'Use a plain path relative to the repository.';
   const { rel, reason } = judge(resolve(cwd, path), config, cwd);
-  if (reason || (tool !== 'edit' && tool !== 'write')) return reason;
+  if (reason) return reason;
+  // Pi would try other spellings of a name that doesn't exist, and nobody would have checked those.
+  if (tool !== 'write' && !exists(resolve(cwd, path))) return 'No such file.';
+  if (tool !== 'edit' && tool !== 'write') return undefined;
   const { write } = config.contract.fs;
-  if (matchesAny(rel!, write) && !matchesAny(rel!, denies(config, 'write:'))) return undefined;
+  if (matchesAny(rel!, write) && !deniedBy(rel!, denies(config, 'write:'))) return undefined;
   return `${NO} You may change only: ${write.join(', ')}`;
 }
 
