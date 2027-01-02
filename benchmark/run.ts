@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { contractFor } from '../src/contracts/roles.ts';
-import { DEFAULT_CONFIG, type DriverName, type FactoryConfig } from '../src/core/config.ts';
+import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
 import { DriverRegistry } from '../src/drivers/registry.ts';
 import { summarise, type Outcome } from '../src/benchmark/judge.ts';
 import { runTask, type TaskRecord } from '../src/benchmark/round.ts';
@@ -36,7 +36,7 @@ const number = (name: 'jobs' | 'max-usd' | 'minutes') => { const n = Number(valu
 const jobs = number('jobs');
 const maxUsd = number('max-usd');
 const timeoutMs = number('minutes') * 60_000;
-const driver: DriverName = values.pretend ? 'mock' : values.driver === 'claude-code' || values.driver === 'copilot' ? values.driver : fail('--driver is claude-code or copilot');
+const driver = values.pretend ? 'mock' : values.driver === 'claude-code' || values.driver === 'copilot' ? values.driver : fail('--driver is claude-code or copilot');
 
 const all = loadTasks();
 const unknown = positionals.filter((id) => !all.some((t) => t.id === id));

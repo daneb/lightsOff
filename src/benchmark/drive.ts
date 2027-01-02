@@ -1,5 +1,4 @@
 import type { Factory } from '../agents/orchestrator.ts';
-import type { DriverName } from '../core/config.ts';
 import type { EnvironmentManifest } from '../contracts/schemas.ts';
 import type { RunView, WorkView } from '../core/projections.ts';
 
@@ -14,7 +13,7 @@ const TURN_MS = 200;
 const SETTLE_MS = 60_000;
 
 /** Write and verify a manifest that names exactly this one repo and driver, with no push and no PR. */
-export async function setUp(factory: Factory, repo: TaskRepo, driver: DriverName): Promise<void> {
+export async function setUp(factory: Factory, repo: TaskRepo, driver: EnvironmentManifest['driver']['name']): Promise<void> {
   const { budgets, integration } = factory.deps.config;
   const manifest: EnvironmentManifest = {
     driver: { name: driver, ssoConfirmed: true },

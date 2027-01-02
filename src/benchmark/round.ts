@@ -6,7 +6,7 @@ import { Factory } from '../agents/orchestrator.ts';
 import { runStream } from '../agents/pipeline.ts';
 import { workStream } from '../agents/supervisor.ts';
 import { DEFAULT_CONFIG, type DriverName, type FactoryConfig } from '../core/config.ts';
-import type { RepoSpec } from '../contracts/schemas.ts';
+import type { EnvironmentManifest, RepoSpec } from '../contracts/schemas.ts';
 import type { Driver } from '../drivers/types.ts';
 import { exec } from '../sandbox/exec.ts';
 import { runRepoCommand } from '../sandbox/runs.ts';
@@ -23,7 +23,7 @@ export interface TaskInput {
 }
 export interface TaskOptions {
   dir: string;                                  // an existing folder for this task alone
-  driver: DriverName; driverOverrides?: Partial<Record<DriverName, Driver>>; timeoutMs: number;
+  driver: EnvironmentManifest['driver']['name']; driverOverrides?: Partial<Record<DriverName, Driver>>; timeoutMs: number;
   mutate?: (dir: string, diff: string, config: FactoryConfig) => Promise<Mutants | null>;
 }
 export interface TaskRecord extends TaskResult {
