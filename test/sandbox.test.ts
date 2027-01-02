@@ -14,6 +14,7 @@ import type { RepoSpec } from '../src/contracts/schemas.ts';
 import type { Driver } from '../src/drivers/types.ts';
 import { ClaudeCodeDriver } from '../src/drivers/claude-code.ts';
 import { CopilotDriver } from '../src/drivers/copilot.ts';
+import { PiDriver } from '../src/drivers/pi.ts';
 import { hostAllowed } from '../src/sandbox/gateway.ts';
 import { agentRepo, brokeredCommand, openAgentSandbox, runRepoCommand } from '../src/sandbox/runs.ts';
 import { sandboxState } from '../src/sandbox/sandbox.ts';
@@ -204,13 +205,13 @@ test('every driver runs in the same sandbox, and the tests its agent runs have n
 });
 
 test('no driver starts a process of a run except through the sandbox', () => {
-  for (const file of ['claude-code.ts', 'copilot.ts']) {
+  for (const file of ['claude-code.ts', 'copilot.ts', 'pi.ts']) {
     const src = readFileSync(join(import.meta.dirname, '../src/drivers', file), 'utf8');
     const run = src.slice(src.indexOf('async run('));
     assert.match(run, /await req\.exec\(/, file);
     assert.doesNotMatch(run, /(?<!req\.)\b(exec|execShell|spawn)\(/, file);
   }
-  for (const d of [new ClaudeCodeDriver(DEFAULT_CONFIG.drivers.claudeCode), new CopilotDriver(DEFAULT_CONFIG.drivers.copilot)]) {
+  for (const d of [new ClaudeCodeDriver(DEFAULT_CONFIG.drivers.claudeCode), new CopilotDriver(DEFAULT_CONFIG.drivers.copilot), new PiDriver({ bin: 'pi', model: 'openai/gpt-4o', agentDir: join(tmpdir(), 'no-pi-settings') })]) {
     const a = d.access({}, '/tmp/x');
     assert.ok(a.hosts.length && a.hosts.every((h) => h.includes('.') && !h.startsWith('*.com')), d.name);
     for (const p of a.write) assert.ok(!/settings|\.claude\.json$|config\.json$|mcp/.test(p) && p.split('/').length > homedir().split('/').length + 1, `${d.name} may write ${p}`);
