@@ -303,6 +303,7 @@ The [roadmap](docs/ROADMAP.md) has the details.
 | [Agents](docs/AGENTS.md) | Roles, contracts, gates and playbooks |
 | [Security model](docs/SECURITY.md) | Threats, controls, the sandbox and its limits |
 | [Agent identity and policy](docs/IDENTITY-AND-POLICY.md) | Stage credentials and the Cedar policies |
+| [The Supervisor you talk to](docs/SUPERVISOR.md) | Design, not built: running the factory by talking to it, on any model provider |
 | [Supported stacks](docs/STACKS.md) | Detection, install and test commands |
 | [Red-team results](docs/RED-TEAM.md) | What we attacked, what held and what didn't |
 | [Self-hosting](docs/SELF-HOSTING.md) | What we learned by having lightsOff build itself |
