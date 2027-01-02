@@ -11,6 +11,8 @@ const DRIVER_ALLOW: Record<DriverName, RegExp[]> = {
   'claude-code': [/^CLAUDE_CONFIG_DIR$/, /^CLAUDE_CODE_(USE_BEDROCK|USE_VERTEX|USE_FOUNDRY)$/, /^ANTHROPIC_(BASE_URL|MODEL|SMALL_FAST_MODEL)$/, /^HTTPS?_PROXY$/i, /^NO_PROXY$/i, /^NODE_EXTRA_CA_CERTS$/],
   copilot: [/^COPILOT_(HOME|MODEL)$/, /^XDG_CONFIG_HOME$/, /^HTTPS?_PROXY$/i, /^NO_PROXY$/i, /^NODE_EXTRA_CA_CERTS$/],
   mock: [],
+  /** Provider keys reach Pi only through its private per-run auth.json, never through the environment. */
+  pi: [/^HTTPS?_PROXY$/i, /^NO_PROXY$/i, /^NODE_EXTRA_CA_CERTS$/],
 };
 
 /**

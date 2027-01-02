@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-export type DriverName = 'claude-code' | 'copilot' | 'mock';
+export type DriverName = 'claude-code' | 'copilot' | 'mock' | 'pi';
 export type Track = 'XS' | 'S' | 'M' | 'L' | 'XL';
 
 /** Sane defaults. Override any of them in factory.config.json at the repo root. */
@@ -14,6 +14,8 @@ export interface FactoryConfig {
     perRole: Partial<Record<string, DriverName>>;
     claudeCode: { bin: string; model?: string; maxUsdPerStage: number };
     copilot: { bin: string; model?: string; maxCreditsPerStage: number };
+    /** model is 'provider/model' as Pi names it; agentDir is Pi's settings folder (default ~/.pi/agent), only ever read. */
+    pi: { bin: string; model?: string; agentDir?: string };
   };
   /** testRunTimeoutMs caps each run of the repo's test or lint command by the factory (red, control, green, lint). */
   budgets: { maxChangedLines: number; maxFiles: number; stageTimeoutMs: number; testRunTimeoutMs: number; maxOutputBytes: number };
@@ -68,6 +70,7 @@ export const DEFAULT_CONFIG: FactoryConfig = {
     perRole: {},
     claudeCode: { bin: 'claude', maxUsdPerStage: 2 },
     copilot: { bin: 'copilot', maxCreditsPerStage: 30 },
+    pi: { bin: 'pi' },
   },
   budgets: { maxChangedLines: 200, maxFiles: 8, stageTimeoutMs: 15 * 60_000, testRunTimeoutMs: 5 * 60_000, maxOutputBytes: 2_000_000 },
   pipeline: { maxParallelSlices: 2, maxReviewLoops: 2, planApprovalFrom: 'M', prApproval: true, designApprovalFrom: 'L' },
