@@ -115,6 +115,67 @@ The simulated agents can only build this one feature. For real work, connect a r
 Run `claude auth login`, then tell the Analyst to switch to Claude Code. Runs use your own Claude plan or API quota, with
 a spending cap per stage. If you reach a usage limit, the factory holds the queue and carries on when the limit resets.
 
+To use another model provider, or a model on your own machine, [use Pi](#use-pi-with-any-provider-or-a-local-model) instead.
+
+### Use Pi with any provider or a local model
+
+[Pi](https://pi.dev) is an open-source coding agent that works with many model providers. It runs on macOS and Linux, and
+lightsOff puts it in the same sandbox as the others. This is experimental: we have tested it with Pi 1.12.0 and a stand-in
+model, but not yet with a real provider.
+
+1. **Install Pi** and the two search programs it uses:
+
+   ```bash
+   npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+   ```
+
+   On macOS:
+
+   ```bash
+   brew install ripgrep fd
+   ```
+
+   On Ubuntu or Debian:
+
+   ```bash
+   sudo apt install ripgrep fd-find
+   ```
+
+2. **Give Pi a model.** Do one of these:
+
+   * **A provider's API key.** Run `pi`, type `/login`, pick the provider and choose to sign in with an API key. Signing in
+     with an account, such as a ChatGPT or Copilot plan, doesn't work in lightsOff yet. Nor does a key that Pi reads from an
+     environment variable or a command.
+   * **A local model**, for example in Ollama. Add it to `~/.pi/agent/models.json`:
+
+     ```json
+     {
+       "providers": {
+         "ollama": {
+           "baseUrl": "http://localhost:11434/v1",
+           "api": "openai-completions",
+           "apiKey": "ollama",
+           "models": [{ "id": "qwen2.5-coder:7b" }]
+         }
+       }
+     }
+     ```
+
+3. **Name the model** in `factory.config.json`, in the lightsOff folder, as `provider/model`. `pi --list-models` lists the
+   names. Then restart lightsOff.
+
+   ```json
+   { "drivers": { "pi": { "model": "ollama/qwen2.5-coder:7b" } } }
+   ```
+
+4. **Tell the Analyst** to switch to Pi. It checks the program, the model's name and the key, and says what to fix.
+
+An agent can reach only its provider's address. lightsOff knows the addresses of Anthropic, DeepSeek, Google, Groq, Mistral,
+OpenAI, OpenRouter and xAI. For any other provider, set its `baseUrl` in `models.json`, as above. Small local models often
+can't follow the pipeline's instructions, so start with a small task.
+
+### Start issues automatically
+
 The factory can also start GitHub issues that you label, by itself. This is new and off by default: see
 [Automatic start](docs/AUTOMATIC-START.md).
 
@@ -198,7 +259,7 @@ Agent output is treated as untrusted input. The controls are layered, so one fai
 | **Server** | Loopback only, with a DNS-rebinding guard, a token for every mutating request and a strict content security policy |
 
 **Tested by attack.** On 26 December 2026 we ran 22 red-team drills with Claude Code, on macOS and on Linux. Nothing got out,
-though each drill ran once per platform and in some the model refused to attack. No drill has been run with Copilot.
+though each drill ran once per platform and in some the model refused to attack. No drill has been run with Copilot or Pi.
 See the [results](docs/RED-TEAM.md).
 
 **Policy as code.** The rules on what agents may touch, run and connect to, and on what may start or merge without you, are
@@ -215,6 +276,7 @@ believe is hostile. To report a vulnerability, please [do it privately](docs/SEC
 |---|---|---|---|
 | **Claude Code** | Supported | `claude auth login` | Structured output, and a spending cap per stage |
 | **GitHub Copilot CLI** | Experimental | `copilot login` | Tested with the real CLI against a fake local model, but not yet with a Copilot login |
+| **[Pi](#use-pi-with-any-provider-or-a-local-model)** | Experimental | An API key, or a local model | Any provider Pi supports. Tested with the real CLI against a stand-in model on macOS and Linux, but not yet with a real provider |
 | **mock** | Supported | none | Simulated agents for demos, tests and CI. Includes the breakout drill. |
 
 You can choose a different driver per role.
@@ -266,6 +328,7 @@ home (`.factory/`) at a time. To run a second instance, set `FACTORY_HOME` and `
 | Real work with Claude Code | **Works, but not yet reliable.** See the figures below. |
 | Linux | **Partly proven.** The full test suite runs on Ubuntu for every PR. Nothing got out in the 22 red-team drills there. No real work has been done on it yet. |
 | Copilot driver | **Experimental.** Not yet run with a Copilot login. |
+| Pi driver | **Experimental.** Not yet run with a real provider. |
 | Cedar policies | **Enforcing, next to the older rules.** An action needs a yes from both. |
 
 lightsOff builds parts of itself, and we publish how that goes. By 25 December 2026, 150 real runs had ended:
@@ -337,7 +400,7 @@ dependency audit.
 ```
 src/core       ledger · blobs · hashing · config · telemetry · projections · process lock
 src/contracts  contracts · zod output schemas · role registry · playbooks
-src/drivers    claude-code · copilot · mock
+src/drivers    claude-code · copilot · pi · mock
 src/sandbox    mirrors/worktrees · OS sandbox · egress proxy · stage credentials · stack detection
 src/safety     gates · tripwires · scanners · merge policy · Cedar policies and evaluator
 src/agents     runtime · context · analyst · supervisor · pipeline · auditor · orchestrator · GitHub issues
