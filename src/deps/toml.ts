@@ -13,7 +13,7 @@ const newTable = (): TomlTable => Object.create(null) as TomlTable;
 const isTable = (v: TomlValue | undefined): v is TomlTable => typeof v === 'object' && !Array.isArray(v);
 
 export function parseToml(text: string): TomlTable {
-  let pos = text.startsWith('﻿') ? 1 : 0;
+  let pos = text.startsWith('\uFEFF') ? 1 : 0;
   const root = newTable();
   const headed = new WeakSet<TomlTable>();
   let current = root;
