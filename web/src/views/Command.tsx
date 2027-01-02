@@ -8,7 +8,7 @@ const FEED_TONE: Record<string, string> = { 'tripwire.tripped': 'red', 'gate.eva
 export function feedLine(e: LedgerEvent): string {
   const p = e.payload ?? {};
   switch (e.type) {
-    case 'agent.telemetry': return `${p.attributes?.['agent.role'] ?? ''} ${p.name}${p.attributes?.['tool.name'] ? ` ${p.attributes['tool.name']}` : ''}${p.attributes?.text ? `: ${String(p.attributes.text).slice(0, 80)}` : ''}`;
+    case 'agent.telemetry': return `${p.attributes?.['agent.role'] ?? ''} ${p.name}${p.attributes?.['tool.name'] ? ` ${p.attributes['tool.name']}` : ''}${p.attributes?.['tool.input'] ? ` ${p.attributes['tool.input']}` : ''}${p.attributes?.text ? `: ${String(p.attributes.text)}` : ''}`;
     case 'gate.evaluated': return `${p.passed ? '✓' : '✗'} ${p.gate} · ${p.detail}`;
     case 'tripwire.tripped': return `⚠ ${p.id} (${p.severity}) ${p.message}`;
     case 'contract.issued': return `${p.role} ← ${p.contract?.contractId} via ${p.driver}`;
@@ -92,7 +92,7 @@ export function Command({ state, feed, go }: { state: any; feed: LedgerEvent[]; 
                   <span>{a.tools} tools</span><span>{(a.tokens.input + a.tokens.output).toLocaleString()} tok</span><span>{a.trips.length} trips</span>
                 </div>
                 <div className="agent-activity">
-                  {a.activity.slice(-4).map((x: any, i: number) => <div key={i} className="mono xs">› {x.text}</div>)}
+                  {a.activity.slice(-4).map((x: any, i: number) => <div key={i} className="mono xs" title={x.text}>› {x.text}</div>)}
                 </div>
               </div>
             );
