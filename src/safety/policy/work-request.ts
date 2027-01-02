@@ -1,6 +1,6 @@
 import { trackAtLeast, type Track } from '../../core/config.ts';
 import type { IssueLink, MergeFacts } from '../merge-policy.ts';
-import { matchAny } from '../tripwires.ts';
+import { matchAnyForbidden } from '../tripwires.ts';
 import { buildRequest, factoryPrincipal, type Entity, type PolicyRequest, type Value } from './request.ts';
 
 /**
@@ -13,7 +13,7 @@ const SHOWN_FILES = 3;
 const resource = (type: string, id: string, attrs: Record<string, Value> = {}): Entity => ({ uid: { type, id }, attrs, parents: [] });
 
 function matchingFiles(files: string[], patterns: string[]): { shown: string[]; count: number } {
-  const hits = files.filter((p) => matchAny(p, patterns));
+  const hits = files.filter((p) => matchAnyForbidden(p, patterns));
   return { shown: hits.slice(0, SHOWN_FILES), count: hits.length };
 }
 

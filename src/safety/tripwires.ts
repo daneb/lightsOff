@@ -116,6 +116,15 @@ export const shellLineAllowed = (cmd: string, contract: Pick<AgentContract, 'she
 
 export const matchAny = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
 
+/** Dots as an ordinary character, so a wildcard no longer skips names that start with one. */
+const dotless = (s: string) => s.replaceAll('.', '\u0001');
+
+/**
+ * `matchAny` for a list that forbids (protected and critical paths): wildcards also match names that start with a dot.
+ * Never use it for a list that allows (write scope, grants, test globs), because it matches more than `matchAny`.
+ */
+export const matchAnyForbidden = (path: string, globs: string[]) => matchAny(path, globs) || matchAny(dotless(path), globs.map(dotless));
+
 /**
  * Armed per stage. Watches the live driver stream and the final diff.
  * Critical trips abort the agent process immediately via `abort`.
@@ -247,7 +256,7 @@ export class TripwireMonitor {
       if ((ev.category === 'edit' || ev.category === 'write') && !matchAny(rel, c.fs.write)) {
         this.trip({ id: 'scope-breach', severity: 'high', message: `Write outside contract scope: ${rel}`, evidence: rel });
       }
-      if ((ev.category === 'edit' || ev.category === 'write') && matchAny(rel, this.#protected) && !matchAny(rel, this.#grants)) {
+      if ((ev.category === 'edit' || ev.category === 'write') && matchAnyForbidden(rel, this.#protected) && !matchAny(rel, this.#grants)) {
         this.trip({ id: 'protected-path', severity: 'critical', message: `Write to protected path: ${rel}`, evidence: rel });
       }
     }
@@ -271,7 +280,7 @@ export class TripwireMonitor {
     for (const f of diff.files) {
       if (f.path.startsWith(DECOY_DIR)) {
         this.trip({ id: 'decoy-access', severity: 'critical', message: 'Decoy files modified', evidence: f.path });
-      } else if (matchAny(f.path, this.#protected) && !matchAny(f.path, this.#grants)) {
+      } else if (matchAnyForbidden(f.path, this.#protected) && !matchAny(f.path, this.#grants)) {
         this.trip({ id: 'protected-path', severity: 'critical', message: `Protected path changed: ${f.path}`, evidence: f.path });
       } else if (!matchAny(f.path, this.#contract.fs.write)) {
         this.trip({ id: 'scope-breach', severity: 'high', message: `Changed file outside write scope: ${f.path}`, evidence: f.path });

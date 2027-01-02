@@ -7,7 +7,7 @@ import { OUTPUT_SCHEMAS, type OutputKind } from '../contracts/schemas.ts';
 import type { WorkingDiff } from '../sandbox/workspace.ts';
 import type { ExecResult } from '../sandbox/exec.ts';
 import type { LedgerEvent } from '../core/ledger.ts';
-import { matchAny } from './tripwires.ts';
+import { matchAny, matchAnyForbidden } from './tripwires.ts';
 import { secretScan } from './scanners.ts';
 
 /** Deterministic, auditable checks between stages. An LLM never grades its own hand-off. */
@@ -34,7 +34,7 @@ export function scopeGate(diff: WorkingDiff, writeGlobs: string[]): GateResult {
 
 /** `grants` are paths a human allowed for this work item; they are exempt. */
 export function protectedPathsGate(diff: WorkingDiff, protectedGlobs: string[], grants: string[] = []): GateResult {
-  const hits = diff.files.filter((f) => matchAny(f.path, protectedGlobs) && !matchAny(f.path, grants)).map((f) => f.path);
+  const hits = diff.files.filter((f) => matchAnyForbidden(f.path, protectedGlobs) && !matchAny(f.path, grants)).map((f) => f.path);
   return hits.length ? fail('protected-paths', `protected paths changed: ${hits.join(', ')}`, { hits }) : pass('protected-paths', 'no protected paths touched');
 }
 

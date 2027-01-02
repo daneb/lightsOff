@@ -1,5 +1,5 @@
 import type { ExecResult } from '../sandbox/exec.ts';
-import { matchAny } from './tripwires.ts';
+import { matchAnyForbidden } from './tripwires.ts';
 
 /**
  * When may the factory merge its own PR without a human? Only for work that came from an issue, and only when
@@ -64,9 +64,9 @@ export function mergeDecision(f: MergeFacts): MergeDecision {
   if (f.slices !== 1) reasons.push(`${f.slices} slices (stacked PRs)`);
   if (f.reusedSlices) reasons.push('resumed run: reused slices were checked in an earlier run');
   if (f.grants.length) reasons.push(`path grants: ${f.grants.join(', ')}`);
-  const critical = f.changedFiles.filter((p) => matchAny(p, f.criticalPaths));
+  const critical = f.changedFiles.filter((p) => matchAnyForbidden(p, f.criticalPaths));
   if (critical.length) reasons.push(`touches critical paths: ${critical.slice(0, 3).join(', ')}`);
-  const protectedHit = f.changedFiles.filter((p) => matchAny(p, f.protectedPaths));
+  const protectedHit = f.changedFiles.filter((p) => matchAnyForbidden(p, f.protectedPaths));
   if (protectedHit.length) reasons.push(`touches protected paths: ${protectedHit.slice(0, 3).join(', ')}`);
   if (f.tripwires) reasons.push(`${f.tripwires} tripwire(s) fired`);
   if (f.securityFindings) reasons.push(`${f.securityFindings} security finding(s)`);

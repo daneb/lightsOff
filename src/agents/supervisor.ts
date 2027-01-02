@@ -7,7 +7,7 @@ import { contractFor } from '../contracts/roles.ts';
 import type { ComplexityAssessment, EnvironmentManifest, RepoSpec, ScopeAssessment, Spec } from '../contracts/schemas.ts';
 import type { IssueLink } from '../safety/merge-policy.ts';
 import { redactSecrets } from '../safety/scanners.ts';
-import { matchAny } from '../safety/tripwires.ts';
+import { matchAny, matchAnyForbidden } from '../safety/tripwires.ts';
 import { treeFiles } from '../sandbox/workspace.ts';
 import type { FactoryDeps } from './deps.ts';
 import { runAgent } from './runtime.ts';
@@ -245,7 +245,7 @@ export function complexityScore(text: string, spec: Spec | undefined, repo: Repo
   const modules = new Set([...touched.existing, ...touched.added].map((f) => f.split('/').slice(0, -1).join('/') || '.'));
   if (modules.size > 2) factors.push({ name: 'cross-module', weight: 1, evidence: `${modules.size} directories: ${[...modules].slice(0, 5).join(', ')}` });
 
-  const critical = [...touched.existing, ...touched.added].filter((f) => matchAny(f, repo.criticalPaths ?? []));
+  const critical = [...touched.existing, ...touched.added].filter((f) => matchAnyForbidden(f, repo.criticalPaths ?? []));
   if (critical.length) factors.push({ name: CRITICAL_PATHS, weight: 3, evidence: `touches ${critical.slice(0, 3).join(', ')}${critical.length > 3 ? ', …' : ''}` });
 
   if (repo.files.length > 2000) factors.push({ name: 'large codebase', weight: 1, evidence: `${repo.files.length} tracked files` });

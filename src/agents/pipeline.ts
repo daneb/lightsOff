@@ -15,7 +15,7 @@ import { riskyCodeScan, secretScan, surfaceDelta } from '../safety/scanners.ts';
 import { checkDependencies } from '../deps/check.ts';
 import { markAccepted } from '../deps/accept.ts';
 import { autoMerge, githubRepo, mergeDecision, sameRepo, type IssueLink, type MergeFacts } from '../safety/merge-policy.ts';
-import { matchAny } from '../safety/tripwires.ts';
+import { matchAny, matchAnyForbidden } from '../safety/tripwires.ts';
 import { exec, reapProcessesUnder } from '../sandbox/exec.ts';
 import { agentRepo, runRepoCommand } from '../sandbox/runs.ts';
 import { sandboxState } from '../sandbox/sandbox.ts';
@@ -52,7 +52,7 @@ const specTaskSuffix = (kind: WorkKind | undefined) => (kind === 'tests-only' ? 
 /** Design-stage gate: slices must not list protected paths. Tests-only work never changes source, so only test paths count there. */
 export function designPathsGate(slices: Pick<Slice, 'id' | 'sourcePaths' | 'testPaths'>[], protectedGlobs: string[], grants: string[], kind?: WorkKind): GateResult {
   const offending = slices
-    .map((s) => ({ id: s.id, paths: [...(kind === 'tests-only' ? [] : s.sourcePaths), ...s.testPaths].filter((p) => matchAny(p, protectedGlobs) && !matchAny(p, grants)) }))
+    .map((s) => ({ id: s.id, paths: [...(kind === 'tests-only' ? [] : s.sourcePaths), ...s.testPaths].filter((p) => matchAnyForbidden(p, protectedGlobs) && !matchAny(p, grants)) }))
     .filter((s) => s.paths.length > 0);
   if (!offending.length) return { gate: 'protected-paths', passed: true, detail: 'slice paths avoid protected paths' };
   return { gate: 'protected-paths', passed: false, detail: `slices list protected paths: ${offending.map((s) => `${s.id} (${s.paths.join(', ')})`).join('; ')}` };
