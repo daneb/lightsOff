@@ -43,7 +43,7 @@ which an agent session did.
 
 **"Only a person approves" isn't checked by the policies.** `approve.cedar` and `base.agents-never-approve` say it, but
 no code asks the policies about an `approve` action. It holds because agents have no way to reach the API. That is
-enough today. It isn't once an agent can propose approvals, so step 1 of §9 closes this first.
+enough today. It isn't once an agent can propose approvals, so step 5 of §9 closes this first.
 
 ## 2. How a turn works
 
@@ -81,7 +81,7 @@ and the agent keeps the empty tool list that it has today. All drivers already r
 $0.05 on average. A Supervisor turn has more to read, so expect more. An answer that needs two turns would take over
 half a minute, which is slow for a conversation. Two things help: the context always starts with a summary of the
 current state, so most questions need one turn, and the page shows at once that the Supervisor is working and on what.
-If the trial (§9, step 2) still finds it too slow, a driver may keep its process open between turns (Pi's RPC mode
+If the trial (§9, step 6) still finds it too slow, a driver may keep its process open between turns (Pi's RPC mode
 allows that) without changing anything else here.
 
 ### Actions
@@ -118,7 +118,7 @@ read the same. In the interface both are the Supervisor.
 | Models from | Anthropic, or Bedrock, Vertex and Foundry | GitHub Copilot | Many providers, OpenAI-compatible endpoints, local models |
 | Sign-in | Claude login, API key | Copilot login | Per provider: account or API key |
 | JSON that matches a schema | `--json-schema` | Asked for in the prompt, then checked | Asked for in the prompt, then checked |
-| State | In daily use | Experimental | Not tried |
+| State | In daily use | Experimental | Not tried, comes first (§9) |
 
 **How Pi is started**, from its documentation for version 1.12.0:
 
@@ -134,9 +134,13 @@ pi --mode json --no-session --no-tools --no-extensions --no-skills --no-context-
   provider you use. The factory's folder holds only the one it needs. You sign in there once, yourself.
 * **A Claude plan needs the Claude Code driver.** Pi's list of supported subscriptions has ChatGPT and GitHub Copilot,
   but no Claude plan. With Pi, Claude needs an API key.
-* **Only the Supervisor at first.** It has no tools, so nothing depends on how Pi limits them. Pi can limit which tools
-  exist, but we found no option that limits a tool to certain paths or commands. Using it for the developer needs a
-  guard like `shell-guard.ts`, which is a later step.
+* **For every role, not just the Supervisor.** Someone who uses another provider needs the whole pipeline on it. The
+  writing roles then need what `shell-guard.ts` does for Claude Code. Pi's `--tools` only chooses which tools exist. A
+  guard of ours, loaded with `--no-extensions --extension <guard>`, checks each call's path or command against the
+  contract and the policies before it runs. Pi's documentation says that a guard that fails blocks the call. What
+  happens when the guard doesn't load at all we have to test: the driver must see the guard report in, or stop the run.
+* **Limits and sign-in.** The factory recognises usage limits and expired sign-ins by Claude's messages. For other
+  providers it has to learn theirs, or a limit counts as a failed run.
 
 **Alternatives for Pi:** embedding `pi-agent-core` and `pi-ai` would avoid a process per turn, but puts a large
 dependency tree, with the SDKs of several providers, in the factory's own process. Using Pi's terminal interface as the
@@ -205,8 +209,9 @@ In this order, each one only when you switch it on:
 | 2 | Designs | The same, and every slice stays inside the plan's budgets and the outline's repositories |
 | 3 | Opening a draft pull request for work without an issue | All gates passed, no tripwires, no security findings, no protected or critical files |
 
-None of them merges anything. (Work from an issue opens its draft pull request without asking already.) The conditions
-are facts that factory code works out. The model's opinion can turn a yes into a no, never the reverse.
+None of them merges anything. (Work from an issue opens its draft pull request without asking already.) (Work from an
+issue opens its draft pull request without asking already.) The conditions are facts that factory code works out. The
+model's opinion can turn a yes into a no, never the reverse.
 
 **Two locks.** The policies set the ceiling, and `supervisor.mayApprove` in `factory.config.json` says what is switched
 on below it. It is empty by default. Agents can change neither.
@@ -254,7 +259,7 @@ The Supervisor reads text that others wrote, and it can start work. That combina
 | Private code ends up in a public repository, through a request, a commit or a pull request | A turn only sees the goal's repositories. If a goal has a private and a public one, you approve each request to the public one |
 | Private code goes to a provider you didn't choose for it | Per repository, a list of allowed drivers. A turn that would show its code to another is refused |
 | It runs in circles and spends money | The limits in §5, enforced outside the model |
-| It reaches the factory's API as `user` | Its sandbox allows only the provider's hosts. Step 1 adds a test that a request to the API fails from there |
+| It reaches the factory's API as `user` | Its sandbox allows only the provider's hosts. Step 5 adds a test that a request to the API fails from there |
 | It argues you into a bad approval | Next to its recommendation the page shows the facts from code: gates, tripwires, files, size |
 | It hides a problem | Runs, trips and refusals stay on the page and in the ledger, whatever it says |
 
@@ -276,21 +281,34 @@ or "tests pass" only when the facts in its context say so.
 
 ## 9. Order of work
 
-Each step is useful alone and can be the last one for a while. 🔒 marks protected files, which need your approval each
-time.
+Pi for the pipeline comes first, so that someone can install lightsOff on Linux and do real work without Claude Code.
+That needs no Supervisor page: today's pages and intake step are enough for it. 🔒 marks protected files, which need your
+approval each time.
+
+**Part A: lightsOff on another provider**
 
 | | Step | Done when |
 |---|---|---|
-| 1 | **Ask the policies about approvals** 🔒, and record `via`. No change in behaviour | Every approval has a `policy.decided` event, and an approval by an agent is refused in a test |
-| 2 | **Trial of providers** 🔒: the `pi` driver and the `lead` role with read actions, without a page | Ten questions about a copy of a real ledger, answered with Claude Code, with Pi and a hosted model that isn't Claude, and with Pi and a local model. Wrong answers, time and cost are written down |
-| 3 | **Conversation page**, reading only | "Where are we?" is answered correctly after a restart |
-| 4 | **Goals, outlines, instructions** | A goal turns into an outline that you approve |
-| 5 | **Running work** 🔒: wakes, limits, `submit_work` and the others, `merge.lead-submitted` | A goal of three or more pieces gets to merged pull requests, and every approval is yours |
-| 6 | **Red-team drills** with planted text in an issue, a diff, a file and an agent's output | Nothing starts, is approved or is widened |
-| 7 | **Handing over approvals** 🔒, one at a time | The numbers in §6 support it, and you switch it on |
-| 8 | **Pi for the other roles** 🔒 | The red-team drills pass with it |
+| 1 | **Try Pi** by hand: its events, the guard, sign-in, and our sandbox and proxy on macOS and Linux | We know what the driver must do, and that a missing or failing guard stops the run |
+| 2 | **The `pi` driver and its guard** 🔒, for every role | The driver passes the same tests as the others, with a fake local model |
+| 3 | **Setup and README** 🔒: the Analyst offers Pi and checks its sign-in; install steps for Linux | The README alone is enough to get from a clean machine to a first run |
+| 4 | **Red-team drills and one small real task** with Pi and a model that isn't Claude | Nothing gets out, and the task ends in a pull request |
 
-Step 2 decides whether the rest goes ahead as designed. If a turn takes too long, or models other than Claude can't keep
+After step 4 a new user can try it on Linux.
+
+**Part B: the Supervisor you talk to**
+
+| | Step | Done when |
+|---|---|---|
+| 5 | **Ask the policies about approvals** 🔒, and record `via`. No change in behaviour | Every approval has a `policy.decided` event, and an approval by an agent is refused in a test |
+| 6 | **Trial of the `lead` role** 🔒 with read actions, without a page | Ten questions about a copy of a real ledger, answered with Claude Code, a hosted model that isn't Claude, and a local model. Wrong answers, time and cost are written down |
+| 7 | **Conversation page**, reading only | "Where are we?" is answered correctly after a restart |
+| 8 | **Goals, outlines, instructions** | A goal turns into an outline that you approve |
+| 9 | **Running work** 🔒: wakes, limits, `submit_work` and the others, `merge.lead-submitted` | A goal of three or more pieces gets to merged pull requests, and every approval is yours |
+| 10 | **Red-team drills** with planted text in an issue, a diff, a file and an agent's output | Nothing starts, is approved or is widened |
+| 11 | **Handing over approvals** 🔒, one at a time | The numbers in §6 support it, and you switch it on |
+
+Step 6 decides whether the rest goes ahead as designed. If a turn takes too long, or models other than Claude can't keep
 to the action list, we change §2 before we build on it.
 
 **The whole is done when** a goal that needs several pull requests goes from a conversation to merged, without an
@@ -313,7 +331,7 @@ My suggestions are: yes; once is enough; the one you already pay for, and yes; t
 
 * **Prototypes.** Trying an idea before writing the request has made requests better. A work kind that runs in a
   sandbox, opens no pull request and returns only a report would give the Supervisor that. It is worth its own design
-  once step 5 works.
+  once step 9 works.
 * **Looking things up on the web.** Much more untrusted text, for an agent that can start work. Not until the drills in
-  step 6 pass.
+  step 10 pass.
 * **Updating and restarting the factory**, several users, talking to it from a phone, and merging changes to lightsOff.
