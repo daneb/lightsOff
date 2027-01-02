@@ -21,7 +21,8 @@ export interface StageView {
   contractHash?: string;
   gates: { gate: string; passed: boolean; detail: string }[];
   trips: { id: string; severity: string; message: string; seq: number; falseAlarm?: true }[];
-  activity: { ts: string; name: string; text: string }[];
+  /** `hash` is set when the ledger keeps only the start of the text: the blob with all of it. */
+  activity: { ts: string; name: string; text: string; hash?: string }[];
   tools: number;
   tokens: { input: number; output: number };
   costUsd: number;
@@ -147,11 +148,16 @@ export function emptyState(): FactoryState {
   };
 }
 
+/** How much of a tool call's input the ledger keeps; an input this long may have been cut. */
+const TOOL_INPUT_KEPT = 400;
+
 export class Projector {
   state = emptyState();
   #prLines: number[] = [];
   /** Per run: failed gates whose detail is a usage-limit message, taken back out of gatesFailed if the run turns out interrupted. */
   #limitGates = new Map<string, number>();
+  /** Per stage: its work folder, left out of the paths in the activity so the part that matters shows. */
+  #workFolders = new Map<string, string[]>();
 
   applyAll(events: LedgerEvent[]): this {
     for (const e of events) this.apply(e);
@@ -231,6 +237,9 @@ export class Projector {
           if (st) { st.contractId = p.contract.contractId; st.contractHash = p.contract.hash; st.driver = p.driver; }
           break;
         }
+        case 'tripwire.armed':
+          this.#workFolders.set(p.stageId, [p.cwdReal, p.cwd].filter(Boolean));
+          break;
         case 'agent.telemetry': {
           const st = r.stages.find((x) => x.stageId === p.attributes?.['stage.id']);
           if (!st) break;
@@ -240,8 +249,11 @@ export class Projector {
             st.tokens.input = Math.max(st.tokens.input, a['llm.input_tokens'] ?? 0);
             st.tokens.output = Math.max(st.tokens.output, a['llm.output_tokens'] ?? 0);
           }
-          const text = p.name === 'tool.call' ? `${a['tool.name']} ${String(a['tool.input'] ?? '').slice(0, 120)}` : String(a.text ?? '');
-          if (text) { st.activity.push({ ts: e.ts, name: p.name, text }); if (st.activity.length > 30) st.activity.shift(); }
+          const input = String(a['tool.input'] ?? '');
+          let text = p.name === 'tool.call' ? `${a['tool.name']} ${input}` : String(a.text ?? '');
+          for (const folder of this.#workFolders.get(st.stageId) ?? []) text = text.replaceAll(`${folder}/`, '');
+          const hash = p.name === 'tool.call' ? (input.length >= TOOL_INPUT_KEPT ? a['tool.input_hash'] : undefined) : a.text_hash;
+          if (text) { st.activity.push({ ts: e.ts, name: p.name, text, ...(hash ? { hash } : {}) }); if (st.activity.length > 30) st.activity.shift(); }
           break;
         }
         case 'agent.output': {

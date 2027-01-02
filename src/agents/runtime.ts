@@ -152,6 +152,13 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
     try { return { 'tool.input_hash': blobs.put(serialised) }; } catch { return {}; }
   };
 
+  /** The start of an agent's text for the ledger; a longer text is stored whole under `text_hash`. Both are kept for good, so credentials come out first. */
+  const textAttrs = (raw: string, max: number): { text: string; text_hash?: string } => {
+    const { text } = redactSecrets(raw);
+    if (text.length <= max) return { text };
+    try { return { text: text.slice(0, max), text_hash: blobs.put(text) }; } catch { return { text: text.slice(0, max) }; }
+  };
+
   const identityAttrs = { 'agent.principal': who.principal, 'agent.credential_id': who.credentialId };
   let lastTextAt = 0;
 
@@ -181,11 +188,11 @@ export async function runAgent<T = unknown>(deps: FactoryDeps, inv: AgentInvocat
       telemetry.event(inv.stream, span, 'llm.usage', { ...base, 'llm.input_tokens': ev.inputTokens, 'llm.output_tokens': ev.outputTokens, 'llm.cost_usd': ev.costUsd ?? 0, 'llm.model': ev.model ?? '' });
     } else if (ev.kind === 'text' && Date.now() - lastTextAt > 750) {
       lastTextAt = Date.now();
-      telemetry.event(inv.stream, span, 'agent.thought', { ...base, text: ev.text.slice(0, 400) });
+      telemetry.event(inv.stream, span, 'agent.thought', { ...base, ...textAttrs(ev.text, 400) });
     } else if (ev.kind === 'log' && ev.level !== 'info') {
-      telemetry.event(inv.stream, span, 'agent.log', { ...base, level: ev.level, text: ev.text.slice(0, 400) });
+      telemetry.event(inv.stream, span, 'agent.log', { ...base, level: ev.level, ...textAttrs(ev.text, 400) });
     } else if (ev.kind === 'tool_result' && ev.isError) {
-      telemetry.event(inv.stream, span, 'tool.error', { ...base, 'tool.name': ev.tool ?? '', text: ev.text.slice(0, 300) });
+      telemetry.event(inv.stream, span, 'tool.error', { ...base, 'tool.name': ev.tool ?? '', ...textAttrs(ev.text, 300) });
     }
   };
 
