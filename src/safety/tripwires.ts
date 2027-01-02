@@ -116,11 +116,8 @@ export const shellLineAllowed = (cmd: string, contract: Pick<AgentContract, 'she
 
 export const matchAny = (path: string, globs: string[]) => globs.some((g) => matchesGlob(path, g));
 
-/**
- * Dots as an ordinary character, so a wildcard no longer skips names that start with one. An escaped dot (`\.`)
- * counts as a dot too: Node's `matchesGlob` reads a backslash as a path separator, not an escape.
- */
-const dotless = (s: string) => s.replaceAll(/\\?\./g, '\u0001');
+/** Dots as an ordinary character, so a wildcard no longer skips names that start with one. */
+const dotless = (s: string) => s.replaceAll('.', '\u0001');
 
 /**
  * `matchAny` for a list that forbids (protected and critical paths): wildcards also match names that start with a dot.
