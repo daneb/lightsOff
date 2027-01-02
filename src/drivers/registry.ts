@@ -2,6 +2,7 @@ import type { DriverName, FactoryConfig } from '../core/config.ts';
 import { ClaudeCodeDriver } from './claude-code.ts';
 import { CopilotDriver } from './copilot.ts';
 import { MockDriver } from './mock.ts';
+import { PiDriver } from './pi.ts';
 import type { Driver } from './types.ts';
 
 export class DriverRegistry {
@@ -14,6 +15,7 @@ export class DriverRegistry {
     this.#drivers = new Map<DriverName, Driver>([
       ['claude-code', overrides['claude-code'] ?? new ClaudeCodeDriver(config.drivers.claudeCode)],
       ['copilot', overrides.copilot ?? new CopilotDriver(config.drivers.copilot)],
+      ['pi', overrides.pi ?? new PiDriver(config.drivers.pi)],
       ['mock', overrides.mock ?? new MockDriver()],
     ]);
   }
