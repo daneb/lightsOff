@@ -71,9 +71,13 @@ function realTarget(path: string): string {
 
 export function writeSettings(agentDir: string, provider: string, dir: string): void {
   const real = realpathSync.native(resolve(agentDir)), target = realTarget(dir);
-  const rel = relative(real, target);
-  const outside = rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel);
-  if (!outside) throw new Error('Refusing to write Pi settings into the real settings folder.');
+  const within = (path: string, folder: string): boolean => {
+    const rel = relative(folder, path);
+    return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+  };
+  if (within(target, real)) throw new Error('Refusing to write Pi settings into the real settings folder.');
+  // A run deletes this folder when it ends, and the real settings would go with it.
+  if (within(real, target)) throw new Error('Refusing to write Pi settings into a folder that holds the real settings folder.');
   const { models, auth } = providerSettings(agentDir, provider);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -89,6 +93,11 @@ export function piArgs(contract: Pick<AgentContract, 'tools'>, systemPrompt: str
   const tools = piTools(contract).length > 0 ? ['--no-builtin-tools', '--extension', join(import.meta.dirname, 'pi-guard.ts')] : ['--no-tools'];
   return [...base, ...tools];
 }
+
+// Pi repeats a model's answer as one `message_update` line for every few letters, about 300 bytes for each token. Those lines
+// don't count towards the output budget, or a long file would use it up; the whole stream stops at this many times the budget.
+const PROGRESS = '{"type":"message_update"';
+const STREAM_FACTOR = 20;
 
 function parseModel(model?: string): { provider: string; model: string } | { problem: string } {
   const i = model?.indexOf('/') ?? -1;
@@ -157,12 +166,14 @@ export class PiDriver implements Driver {
       const factsJson = req.env[SHELL_FACTS];
       const guard: GuardConfig = { contract: { tools, fs, shell, shellFileGlobs }, ...(factsJson ? { facts: JSON.parse(factsJson) } : {}) };
       const prompt = `${req.prompt}\n\n---\nReturn ONLY a JSON object in a \`\`\`json fenced block matching this JSON Schema:\n${JSON.stringify(req.outputJsonSchema)}`;
-      let rawText = '', limit = '';
+      let rawText = '', limit = '', bytes = 0;
       let last: { text: string; stopReason?: string; errorMessage?: string } = { text: '' };
       const res = await req.exec(this.#bin, piArgs(req.contract, req.systemPrompt, m.model), {
         cwd: req.cwd, env: { ...req.env, PI_CODING_AGENT_DIR: dir, [GUARD_CONFIG]: JSON.stringify(guard) }, input: prompt,
-        timeoutMs: budgets.timeoutMs, maxOutputBytes: budgets.maxOutputBytes, signal: ctl.signal,
+        timeoutMs: budgets.timeoutMs, maxOutputBytes: STREAM_FACTOR * budgets.maxOutputBytes, signal: ctl.signal,
         onLine: (line, stream) => {
+          if (!line.startsWith(PROGRESS)) bytes += Buffer.byteLength(line) + 1;
+          if (!limit && bytes > budgets.maxOutputBytes) { limit = 'output budget exceeded'; stop(); }
           if (stream === 'stderr') {
             if (line.trim()) req.onEvent({ kind: 'log', level: 'warn', text: line.slice(0, 500) });
             return;
@@ -188,9 +199,9 @@ export class PiDriver implements Driver {
       });
       const output = extractJson(last.text);
       const stopped = last.stopReason === 'error' || last.stopReason === 'aborted';
-      const ok = res.code === 0 && output !== undefined && !limit && !stopped && !res.timedOut && !res.aborted;
+      const ok = res.code === 0 && output !== undefined && !limit && !stopped && !res.timedOut && !res.aborted && !res.truncated;
       const error = ok ? undefined : limit || (stopped ? last.errorMessage ?? `stopReason ${last.stopReason}` : '')
-        || (res.timedOut ? 'timeout' : res.aborted ? 'aborted' : res.stderr.slice(-500) || 'no JSON output');
+        || (res.timedOut ? 'timeout' : res.aborted ? 'aborted' : res.truncated ? 'output budget exceeded' : res.stderr.slice(-500) || 'no JSON output');
       return { ok, output, rawText, exitCode: res.code, timedOut: res.timedOut, usage, error };
     } finally {
       req.signal.removeEventListener('abort', stop);

@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
@@ -29,7 +29,7 @@ function settings(t: TestContext, files: Record<string, string> = keyed()) {
   for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
   return dir;
 }
-type Opts = { model?: string; agentDir?: string; env?: NodeJS.ProcessEnv; contract?: typeof base; code?: number; stderr?: string[]; throws?: boolean; stop?: boolean };
+type Opts = { model?: string; agentDir?: string; env?: NodeJS.ProcessEnv; contract?: typeof base; code?: number; stderr?: string[]; throws?: boolean; stop?: boolean; truncated?: boolean };
 type Call = { cmd: string; args: string[]; opts: any; files: string[]; aborted: boolean };
 /** Runs the driver on recorded Pi lines in place of Pi. */
 async function replay(t: TestContext, lines: (object | string)[], o: Opts = {}) {
@@ -47,7 +47,7 @@ async function replay(t: TestContext, lines: (object | string)[], o: Opts = {}) 
       for (const l of o.stderr ?? []) opts.onLine?.(l, 'stderr');
       if (o.stop) ctrl.abort();
       call.aborted = opts.signal?.aborted === true;
-      return { code: o.code ?? 0, stdout: '', stderr: '', timedOut: false, aborted: call.aborted, truncated: false, durationMs: 1 };
+      return { code: o.code ?? 0, stdout: '', stderr: '', timedOut: false, aborted: call.aborted, truncated: o.truncated === true, durationMs: 1 };
     },
   } as never).catch((e: unknown) => ({ ok: false, error: String(e), usage: undefined, output: undefined }));
   return { result, events, calls, agentDir, dir: calls[0]?.opts.env.PI_CODING_AGENT_DIR as string };
@@ -84,6 +84,24 @@ test('a refused settings folder stops the run and deletes nothing', T, async (t)
   assert.deepEqual([result.ok, calls.length, readFileSync(join(agentDir, 'auth.json'), 'utf8')], [false, 0, before]);
   assert.match(String(result.error), /Refusing to write Pi settings into the real settings folder\./);
 });
+test('a folder that holds the real settings folder is refused and kept', T, async (t) => {
+  const parent = settings(t, {}), agentDir = join(parent, 'agent');
+  mkdirSync(agentDir);
+  writeFileSync(join(agentDir, 'auth.json'), keyed()['auth.json']);
+  const { result, calls } = await replay(t, [answer], { agentDir, env: { PI_CODING_AGENT_DIR: parent } });
+  assert.deepEqual([result.ok, calls.length, existsSync(join(agentDir, 'auth.json')), readdirSync(parent)], [false, 0, true, ['agent']]);
+  assert.match(String(result.error), /holds the real settings folder/);
+});
+test('output that was cut off fails the run and says so', T, async (t) => {
+  const { result } = await replay(t, [answer], { truncated: true });
+  assert.deepEqual([result.ok, result.error], [false, 'output budget exceeded']);
+});
+test('the output budget counts all lines but the progress of a message', T, async (t) => {
+  const contract = withBudgets({ maxOutputBytes: 5_000 }), lines = (type: string) => Array(100).fill({ type, text: 'x'.repeat(100) });
+  const progress = await replay(t, [...lines('message_update'), answer], { contract }), other = await replay(t, [...lines('turn_end'), answer], { contract });
+  assert.deepEqual([progress.result.ok, progress.calls[0].aborted], [true, false]);
+  assert.deepEqual([other.result.ok, other.result.error, other.calls[0].aborted], [false, 'output budget exceeded', true]);
+});
 test('a model not of the form provider/model stops the run before Pi starts', T, async (t) => {
   const runs = [await replay(t, [answer], { model: undefined }), await replay(t, [answer], { model: '' }), await replay(t, [answer], { model: 'gpt-4o' }),
     await replay(t, [answer], { model: '/x' }), await replay(t, [answer], { model: 'openai/' })];
@@ -105,7 +123,7 @@ test('Pi starts once with piArgs, the prompt on stdin, contract limits and the g
   assert.deepEqual([calls.length, cmd, args], [1, 'pi-bin', piArgs(contract, 'sys', 'openai/gpt-4o')]);
   assert.ok(!args.some((a) => a.includes('do it')) && opts.input.includes('do it'), 'the prompt is on stdin, not in argv');
   assert.ok(opts.input.endsWith(`Return ONLY a JSON object in a \`\`\`json fenced block matching this JSON Schema:\n${JSON.stringify(schema)}`));
-  assert.deepEqual([opts.timeoutMs, opts.maxOutputBytes], [123_456, 654_321]);
+  assert.deepEqual([opts.timeoutMs, opts.maxOutputBytes], [123_456, 20 * 654_321]);
   assert.deepEqual({ ...opts.env, [GUARD_CONFIG]: undefined }, { FOO: 'bar', [SHELL_FACTS]: JSON.stringify(facts), PI_CODING_AGENT_DIR: dir, [GUARD_CONFIG]: undefined });
   const guard = JSON.parse(opts.env[GUARD_CONFIG]);
   assert.deepEqual([guard.contract.tools, guard.contract.fs, guard.contract.shell, guard.facts], [contract.tools, contract.fs, contract.shell, facts]);
