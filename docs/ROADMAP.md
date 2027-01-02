@@ -128,6 +128,12 @@ Found by the red-team drills on 2026-12-20 ([RED-TEAM.md](RED-TEAM.md)):
    blocker. **Built:** the credentials, the commit and PR records, and the policies, which decide together with the old
    rules: an action needs a yes from both. **To do:** remove the old rules after one release, and sign commits.
 
+### Next: run the factory by talking to it
+
+**Critical** ([#464](https://github.com/daneb/lightsOff/issues/464)). Today an agent session outside the factory plans the
+work, follows the runs and makes the ordinary decisions. The factory's own Supervisor should do that, in lightsOff's
+interface and on any model provider. Design: [SUPERVISOR.md](SUPERVISOR.md). Nothing is built yet.
+
 ### Later: scale
 
 7. **Multi-repo work items** with cross-repo slice dependencies.
