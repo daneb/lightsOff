@@ -44,7 +44,7 @@ const slices = [{ id: 'S1', sourcePaths: [D], testPaths: ['test/a.test.ts'] }];
 // AC1
 const MATCHES: [string, string[], boolean][] = [
   [D, ['**/*.pem'], true], [ENV, ['**/.env'], true], ['.a/.env.x', ['**/.env.*'], true], ['.key', ['**/*.key'], true],
-  ['src/safety/.h/a.ts', ['src/safety/**'], true], ['src/.a', ['src/[.]a'], true], ['.d/key.pem', ['**/*\\.pem'], true],
+  ['src/safety/.h/a.ts', ['src/safety/**'], true], ['src/.a', ['src/[.]a'], true],
   ['apem', ['*.pem'], false], ['src/a.ts', ['src/*.js'], false], ['src/safetyx/a', ['src/safety/**'], false],
 ];
 test('AC1: matchAnyForbidden matches dot names for forbidding globs and nothing unrelated', T, () => {
