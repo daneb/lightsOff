@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { elapsed, post, runDuration, timeOf, useNow } from '../api';
 import { AssessmentPanel } from '../components/AssessmentPanel';
+import { FullText } from '../components/FullText';
 import { Pipeline } from '../components/Pipeline';
 import { cancelRun, isCancellable } from '../cancel';
 import { canMarkFalseAlarm, markFalseAlarm } from '../false-alarm';
@@ -66,7 +67,7 @@ function StageRow({ s, runId }: { s: any; runId: string }) {
           <table className="gates"><tbody>
             {s.gates.map((g: any, i: number) => <tr key={i}><td>{g.passed ? <span className="ok">✓</span> : <span className="no">✗</span>}</td><td className="mono">{g.gate}</td><td className="dim">{g.detail}</td></tr>)}
           </tbody></table>
-          {s.activity.length > 0 && <div className="activity">{s.activity.map((a: any, i: number) => <div key={i} className="mono xs"><span className="dim">{timeOf(a.ts)}</span> {a.name === 'tool.call' ? '⚙' : '›'} {a.text}</div>)}</div>}
+          {s.activity.length > 0 && <div className="activity">{s.activity.map((a: any, i: number) => <div key={`${a.ts} ${a.hash ?? i}`} className="mono xs"><span className="dim">{timeOf(a.ts)}</span> {a.name === 'tool.call' ? '⚙' : '›'} {a.text}{a.hash && <FullText hash={a.hash} />}</div>)}</div>}
           {s.output && <details><summary className="xs">{s.outputKind} output</summary><Json value={s.output} /></details>}
         </div>
       )}

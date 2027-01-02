@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { get, timeOf, type LedgerEvent } from '../api';
+import { FullText } from '../components/FullText';
 import { Badge, Json, Panel } from '../components/ui';
+import { fullTextHash } from '../full-text';
 import { feedLine } from './Command';
 
 export function Ledger({ feed, initialStream }: { feed: LedgerEvent[]; initialStream?: string }) {
@@ -52,6 +54,7 @@ export function Ledger({ feed, initialStream }: { feed: LedgerEvent[]; initialSt
             <div className="kv xs"><span>hash</span><span className="mono">{sel.hash}</span></div>
             <div className="kv xs"><span>prev</span><span className="mono">{sel.prevHash}</span></div>
             <div className="kv xs"><span>actor</span><span>{sel.actor}</span></div>
+            {fullTextHash(sel.payload) && <div className="xs"><span className="dim">full text</span><FullText key={sel.seq} hash={fullTextHash(sel.payload)!} /></div>}
             <Json value={sel.payload} />
           </>
         ) : <p className="dim xs">Select an event. Each entry hashes its payload and links to the previous one. UPDATE and DELETE are rejected at the database level.</p>}
