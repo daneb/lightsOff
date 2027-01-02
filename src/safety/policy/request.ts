@@ -2,7 +2,7 @@ import type { Role } from '../../contracts/contract.ts';
 import { sha256 } from '../../core/canonical.ts';
 import { hostAllowed } from '../../sandbox/gateway.ts';
 import { DECOY_DIR } from '../../sandbox/workspace.ts';
-import { matchAny } from '../tripwires.ts';
+import { matchAny, matchAnyForbidden } from '../tripwires.ts';
 import type { EntityRef } from './parse.ts';
 
 /**
@@ -53,7 +53,7 @@ export function fileResource(path: string, where: 'workspace' | 'outside' | 'dec
   const uid = ref('File', path);
   if (where === 'outside') return entity(uid, [ref('PathSet', 'outside-workspace')]);
   if (where === 'decoy') return entity(uid, [ref('PathSet', 'decoy')]);
-  const parents = PATH_SET_ORDER.filter(([key]) => matchAny(path, sets[key])).map(([, id]) => ref('PathSet', id));
+  const parents = PATH_SET_ORDER.filter(([key]) => (key === 'protected' || key === 'critical' ? matchAnyForbidden : matchAny)(path, sets[key])).map(([, id]) => ref('PathSet', id));
   return entity(uid, parents);
 }
 
