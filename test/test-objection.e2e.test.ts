@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DEFAULT_CONFIG, type FactoryConfig } from '../src/core/config.ts';
 import { createDeps } from '../src/agents/deps.ts';
 import { Factory } from '../src/agents/orchestrator.ts';
-import { runStream } from '../src/agents/pipeline.ts';
+import { REVIEW_GOALS_TASK, runStream } from '../src/agents/pipeline.ts';
 import { MockDriver } from '../src/drivers/mock.ts';
 import type { DriverRequest, DriverResult } from '../src/drivers/types.ts';
 
@@ -27,7 +27,7 @@ const OBJECTION = [
   'Correct such a test; remove a check only if nothing the developer may change can satisfy it. If the code is what is wrong, change nothing: a test is not wrong because it is hard to pass. Leave all other tests as they are.',
   'Answer each concern in `notes`, and say which checks you changed or removed and why.',
 ].join('\n');
-const REVIEW_TASK = 'Review the diff for slice S1 against its acceptance criteria and the design.';
+const REVIEW_TASK = `Review the diff for slice S1 against its acceptance criteria and the design. ${REVIEW_GOALS_TASK}`;
 const REVIEWER_TEXT = 'After the developer reported a problem with the tests, the test engineer changed them: see `testCorrection` in the slice. Judge that change yourself. If it drops or weakens a check that was right, that is a blocker in the test file. If it was right because a criterion has a mistake in it, or needs a change to a file outside src/** that the developer may not make, report that criterion as a minor finding, not as a blocker.';
 const KEPT = 'slice S1: developer stage failed (tests failing (exit 1); the test engineer checked the developer\'s concerns and kept the tests)';
 const TODAY = 'slice S1: developer stage failed (tests failing (exit 1))';
@@ -153,6 +153,7 @@ test('a later reviewer sees testCorrection with the correction patch alone and t
   const rev = driver.calls.find((c) => c.role === 'reviewer'); assert.ok(rev, 'a reviewer runs after the correction');
   assert.equal(taskOf(rev.prompt), `${REVIEW_TASK} ${REVIEWER_TEXT}`);
   const { reported, answer, patch } = section(rev.prompt, 'Your slice').testCorrection;
+  assert.deepEqual(section(rev.prompt, 'Your slice').developerConcerns, [], 'answered concerns are only in testCorrection');
   assert.deepEqual([reported, answer], [CONCERNS, NOTES]);
   assert.ok(patch.includes("+  assert.equal(slugify('  a -- b  '), 'a-b');"), patch);
   assert.ok(patch.includes('+// corrected') && !patch.includes('src/slugify.js'), patch);
