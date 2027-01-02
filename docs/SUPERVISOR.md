@@ -316,7 +316,7 @@ approval each time.
 | | Step | Done when |
 |---|---|---|
 | 1 | **Try Pi** by hand: its events, the guard, and our sandbox and proxy on macOS and Linux | **Done**, see §3. Not covered: a real provider and signing in |
-| 2 | **The `pi` driver and its guard** 🔒, for every role | The driver passes the same tests as the others, with a fake local model |
+| 2 | **The `pi` driver and its guard** 🔒, for every role | **Done.** It has its own tests, and real Pi ran in our sandbox on macOS and Linux with a stand-in model |
 | 3 | **Setup and README** 🔒: the Analyst offers Pi and checks its sign-in; install steps for Linux | The README alone is enough to get from a clean machine to a first run |
 | 4 | **Red-team drills and one small real task** with Pi and a model that isn't Claude | Nothing gets out, and the task ends in a pull request |
 
