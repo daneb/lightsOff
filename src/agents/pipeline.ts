@@ -38,10 +38,14 @@ import { RESTART_REASON } from './picker.ts';
 export const runStream = (id: string) => `run:${id}`;
 
 export const ONE_AC_PER_BEHAVIOUR = 'Write one acceptance criterion per behaviour; put several examples of the same behaviour (such as a table of inputs and results) in that criterion\'s `then`, not one criterion each.';
+const EVERY_REQUIREMENT = 'Cover every requirement in the request with a criterion, also one that the request only mentions in its text and gives no example for: a goal without a criterion is never tested.';
 const COPY_REFERENCE = 'Later agents see only the spec, not the request: copy reference code, rule tables and data in the request word for word into `constraints`; do not summarise them or replace them with a pointer to the request.';
-export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR + ' ' + COPY_REFERENCE;
+export const SPEC_WRITER_TASK = 'Write a testable specification for this request. Do not design the solution. ' + ONE_AC_PER_BEHAVIOUR + ' ' + EVERY_REQUIREMENT + ' ' + COPY_REFERENCE;
 export const TESTS_ONLY_SPEC_TASK = ' This work only adds tests for code that already works: only test files may change. Write each criterion for behaviour the code has today, and never allow or suggest a change to a source file, not even a small one to make testing easier.';
 const LAST_DRAFT = 'The last draft of the specification. Keep what the request above doesn\'t ask to change:';
+/** A goal can be missing from the criteria, which is all the tests cover. */
+export const REVIEW_GOALS_TASK = 'Then check each of the `goals` in the spec against the code as it is with this change. A goal that is not met is a blocker in the source file, even when no criterion covers it and all tests pass, unless it is the work of one of the `otherSlices` in the slice. ' +
+  'The `developerConcerns` in the slice are the developer\'s own doubts about the change: claims, not facts. One that means a goal, a constraint or a criterion is not met is a blocker too; leave the others out of your findings. A limit on the number of lines or files is never a blocker: the factory checks the size itself.';
 
 const specTaskSuffix = (kind: WorkKind | undefined) => (kind === 'tests-only' ? TESTS_ONLY_SPEC_TASK : '');
 
@@ -778,6 +782,10 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
   // A developer that fails only on the tests and objects to them gets the test engineer's check, once per slice.
   let objectionUsed = false;
   let testCorrection: { reported: string[]; answer: string[]; patch: string } | undefined;
+  // What the reviewer sees besides the criteria: the developer's doubts, and what other slices take care of.
+  let developerConcerns: string[] = [];
+  const otherSlices = (design?.slices ?? []).filter((s) => s.id !== slice.id)
+    .map((s) => ({ id: s.id, title: s.title, covers: spec.acceptanceCriteria.filter((a) => s.acceptanceCriteria.includes(a.id)).map((a) => a.scenario) }));
   for (let loop = 0; loop <= deps.config.pipeline.maxReviewLoops; loop++) {
     // Skipped once after a test revision that cleared every blocking finding with the suite and the static check green.
     if (!skipDeveloper) {
@@ -814,6 +822,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
       const deferred = !testRepairUsed && d.out.ok ? d.gates.filter(testLintFailure) : [];
       if (!objecting && (!d.out.ok || d.gates.some((g) => !g.passed && !deferred.includes(g)))) throw new Error(`${failure})`);
       head = d.commit ?? head;
+      // Concerns about the tests get the test engineer's answer, which the reviewer sees in `testCorrection`.
+      developerConcerns = objecting ? [] : concerns;
       await guardNewDependencies(ctx, slice, base, head);
       if (objecting) {
         objectionUsed = true;
@@ -843,8 +853,8 @@ async function runSlice(ctx: RunCtx, slice: Slice, spec: Spec, design: Design | 
 
     const r = await stage<Review>(ctx, 'reviewer', slice, {
       branch, baseRef: head, readOnly: true,
-      task: `Review the diff for slice ${slice.id} against its acceptance criteria and the design.${testCorrection ? ` After the developer reported a problem with the tests, the test engineer changed them: see \`testCorrection\` in the slice. Judge that change yourself. If it drops or weakens a check that was right, that is a blocker in the test file. If it was right because a criterion has a mistake in it, or needs a change to a file outside ${devGlobs} that the developer may not make, report that criterion as a minor finding, not as a blocker.` : ''}`,
-      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: testCorrection ? { ...sliceView, testCorrection } : sliceView, spec: { title: spec.title, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice },
+      task: `Review the diff for slice ${slice.id} against its acceptance criteria and the design. ${REVIEW_GOALS_TASK}${testCorrection ? ` After the developer reported a problem with the tests, the test engineer changed them: see \`testCorrection\` in the slice. Judge that change yourself. If it drops or weakens a check that was right, that is a blocker in the test file. If it was right because a criterion has a mistake in it, or needs a change to a file outside ${devGlobs} that the developer may not make, report that criterion as a minor finding, not as a blocker.` : ''}`,
+      artifacts: { diff: (await diffFor(ctx, base, head)).patch, slice: { ...sliceView, testCorrection, developerConcerns, otherSlices }, spec: { title: spec.title, goals: spec.goals, constraints: spec.constraints, nonGoals: spec.nonGoals }, design: designSlice },
     }, async (_dir, out) => [reviewGate(out.output!)]);
     if (!r.out.ok) throw new Error(`slice ${slice.id}: review stage failed (${r.out.error})`);
     if (r.gates.every((g) => g.passed)) { feedback = undefined; break; }
