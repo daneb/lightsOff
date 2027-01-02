@@ -94,6 +94,7 @@ test('piHosts gives [] for unknown providers, bad URLs and bad files', T, () => 
   assert.deepEqual(piHosts(dir(), 'constructor'), []);
   assert.deepEqual(piHosts(dir({ providers: { p: { baseUrl: 'not a url' } } }), 'p'), []);
   assert.deepEqual(piHosts(dir('{not json'), 'p'), []);
+  assert.deepEqual(piHosts(dir({ providers: { p: { baseUrl: 'ftp://models.example.com/v1' } } }), 'p'), []);
 });
 
 test('writeSettings writes a private copy of only this provider', T, () => {
@@ -114,6 +115,18 @@ test('writeSettings writes empty settings into an existing folder for a provider
   assert.deepEqual(read(join(out, 'models.json')), { providers: {} });
   assert.deepEqual(read(join(out, 'auth.json')), {});
   assert.equal(mode(out), 0o700);
+});
+test('writeSettings never writes through a link that is already there', T, () => {
+  const real = both(), out = mkdtempSync(join(tmpdir(), 'lightsoff-pi-out-'));
+  const before = readFileSync(join(real, 'models.json'));
+  symlinkSync(join(real, 'models.json'), join(out, 'models.json'));
+  assert.throws(() => writeSettings(real, 'p1', out), /EEXIST/);
+  assert.deepEqual(readFileSync(join(real, 'models.json')), before);
+});
+test('writeSettings knows the real folder in other capitals, where the file system does', T, (t) => {
+  const real = both(), other = real.replace('lightsoff-pi', 'LIGHTSOFF-PI');
+  if (!existsSync(other)) return t.skip('this file system tells capitals apart');
+  assert.throws(() => writeSettings(real, 'p1', other), /Refusing/);
 });
 test('writeSettings refuses to write over the real settings folder', T, () => {
   const real = both();

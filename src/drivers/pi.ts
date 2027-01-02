@@ -51,6 +51,7 @@ export function piHosts(agentDir: string, provider: string): string[] {
   if (typeof baseUrl === 'string') {
     if (!URL.canParse(baseUrl)) return [];
     const url = new URL(baseUrl);
+    if (!/^https?:$/.test(url.protocol)) return [];
     return [`${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`];
   }
   return Object.hasOwn(BUILTIN, provider) ? [`${BUILTIN[provider]}:443`] : [];
@@ -58,24 +59,21 @@ export function piHosts(agentDir: string, provider: string): string[] {
 
 function realTarget(path: string): string {
   const abs = resolve(path);
-  if (existsSync(abs)) return realpathSync(abs);
+  if (existsSync(abs)) return realpathSync.native(abs); // native: the spelling on disk, so other capitals are no way around
   const parent = dirname(abs);
   return parent === abs ? abs : join(realTarget(parent), basename(abs));
 }
 
 export function writeSettings(agentDir: string, provider: string, dir: string): void {
-  const real = realpathSync(resolve(agentDir)), target = realTarget(dir);
+  const real = realpathSync.native(resolve(agentDir)), target = realTarget(dir);
   const rel = relative(real, target);
   const outside = rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel);
   if (!outside) throw new Error('Refusing to write Pi settings into the real settings folder.');
   const { models, auth } = providerSettings(agentDir, provider);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
-  const write = (name: string, value: unknown): void => {
-    const file = join(dir, name);
-    writeFileSync(file, JSON.stringify(value, null, 2), { mode: 0o600 });
-    chmodSync(file, 0o600);
-  };
+  // `wx` fails on anything already there, such as a link that would take the key elsewhere.
+  const write = (name: string, value: unknown): void => writeFileSync(join(dir, name), JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' });
   write('models.json', { providers: models ? Object.fromEntries([[provider, models]]) : {} });
   write('auth.json', auth ? Object.fromEntries([[provider, auth]]) : {});
 }
