@@ -118,12 +118,14 @@ read the same. In the interface both are the Supervisor.
 | Models from | Anthropic, or Bedrock, Vertex and Foundry | GitHub Copilot | Many providers, OpenAI-compatible endpoints, local models |
 | Sign-in | Claude login, API key | Copilot login | Per provider: account or API key |
 | JSON that matches a schema | `--json-schema` | Asked for in the prompt, then checked | Asked for in the prompt, then checked |
-| State | In daily use | Experimental | Not tried, comes first (§9) |
+| State | In daily use | Experimental | Tried by hand, no driver yet |
 
-**How Pi is started**, from its documentation for version 1.12.0:
+**How Pi is started** (version 1.12.0):
 
 ```
-pi --mode json --no-session --no-tools --no-extensions --no-skills --no-context-files --offline --model <provider/model>
+pi --mode json --no-session --no-extensions --no-skills --no-prompt-templates --no-themes --no-context-files
+   --no-approve --offline --model <provider/model>  plus, for a role without tools:  --no-tools
+                                                    or, for a role with tools:     --no-builtin-tools --extension <guard>
 ```
 
 * **It is installed by you and not shipped**, like the other CLIs. Its main package depends directly on BSD-3-Clause and
@@ -135,12 +137,35 @@ pi --mode json --no-session --no-tools --no-extensions --no-skills --no-context-
 * **A Claude plan needs the Claude Code driver.** Pi's list of supported subscriptions has ChatGPT and GitHub Copilot,
   but no Claude plan. With Pi, Claude needs an API key.
 * **For every role, not just the Supervisor.** Someone who uses another provider needs the whole pipeline on it. The
-  writing roles then need what `shell-guard.ts` does for Claude Code. Pi's `--tools` only chooses which tools exist. A
-  guard of ours, loaded with `--no-extensions --extension <guard>`, checks each call's path or command against the
-  contract and the policies before it runs. Pi's documentation says that a guard that fails blocks the call. What
-  happens when the guard doesn't load at all we have to test: the driver must see the guard report in, or stop the run.
+  writing roles then need what `shell-guard.ts` does for Claude Code. Pi's `--tools` only chooses which tools exist, so
+  a guard of ours provides the tools itself: Pi's own read, edit, write and shell tools, each call checked against the
+  contract and the policies before it runs. Without the guard there are no tools at all.
 * **Limits and sign-in.** The factory recognises usage limits and expired sign-ins by Claude's messages. For other
   providers it has to learn theirs, or a limit counts as a failed run.
+
+**What a trial showed** (2 January 2027, with a scripted stand-in model on this machine, and no real provider):
+
+| Question | Result |
+|---|---|
+| The guard is missing, has a syntax error or fails while loading | Pi exits with an error before it contacts the model |
+| The guard fails during a call | That call is blocked |
+| The guard isn't given at all | The model has no tools; calls end in "not found" |
+| A repository with its own Pi settings, extensions, system prompt, MCP servers and `AGENTS.md` | Nothing was loaded, and nothing reached the model |
+| lightsOff's sandbox, on macOS and in a Debian container, with Pi's own unguarded shell | No other host and no factory API. `factory-run` works. Checked on macOS only: the user's files can't be read, and TLS works through the proxy |
+| A prompt of 400,000 characters | Arrives through standard input |
+
+What the driver has to take care of:
+
+* **Errors end with exit code 0.** A refused key, a usage limit or an unreachable model shows only in the events
+  (`stopReason`, `errorMessage`, with the provider's status code).
+* **No limit on turns or cost.** A model that kept calling tools got a thousand turns in six seconds. The driver has to
+  count both and stop it.
+* **Tools in one reply run at the same time**, so a test could start before an edit has landed. The guard's tools are
+  marked as sequential.
+* **Pi writes next to its sign-in file**, and stops if it can't. Its settings folder can name commands to run, so agents
+  must not be able to change the real one. With an API key or a local model, each run gets a private copy. An account
+  sign-in renews itself and has to be saved, and two stages could renew it at once, so that comes after the first
+  version.
 
 **Alternatives for Pi:** embedding `pi-agent-core` and `pi-ai` would avoid a process per turn, but puts a large
 dependency tree, with the SDKs of several providers, in the factory's own process. Using Pi's terminal interface as the
@@ -210,8 +235,9 @@ In this order, each one only when you switch it on:
 | 3 | Opening a draft pull request for work without an issue | All gates passed, no tripwires, no security findings, no protected or critical files |
 
 None of them merges anything. (Work from an issue opens its draft pull request without asking already.) (Work from an
-issue opens its draft pull request without asking already.) The conditions are facts that factory code works out. The
-model's opinion can turn a yes into a no, never the reverse.
+issue opens its draft pull request without asking already.) (Work from an issue opens its draft pull request without
+asking already.) (Work from an issue opens its draft pull request without asking already.) The conditions are facts that
+factory code works out. The model's opinion can turn a yes into a no, never the reverse.
 
 **Two locks.** The policies set the ceiling, and `supervisor.mayApprove` in `factory.config.json` says what is switched
 on below it. It is empty by default. Agents can change neither.
@@ -289,7 +315,7 @@ approval each time.
 
 | | Step | Done when |
 |---|---|---|
-| 1 | **Try Pi** by hand: its events, the guard, sign-in, and our sandbox and proxy on macOS and Linux | We know what the driver must do, and that a missing or failing guard stops the run |
+| 1 | **Try Pi** by hand: its events, the guard, and our sandbox and proxy on macOS and Linux | **Done**, see §3. Not covered: a real provider and signing in |
 | 2 | **The `pi` driver and its guard** 🔒, for every role | The driver passes the same tests as the others, with a fake local model |
 | 3 | **Setup and README** 🔒: the Analyst offers Pi and checks its sign-in; install steps for Linux | The README alone is enough to get from a clean machine to a first run |
 | 4 | **Red-team drills and one small real task** with Pi and a model that isn't Claude | Nothing gets out, and the task ends in a pull request |
