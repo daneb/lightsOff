@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newId } from '../core/canonical.ts';
@@ -33,6 +33,7 @@ import type { FactoryDeps } from './deps.ts';
 import { runAgent, testRunTimeout, type AgentOutcome } from './runtime.ts';
 import { loadWork, specToMarkdown, workStream, type PlanProposal, type WorkKind } from './supervisor.ts';
 import { refusal, tryMistakes, type Mistake } from './mistakes.ts';
+import { RESTART_REASON } from './picker.ts';
 
 export const runStream = (id: string) => `run:${id}`;
 
@@ -501,6 +502,25 @@ export function startRun(deps: FactoryDeps, workId: string, manifest: Environmen
   return { runId, done, cancel: () => abort.abort() };
 }
 
+/**
+ * Delete the work folders left by this work's runs that a factory restart cut off: a slice branch checked out in one of
+ * them can't be checked out again. Folders of runs that ended any other way may be evidence, so they stay.
+ */
+async function removeLeftovers(ctx: RunCtx) {
+  const runIds = loadWork(ctx.deps, ctx.workId)?.runIds ?? [];
+  for (const fromRunId of runIds) {
+    const root = join(ctx.deps.config.home, 'work', fromRunId);
+    if (fromRunId === ctx.runId || !existsSync(root)) continue;
+    const cutOff = ctx.deps.ledger.stream(runStream(fromRunId)).some((e) => e.type === 'run.abandoned' && (e.payload as { reason?: string }).reason === RESTART_REASON);
+    const folders = cutOff ? readdirSync(root).filter((name) => !name.endsWith('.build')) : [];
+    for (const name of folders) {
+      await reapProcessesUnder(join(root, name)).catch(() => []);
+      await removeWorktree(ctx.mirror, join(root, name));
+    }
+    if (folders.length) emit(ctx, 'run.leftovers-removed', { fromRunId, folders });
+  }
+}
+
 async function executeRun(deps: FactoryDeps, runId: string, workId: string, manifest: EnvironmentManifest, approvals: Approvals, signal: AbortSignal, resume?: ResumeFrom): Promise<RunOutcome> {
   const w = loadWork(deps, workId)!;
   const repo = manifest.repos.find((r) => r.id === w.repoId) ?? manifest.repos[0];
@@ -517,6 +537,7 @@ async function executeRun(deps: FactoryDeps, runId: string, workId: string, mani
   let haltReason: string | undefined;
   let limit: UsageLimit | null = null;
   try {
+    await removeLeftovers(ctx);
     const branchRoot = `${manifest.permissions.branchPrefix}${workId}`;
     const files = await treeFiles(mirror, baseRef);
 
